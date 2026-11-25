@@ -1,6 +1,7 @@
 <script lang="ts">
   import { liveQuery } from 'dexie';
   import { db, type Trip } from '../lib/db';
+  import { isDocument } from '../lib/attachments';
   import { routeSketchSvg, routeRibbonSvg, type CoverPoint } from '../lib/cover';
   import { isMultiCity, journeyRhythm, shortDateSpan } from '../lib/trip-shape';
 
@@ -40,7 +41,8 @@
     let url: string | null = null;
     void (async () => {
       let photo = trip.coverPhotoId ? await db.photos.get(trip.coverPhotoId) : undefined;
-      if (!photo)
+      // A private document is never a cover, whatever the trip's record names.
+      if (!photo || isDocument(photo))
         photo = await db.photos
           .where('tripId')
           .equals(trip.id)

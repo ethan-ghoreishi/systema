@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { blobFormat, nasExt, photoFormat, sniffFormat } from '../../src/lib/photo-format';
 import { BACKUP_JSON, readBackupFile } from '../../src/lib/export';
+import { checkOriginal, damagedCopy, originalName } from '../../src/lib/photos';
 import { zip } from '../../src/lib/zip';
 
 // Genuine images written by macOS ImageIO (sips) and libwebp (cwebp) from one
@@ -97,5 +98,61 @@ describe('photo formats', () => {
     expect(at).toBeGreaterThan(0);
     damaged[at] ^= 0xff;
     await expect(readBackupFile(new Blob([damaged]))).rejects.toThrow(/damaged or incomplete/);
+  });
+});
+
+describe('originals', () => {
+  const bytes = (t: string) => new TextEncoder().encode(t).buffer as ArrayBuffer;
+  const sha = (t: string) => createHash('sha256').update(t).digest('hex');
+
+  it('tells the original from every way a copy can be wrong', async () => {
+    const meta = { bytes: 8, sha256: sha('original') };
+    expect(await checkOriginal(bytes('original'), meta)).toBe('ok');
+    expect(await checkOriginal(bytes('0riginal'), meta)).toBe('digest'); // same size
+    expect(await checkOriginal(bytes('origin'), meta)).toBe('size');
+    expect(await checkOriginal(bytes(''), meta)).toBe('empty');
+    // Records from before: judged by what they do record, never claimed proven.
+    expect(await checkOriginal(bytes('0riginal'), { bytes: 8 })).toBe('unverified');
+    expect(await checkOriginal(bytes('origin'), { bytes: 8 })).toBe('size');
+    expect(await checkOriginal(bytes('anything'), {})).toBe('unverified');
+    expect(await checkOriginal(bytes(''), {})).toBe('empty');
+    expect((['ok', 'unverified', 'empty', 'size', 'digest'] as const).filter(damagedCopy)).toEqual([
+      'empty',
+      'size',
+      'digest',
+    ]);
+  });
+
+  it('does not call a digest it cannot compute either right or wrong', async () => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'crypto')!;
+    Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true });
+    try {
+      const meta = { bytes: 8, sha256: sha('original') };
+      expect(await checkOriginal(bytes('0riginal'), meta)).toBe('unverified');
+      expect(await checkOriginal(bytes('origin'), meta)).toBe('size');
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', real);
+    }
+  });
+
+  it('knows a PDF by its bytes alone, and stores it where every receiver can', () => {
+    const pdf = readFileSync('tests/fixtures/reliability/sample-ticket.pdf');
+    for (const declared of ['', 'application/pdf', 'image/jpeg'])
+      expect(photoFormat(pdf, declared)).toEqual({ ext: 'pdf', mime: 'application/pdf' });
+    expect(nasExt(photoFormat(pdf))).toBe('jpg');
+    // Saying it is one does not make it one.
+    expect(photoFormat(Buffer.from('<html>'), 'application/pdf').ext).toBe('bin');
+  });
+
+  it('saves under the name it came with, and never a path or a false extension', () => {
+    const pdf = { ext: 'pdf', mime: 'application/pdf' };
+    const name = (n?: string) => originalName({ name: n, kind: 'receipt', createdAt: 5 }, pdf);
+    expect(name('Verona ticket.pdf')).toBe('Verona ticket.pdf');
+    expect(name('photo.jpg')).toBe('photo.pdf');
+    expect(name('../../etc/passwd')).not.toMatch(/[/\\]|^\./);
+    expect(name('a\u202egnp.exe')).toBe('a gnp.pdf');
+    expect(name('x'.repeat(400))).toHaveLength(124);
+    for (const empty of [undefined, '', '   ', '...'])
+      expect(name(empty)).toBe('systema-receipt-5.pdf');
   });
 });

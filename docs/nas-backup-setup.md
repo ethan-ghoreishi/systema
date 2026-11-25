@@ -6,6 +6,11 @@ by size and SHA-256), merges in the NAS's newest snapshot, and pushes a new
 snapshot if the NAS lacks anything. Every device you set up (iPhone, Mac) does
 the same, so they stay in step.
 
+Tickets, receipts and screenshots travel exactly as photos do: one file each,
+by id, with what they are for kept in the snapshot. The word _photo_ below means
+those too. A PDF is stored under a `.jpg` name, like anything else the receiver
+has no name for; its bytes are the PDF, and systema reads that from them.
+
 When something fails, Settings → **Backup** says what, in one line — never just
 "normal": couldn't reach the NAS (away from home, NAS asleep), the token was
 refused, nothing at that address, a photo too large for the receiver, the
@@ -14,7 +19,18 @@ and retried with a growing wait (5 minutes, doubling, up to 6 hours) — or at
 once with **Retry failed only** — while everything else, and the data, still
 backs up: that is a **partly backed up** state, shown as such. A failure of the
 receiver itself (token, address, unreachable) pushes and replaces nothing; it
-retries on the next change, reconnect, or app open.
+retries on the next change, reconnect, or app open. A push whose answer never came
+back is **not confirmed** — the NAS may hold it, and the next sync reads what is
+there and carries on — and one refused twice because another device keeps saving
+is **not finished**; neither is ever shown as backed up.
+
+An original the NAS lists but does not hold — or holds damaged — is never quietly
+dropped. It stays in the list this device sends, whatever else is pushed and
+however often the app restarts, and every sync looks for it again, until it
+arrives or you tap **Stop looking** for it in Settings (a deletion, on every
+device). Nothing is stored unless it is the original: its size and SHA-256 must be
+the ones recorded when it was saved. Photos from before those were recorded are
+accepted on whatever they do record.
 
 How two devices combine: each keeps the last few snapshots it agreed with the
 NAS, so changes merge three ways. Edits to different things combine. The same
@@ -27,7 +43,7 @@ them.
 If both devices push before either sees the other's snapshot, the one that
 lands second would leave the NAS with a newest snapshot missing the first's
 work. Each push names the snapshot it was merged from, and the receiver
-(version 3) refuses one that has since been overtaken — nothing written — so
+(version 3 on) refuses one that has since been overtaken — nothing written — so
 that device reads what landed, merges it and pushes that. Against
 an older receiver the two snapshots do fork, and the merge falls back to the
 newest snapshot both devices really share (which is why a few are kept, not
@@ -63,27 +79,65 @@ web/
 
 ### Keep the backup folder out of the web
 
-`systema-backups/` sits next to the receiver, inside the `web` share, so the
-web server serves its files as ordinary static files — the receiver's token
-guards the script, not the folder. What stands in the way is their names:
-every photo is named by a random id, and every snapshot now carries 64 bits of
-randomness after its timestamp, so neither can be guessed. Listing the folder
-is refused by Web Station, so a name cannot be discovered that way either, and
-the receiver writes a `.htaccess` deny rule and a blank `index.html` into the
-folder (Apache honours the first; nginx ignores it).
+As installed, `systema-backups/` sits next to the receiver, inside the `web`
+share, so the web server can serve its files as ordinary static files — the
+receiver's token guards the script, not the folder. What stands in the way is
+their names: every photo is named by a random id, and every snapshot carries 64
+bits of randomness after its timestamp. Listing the folder is refused by Web
+Station, and the receiver writes a `.htaccess` deny rule and a blank
+`index.html` into the folder (Apache honours the first; nginx ignores it). A
+name that leaks is still a file anyone can fetch. Two ways to close that:
 
-That leaves names as the only protection, which is the same thing that
-protects the photos. **For a complete block on nginx**, add a deny rule for
-the path. Web Station's own dialogs (DSM 7) offer no field for it — access
-control profiles are by address, not by path — so it has to go in the nginx
-configuration for the portal that serves `web`:
+**A folder outside the web root (version 4 makes this one line).** Nothing can
+serve what is not under it.
+
+1. Close systema on every device, so that none syncs while the folder moves.
+2. Create a folder the web server can write but does not serve, e.g. a new shared
+   folder `systema-private` (Control Panel → Shared Folder), with read/write for
+   the `http` group — the user Web Station's PHP runs as.
+3. In File Station, **move** `web/systema-backups` into it.
+4. In `systema-backup.php`, set
+   `$BASE = '/volume1/systema-private/systema-backups';` and save it.
+5. Wait a minute. PHP can keep running the previous copy of the script for a
+   few seconds after it changes, and a sync then would start a new, empty
+   `systema-backups` beside it, splitting your copy in two.
+6. In systema, **Test connection**, then **Check NAS copy**: it must find every
+   photo it found before, and `web/systema-backups` must not have come back.
+
+To go back, close systema everywhere, move the folder to `web` again, restore
+the line `$BASE = __DIR__ . '/systema-backups';` and wait the same minute
+before syncing. Nothing in the app, the snapshots or
+the photos knows where they are kept, so either direction changes nothing else.
+If Web Station's PHP profile restricts `open_basedir`, add the new folder to it,
+or the receiver reports that it can't write.
+
+**Or a deny rule for the path.** Web Station's own dialogs (DSM 7) offer no field
+for it — access control profiles are by address, not by path — so it has to go in
+the nginx configuration for the portal that serves `web`:
 
 ```nginx
 location ^~ /systema-backups/ { deny all; }
 ```
 
-Then check it: `https://<yours>.synology.me/systema-backups/data/` and any
-file under it should be refused.
+**Check which you have — with a real file.** A refused listing, a working token
+or a `200` from the receiver proves nothing about the files. Take the name of one
+that exists (File Station → `systema-backups/photos`) and ask for it directly, on
+every address the NAS answers on (the LAN one included):
+
+```sh
+curl -sI https://<yours>/systema-backups/photos/<that name> | head -1
+curl -sI http://192.168.0.20/systema-backups/photos/<that name> | head -1
+```
+
+`403` or `404` is closed. `200` means anyone who knows the name has the file. Do
+the same for one snapshot in `data/`.
+
+_What has been verified, and what has not:_ the automated receiver tests run real
+PHP with PHP's own web server, which — like nginx without a rule — serves every
+file under its root. They show a stored photo and snapshot being fetched with no
+token while the folder is beside the script, refused once it is moved out with
+`$BASE`, the app carrying on across the move, and the move undone. They say
+nothing about any particular NAS: only the check above does.
 
 Snapshots written before the random tail keep their older names until they age
 out — and that takes longer than it sounds: the daily copies are the newest of
@@ -128,11 +182,11 @@ Save, tap **Test connection**, then **Sync now** in the Backup card ("Last
 success" gets a time). Do this on every device. A new or reset device merges
 the NAS copy before it ever pushes, so it can't replace it. **Check NAS copy**
 verifies the snapshot and that every photo it lists is on the NAS at the right
-size, and names any that are missing; photos this device still holds are
+size and (from version 2) with the right SHA-256, and names any that are missing; photos this device still holds are
 queued to upload again — it changes nothing else.
 
 **Updating the receiver (recommended):** the app works with the original
-`systema-backup.php` and every version since. The current version (3) also
+`systema-backup.php` and every version since. The current version (4) also
 
 - reports every stored photo's size **and SHA-256**, so the app verifies a
   photo landed intact before counting it — and replaces a damaged copy, but
@@ -145,6 +199,16 @@ queued to upload again — it changes nothing else.
 - answers a size probe and reports its upload limit and whether
   `display_errors` is on, for **Test connection**;
 - reports an upload over PHP's limit as HTTP 413 with the limit.
+
+Version 4 refuses a token nobody chose. The token it ships with is in a public
+repository; a receiver left on it (or on an empty one) used to let in anyone who
+sent the same words. Now everything but the version check is refused until
+`$TOKEN` is changed, and **Test connection** says that is why. If yours was never
+changed, sync stops on updating — nothing is lost — until you set a token in the
+file and the same one in Settings on each device. A token you did choose keeps
+working, in the header or (older apps) in the URL. The open version check creates
+nothing on disk and says nothing about what is stored: the version, PHP's limits,
+whether the folder can be written and whether a token has been set.
 
 Version 3 adds two things:
 
@@ -161,8 +225,10 @@ Version 3 adds two things:
   would leave the app unable to read the answer at all.
 
 It also keeps two snapshots pushed in the same second, never serves a
-half-written file, and keeps a daily snapshot for 90 days. To update, copy the
-new file over the old one and set `$TOKEN` again.
+half-written file, and keeps a daily snapshot for 90 days. To update, keep a copy
+of the old file **outside `web`** (it holds your token), copy the new one over it,
+and set `$TOKEN` — and `$BASE`, if you moved the folder — again. To go back, put
+the old file back: the folder's layout has not changed.
 
 The current receiver also keeps **one file per photo**: an upload whose name
 differs from a copy already stored (an older app named some PNGs `.jpg`) is
@@ -218,12 +284,12 @@ at the first failure:
    isn't the receiver (just the host, a folder, or a copy of the file
    somewhere Web Station doesn't serve), it looks for the receiver at the
    host's `/systema-backup.php` and switches to it once your token works there;
-3. **Token** — accepted or refused;
+3. **Token** — accepted, refused, or never changed from the one it shipped with;
 4. **Upload size** — a real upload the size of your largest photo (the
    receiver writes nothing for it) arrives intact.
 
-The token never appears in any message, log or backup file. Against a
-version 3 receiver it travels in the `X-Systema-Token` header, so it stays out
+The token never appears in any message, log or backup file. From version 3 on
+it travels in the `X-Systema-Token` header, so it stays out
 of the NAS's own access log too; only against an older receiver does the app
 fall back to putting it in the URL, where that log can pick it up.
 
@@ -330,8 +396,8 @@ Until the receiver is up — or any time you want a belt-and-braces copy:
 
 The ZIP holds the data plus every photo as an ordinary image file, so it opens
 anywhere. It is built without loading all photos into memory. Each photo is
-named for what its bytes are — `.heic`, `.heif`, `.jpg`, `.png`, `.webp`, or
-`.bin` for a file systema can't identify — and restoring reads the format from
+named for what its bytes are — `.heic`, `.heif`, `.jpg`, `.png`, `.webp`,
+`.pdf`, or `.bin` for a file systema can't identify — and restoring reads the format from
 the bytes, so a backup from an older version (which named HEIC `.jpg`) restores
 correctly too. An older version of the app restores a new backup's HEIC photos
 with no type; they are intact, and show wherever that browser can decode HEIC.
@@ -349,9 +415,23 @@ with no type; they are intact, and show wherever that browser can decode HEIC.
    Clipboard) — same check and preview.
 
 Restoring only adds records this device doesn't have — safe over existing data,
-and safe to run twice. To move edits between devices, use NAS sync. Photos a
-restore or sync expects but the NAS doesn't hold are listed by reference under
-Backup — never skipped silently.
+and safe to run twice. To move edits between devices, use NAS sync. A file in the
+backup that is not the original recorded for it (the wrong bytes, cut short,
+empty) is counted and left out, even when the ZIP's own checksum is right. A
+restore that stops part-way says what it kept; choosing the same file again
+finishes it. Photos a restore or sync expects but the NAS doesn't hold are listed
+by reference under Backup — never skipped silently — and a restore made offline
+remembers them for the next sync. A full backup leaves out, and names, any photo
+this device itself holds damaged.
+
+**Documents and older versions of the app.** A version from before documents
+syncs, stores, backs up and restores the originals without showing them, and
+carries what they are for through its own edits and pushes. Two things it does
+not do: restoring a _file_ there brings back the originals but not what they were
+for (the NAS, or restoring the same file here, does), and deleting an expense
+there still deletes a receipt saved with it before this version — unless it has
+since been given another use here, in which case it comes back on the next sync.
+No update is required before syncing.
 
 **Getting back something deleted** (deletions sync to every device): restore
 the last backup file that had it, or pick an older snapshot from
@@ -360,8 +440,9 @@ _Restore from a backup file_ — the trip's photos come back from the NAS too.
 
 ## Security notes
 
-- The receiver answers only token-gated requests and reads and writes only
-  inside `systema-backups/`. It never touches anything else.
+- The receiver answers only requests with a token you chose (version 4; earlier
+  ones also accept the one they ship with) and reads and writes only inside the
+  folder `$BASE` names. It never touches anything else.
 - Don't port-forward DSM itself (5000/5001) — only 443 for Web Station.
 - Keep `$TOKEN` out of the repo; it lives in the PHP file on the NAS and in
   the app's on-device settings.

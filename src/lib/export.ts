@@ -1,6 +1,13 @@
 import type { Table } from 'dexie';
 import { validateBackup } from './backup-validation';
-import { photoRef, photoRefs, photoTime } from './photos';
+import {
+  checkOriginal,
+  damagedCopy,
+  outstandingPhotos,
+  photoRef,
+  photoRefs,
+  photoTime,
+} from './photos';
 import { blobFormat, photoFormat } from './photo-format';
 import { GONE, visitedPlaces, zoneOf, compareMoments, momentWhen } from './moments';
 import { instantToWall, wallLabel } from './tz';
@@ -21,7 +28,7 @@ import { formatSheetDate } from './sheet';
 import { realExpenses, tripTotalGBP, categorySummary } from './expenses';
 import { tripDisplayName, tripShape } from './trip-shape';
 import { formatGBP } from './money';
-import { TOMBSTONE, isLocalKey, same, type SyncRecords } from './sync';
+import { TOMBSTONE, docLink, isLocalKey, same, type PhotoMeta, type SyncRecords } from './sync';
 
 /**
  * Trip pack (Markdown) + the prefilled journaling prompt, and a full JSON
@@ -441,13 +448,18 @@ export const BACKUP_JSON = 'systema-backup.json';
 const README = `systema backup
 
 systema-backup.json  trips, legs, stops, expenses, journals (all text)
-photos/              every photo, as an ordinary image file named by its id
+photos/              every photo, ticket and receipt, as an ordinary image or
+                     PDF file named by its id
 
 Restore: systema -> Settings -> Restore from a backup file, and pick this .zip.
 Restoring only adds what the device doesn't already have.
 `;
 
-/** One stored photo's bytes, fetched when its turn comes (see ZipEntry.data). */
+/**
+ * One stored original's bytes, fetched when its turn comes (see ZipEntry.data)
+ * and checked against what was recorded when it was saved: a backup that
+ * carried a damaged copy would restore it as if it were the photo.
+ */
 async function storedPhoto(id: string): Promise<Blob> {
   const photo = await db.photos.get(id);
   // Deleted between listing the photos and reaching this one. Refusing is the
@@ -459,6 +471,18 @@ async function storedPhoto(id: string): Promise<Blob> {
   return photo.blob;
 }
 
+/** A stored original's bytes; WebKit fails a stored Blob's read now and then, and then allows it. */
+async function readStored(blob: Blob, id: string): Promise<ArrayBuffer> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await blob.arrayBuffer();
+    } catch (err) {
+      if (attempt >= 2) throw err;
+      blob = (await db.photos.get(id))?.blob ?? blob;
+    }
+  }
+}
+
 /**
  * Full backup as a ZIP: the data snapshot plus every photo as its own file.
  * The data is read in one transaction (a consistent copy); each photo's bytes
@@ -468,6 +492,8 @@ async function storedPhoto(id: string): Promise<Blob> {
  */
 export async function buildZipBackup(
   onProgress?: (done: number, total: number) => void,
+  /** Told of each original left out because its stored bytes are no longer what was saved. */
+  onDamaged?: (meta: PhotoMeta) => void,
 ): Promise<Blob> {
   const names: { id: string; ext: string }[] = [];
   const data = await db.transaction(
@@ -494,15 +520,28 @@ export async function buildZipBackup(
   // Named for what the bytes are, not what an older copy called them (a HEIC
   // synced or restored before this version is typed JPEG). Read after the
   // snapshot: waiting on a Blob inside it could let its transaction commit.
+  // A copy that is no longer the original is left out and named: its record
+  // still goes in, so a restore says the photo is missing instead of
+  // presenting damage as the photo.
+  const intact: typeof names = [];
   for (const n of names) {
     const p = await db.photos.get(n.id);
-    if (p) n.ext = (await blobFormat(p.blob)).ext;
+    if (!p) {
+      intact.push(n); // deleted meanwhile: storedPhoto says so
+      continue;
+    }
+    n.ext = (await blobFormat(p.blob)).ext;
+    if (damagedCopy(await checkOriginal(await readStored(p.blob, n.id), p))) onDamaged?.(p);
+    else intact.push(n);
   }
   return zip(
     [
       { name: BACKUP_JSON, data: new Blob([JSON.stringify(data)], { type: 'application/json' }) },
       { name: 'README.txt', data: new Blob([README]) },
-      ...names.map(({ id, ext }) => ({ name: `photos/${id}.${ext}`, data: () => storedPhoto(id) })),
+      ...intact.map(({ id, ext }) => ({
+        name: `photos/${id}.${ext}`,
+        data: () => storedPhoto(id),
+      })),
     ],
     { onProgress },
   );
@@ -531,6 +570,7 @@ export async function readBackupFile(
       webp: 'image/webp',
       heic: 'image/heic',
       heif: 'image/heif',
+      pdf: 'application/pdf',
     };
     const files = new Map(
       entries
@@ -585,9 +625,14 @@ export async function buildDataBackup(): Promise<Backup> {
           db.fxRates.toArray(),
           db.kv.toArray(),
         ]);
+        const held = new Set<string>();
         await db.photos.each(({ blob: _blob, ...meta }) => {
+          held.add(meta.id);
           photosMeta.push(meta);
         });
+        // Listed elsewhere and not here yet: still listed, never dropped.
+        for (const meta of Object.values(await outstandingPhotos()))
+          if (!held.has(meta.id)) photosMeta.push(meta);
         return rows;
       },
     );
@@ -624,6 +669,20 @@ export interface ImportResult {
   filled: number;
   /** Photos listed in the backup whose file is missing from it. */
   missingPhotos: number;
+  /** Photo files in the backup that are not the original recorded for them: never stored. */
+  damagedPhotos: number;
+  /** What documents are for (a booking, a payment), added. */
+  links: number;
+}
+
+/** A restore that stopped part-way: the records and the photos already saved are kept. */
+export class PartialRestoreError extends Error {
+  constructor(
+    readonly result: ImportResult,
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause));
+  }
 }
 
 /** Status-message tail: flag edits that didn't transfer, stay quiet when identical. */
@@ -633,7 +692,10 @@ export function importNote(r: ImportResult): string {
     (r.differing
       ? ` ${r.differing} record(s) on this device differ from the backup and stay as they are.`
       : '') +
-    (r.missingPhotos ? ` ${r.missingPhotos} photo file(s) were missing from the backup.` : '')
+    (r.missingPhotos ? ` ${r.missingPhotos} photo file(s) were missing from the backup.` : '') +
+    (r.damagedPhotos
+      ? ` ${r.damagedPhotos} photo file(s) in the backup are not the original that was saved, and are left out.`
+      : '')
   );
 }
 
@@ -677,19 +739,28 @@ export async function importBackup(
   validateBackup(data);
   // Blob decoding is asynchronous work outside IndexedDB. Doing it inside the
   // write transaction can let that transaction commit before all photos arrive.
-  const legacy = dryRun
-    ? data.photos.map((p) => ({ ...p.meta, blob: new Blob(), backedUp: false }))
-    : await Promise.all(
-        data.photos.map(async (p) => ({
-          ...p.meta,
-          blob: await dataUrlToBlob(p.dataUrl),
-          backedUp: false,
-        })),
-      );
+  // Every file is put to its record first, one at a time, so what is damaged is
+  // known (and said) before anything is written.
+  let damagedPhotos = 0;
+  const intact = async (blob: Blob, meta: PhotoMeta) => {
+    const ok = !damagedCopy(await checkOriginal(await blob.arrayBuffer(), meta));
+    if (!ok) damagedPhotos += 1;
+    return ok;
+  };
+  const here = new Set((await db.photos.toCollection().primaryKeys()) as string[]);
+  const legacy: Photo[] = [];
+  for (const p of data.photos) {
+    const blob = await dataUrlToBlob(p.dataUrl);
+    if (await intact(blob, p.meta)) legacy.push({ ...p.meta, blob, backedUp: false });
+  }
   const metas = data.photosMeta ?? [];
-  const zipPhotos = metas
-    .filter((m) => files.has(m.id))
-    .map((m) => ({ ...m, blob: files.get(m.id)!, backedUp: false }));
+  const zipPhotos: Photo[] = [];
+  for (const m of metas) {
+    const blob = files.get(m.id);
+    // A real restore checks each file as it is written, below.
+    if (blob && (!dryRun || here.has(m.id) || (await intact(blob, m))))
+      zipPhotos.push({ ...m, blob, backedUp: false });
+  }
   let zipToAdd: Photo[] = [];
   const result: ImportResult = {
     trips: 0,
@@ -702,6 +773,8 @@ export async function importBackup(
     differing: 0,
     filled: 0,
     missingPhotos: files.size ? metas.filter((m) => !files.has(m.id)).length : 0,
+    damagedPhotos,
+    links: 0,
   };
   await db.transaction(
     dryRun ? 'r' : 'rw',
@@ -759,7 +832,10 @@ export async function importBackup(
         if (write) for (const [id, patch] of patches) await table.update(id, patch as object);
         return fresh;
       }
-      result.trips = (await addMissing(db.trips, data.trips, (r) => r.id)).length;
+      const newTrips = new Set(
+        (await addMissing(db.trips, data.trips, (r) => r.id)).map((t) => t.id),
+      );
+      result.trips = newTrips.size;
       result.cities = (await addMissing(db.cities, data.cities, (r) => r.id)).length;
       result.stops = (await addMissing(db.stops, data.stops, (r) => r.id)).length;
       result.expenses = (await addMissing(db.expenses, data.expenses, (r) => r.id)).length;
@@ -769,7 +845,26 @@ export async function importBackup(
       ).length;
       // Rates and photo files are this device's own cache/state; not user edits.
       await addMissing(db.fxRates, data.fxRates, (r) => r.code, { compare: false });
-      // Device settings and sync state never come from a backup.
+      // What each document is for comes back with it. Nothing else in the
+      // key/value rows does: device settings and sync state stay this device's.
+      // A document deleted here on purpose gets no link back on its own: only
+      // with its file, or with the trip that is being restored around it.
+      const gone = new Set(await db.kv.where('key').startsWith(TOMBSTONE).primaryKeys());
+      const known = new Set([
+        ...here,
+        ...legacy.map((p) => p.id),
+        ...metas
+          .filter(
+            (m) => files.has(m.id) || newTrips.has(m.tripId) || !gone.has(`${TOMBSTONE}${m.id}`),
+          )
+          .map((m) => m.id),
+      ]);
+      for (const row of data.settings) {
+        const l = docLink(row);
+        if (!l || !known.has(l.docId) || (await db.kv.get(row.key))) continue;
+        result.links += 1;
+        if (!dryRun) await db.kv.add({ key: row.key, value: l });
+      }
       const added = await addMissing(db.photos, legacy, (r) => r.id, { compare: false });
       // Restoring a photo from a backup un-deletes it, here and (via sync) elsewhere.
       if (added.length && !dryRun) await db.kv.bulkDelete(added.map((p) => `${TOMBSTONE}${p.id}`));
@@ -788,23 +883,33 @@ export async function importBackup(
   // up to ~16 MB so memory stays bounded however large the backup. Re-running
   // the restore completes any batch an interruption missed.
   result.photos -= zipToAdd.length;
-  for (let i = 0; i < zipToAdd.length; ) {
-    const batch: typeof zipToAdd = [];
-    for (let bytes = 0; i < zipToAdd.length && (!batch.length || bytes < 16e6); i += 1) {
-      const p = zipToAdd[i];
-      // Typed by its bytes: an older backup named a HEIC .jpg.
-      const blob = typed(await p.blob.arrayBuffer(), p.blob.type);
-      bytes += blob.size;
-      batch.push({ ...p, blob });
+  try {
+    for (let i = 0; i < zipToAdd.length; ) {
+      const batch: typeof zipToAdd = [];
+      for (let bytes = 0; i < zipToAdd.length && (!batch.length || bytes < 16e6); i += 1) {
+        const p = zipToAdd[i];
+        // Typed by its bytes: an older backup named a HEIC .jpg. Checked again
+        // on the copy being stored: the file is read afresh here.
+        const buf = await p.blob.arrayBuffer();
+        if (damagedCopy(await checkOriginal(buf, p))) {
+          result.damagedPhotos += 1;
+          continue;
+        }
+        const blob = typed(buf, p.mime ?? p.blob.type);
+        bytes += blob.size;
+        batch.push({ ...p, blob });
+      }
+      await db.transaction('rw', db.photos, db.kv, async () => {
+        const existing = await db.photos.bulkGet(batch.map((p) => p.id));
+        const fresh = batch.filter((_, j) => !existing[j]);
+        if (!fresh.length) return;
+        await db.photos.bulkAdd(fresh);
+        await db.kv.bulkDelete(fresh.map((p) => `${TOMBSTONE}${p.id}`));
+        result.photos += fresh.length;
+      });
     }
-    await db.transaction('rw', db.photos, db.kv, async () => {
-      const existing = await db.photos.bulkGet(batch.map((p) => p.id));
-      const fresh = batch.filter((_, j) => !existing[j]);
-      if (!fresh.length) return;
-      await db.photos.bulkAdd(fresh);
-      await db.kv.bulkDelete(fresh.map((p) => `${TOMBSTONE}${p.id}`));
-      result.photos += fresh.length;
-    });
+  } catch (err) {
+    throw new PartialRestoreError(result, err);
   }
   return result;
 }

@@ -1,4 +1,5 @@
-import { test, expect } from './fixtures';
+import { readFileSync } from 'node:fs';
+import { test, expect, seedWalkthrough } from './fixtures';
 import type { Page } from '@playwright/test';
 import { FakeNas, device, sync } from './nas-fake';
 
@@ -928,4 +929,399 @@ test('decimal commas record the actual payment; invalid amounts cannot silently 
   await page.getByRole('link', { name: 'Expenses', exact: true }).click();
   await page.locator('.expense-row:not(.expense-row--skeleton)').click();
   await expect(page.getByText('£12.5', { exact: true })).toBeVisible();
+});
+
+// ---- Three tickets, one original each, and what they are for ----
+
+const ticketPdf = {
+  name: 'ZZ middle ticket.pdf',
+  mimeType: 'application/pdf',
+  buffer: readFileSync('tests/fixtures/reliability/sample-ticket.pdf'),
+};
+const screenshot = {
+  name: 'IMG_0042.PNG',
+  mimeType: 'image/png',
+  buffer: readFileSync('tests/fixtures/reliability/sample.png'),
+};
+const stored = (page: Page) =>
+  page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const docs = (await db.photos.toArray()).filter((p) => p.kind === 'receipt');
+    const links = await db.kv.where('key').startsWith('doc-link:').toArray();
+    const name = (id: string) => docs.find((d) => d.id === id)?.name;
+    return {
+      docs: docs.map((d) => d.name).sort(),
+      links: links
+        .map((l) => l.value as { docId: string; kind: string; ref: string })
+        .map((l) => `${name(l.docId)} → ${l.kind === 'need' ? l.ref : 'payment'}`)
+        .sort(),
+    };
+  });
+
+test('a document saved before it is placed opens from the trip, the booking and the expense, stored once', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2027-03-01T12:00:00Z'));
+  await page.goto('/');
+  const t = await seedWalkthrough(page);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  const docs = page.getByRole('region', { name: 'Tickets and documents' });
+  await docs
+    .locator('input[type="file"]')
+    .setInputFiles([
+      ticketPdf,
+      screenshot,
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a ticket') },
+    ]);
+  await expect(docs.getByRole('status')).toHaveText('2 saved with the trip.');
+  await expect(docs.getByRole('alert')).toContainText('notes.txt is not a picture or a PDF');
+  await expect(docs.getByText('Not matched yet')).toHaveCount(2);
+  await capture(page, 'documents-unmatched');
+
+  // Book the middle flight and pay for it: one payment.
+  const middle = need(page, 'Ticket Verona → Tirana');
+  await expect(middle).toContainText('VRN ZZ 202');
+  await middle.getByRole('button', { name: /Book it/ }).click();
+  const sheet = page.locator('dialog.modal[open]');
+  await sheet.getByLabel('What it cost, for everyone').fill('41.50');
+  await sheet.getByLabel('Booking reference').fill('SAMPLE-MID-7');
+  await save(page);
+  await expect(page.getByText(/£41.50 is in Expenses/)).toBeVisible();
+
+  // Matched later, twice, without picking the file again.
+  await docs.getByRole('button', { name: 'Match ZZ middle ticket.pdf' }).click();
+  const what = docs.getByLabel('What it is for');
+  await what.selectOption({ label: 'Ticket Verona → Tirana' });
+  await expect(docs.getByRole('status')).toHaveText('Matched to Ticket Verona → Tirana.');
+  await what.selectOption({ label: 'Flight — Verona to Tirana, £41.50' });
+  await expect(docs.locator('.doc', { hasText: 'ZZ middle ticket.pdf' })).toContainText(
+    'For Ticket Verona → Tirana · Flight — Verona to Tirana, £41.50',
+  );
+  expect(await stored(page)).toEqual({
+    docs: ['IMG_0042.PNG', 'ZZ middle ticket.pdf'],
+    links: [
+      'ZZ middle ticket.pdf → need'.replace('need', `flight:${t.verona}`),
+      'ZZ middle ticket.pdf → payment',
+    ],
+  });
+
+  // From the line on Before you go.
+  await page.reload();
+  await sorted(page);
+  await page
+    .getByRole('button', { name: 'Open ZZ middle ticket.pdf for Ticket Verona → Tirana' })
+    .click();
+  const viewer = page.getByRole('dialog', { name: 'Document' });
+  await expect(viewer).toContainText('ZZ middle ticket.pdf');
+  const href = await viewer.getByRole('link', { name: 'Open the PDF' }).getAttribute('href');
+  expect(
+    await page.evaluate(
+      async (u) => Array.from(new Uint8Array(await (await fetch(u!)).arrayBuffer())),
+      href,
+    ),
+  ).toEqual(Array.from(ticketPdf.buffer));
+  // Escape closes it, and the focus is back on what opened it.
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Open ZZ middle ticket.pdf for Ticket Verona → Tirana' }),
+  ).toBeFocused();
+
+  // From the booking's own sheet, and the screenshot added to it from there.
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Edit' }).click();
+  await expect(sheet.getByRole('button', { name: 'Open ZZ middle ticket.pdf' })).toBeVisible();
+  await sheet.getByLabel('Use one already saved').selectOption({ label: 'IMG_0042.PNG' });
+  await expect(sheet.getByRole('button', { name: 'Open IMG_0042.PNG' })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Open IMG_0042.PNG' }).click();
+  await expect(page.getByRole('dialog', { name: 'Photograph' }).locator('img')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Photograph' })).toHaveCount(0);
+  await expect(sheet.getByRole('heading', { name: 'Ticket Verona → Tirana' })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+
+  // From the reopened expense; taken off there, it stays with the booking.
+  await page.goto(`/#/trip/${t.trip}/expenses`);
+  await page.locator('.expense-row', { hasText: 'Verona to Tirana' }).click();
+  await sheet.getByRole('button', { name: 'Open ZZ middle ticket.pdf' }).click();
+  await expect(viewer.getByRole('link', { name: 'Open the PDF' })).toBeVisible();
+  await viewer.getByRole('button', { name: 'Close document' }).click();
+  await sheet.getByRole('button', { name: 'Take off ZZ middle ticket.pdf' }).click();
+  await sheet.getByRole('button', { name: 'Cancel' }).click(); // dropped with the edit
+  expect((await stored(page)).links).toContain('ZZ middle ticket.pdf → payment');
+  await page.locator('.expense-row', { hasText: 'Verona to Tirana' }).click();
+  await sheet.getByRole('button', { name: 'Take off ZZ middle ticket.pdf' }).click();
+  await sheet.getByLabel('Use one already saved').selectOption({ label: 'IMG_0042.PNG' });
+  await sheet.locator('input[type="file"]').setInputFiles({ ...screenshot, name: 'till.png' });
+  await expect(sheet.getByText('Saved with this expense')).toBeVisible();
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  expect(await stored(page)).toEqual({
+    docs: ['IMG_0042.PNG', 'ZZ middle ticket.pdf', 'till.png'],
+    links: [
+      `IMG_0042.PNG → flight:${t.verona}`,
+      'IMG_0042.PNG → payment',
+      `ZZ middle ticket.pdf → flight:${t.verona}`,
+      'till.png → payment',
+    ],
+  });
+
+  // Deleting the payment leaves every original, and reopens nothing booked.
+  page.on('dialog', (d) => d.accept());
+  await page.locator('.expense-row', { hasText: 'Verona to Tirana' }).click();
+  await sheet.getByRole('button', { name: 'Delete expense' }).click();
+  await expect(sheet).toHaveCount(0);
+  expect((await stored(page)).docs).toEqual(['IMG_0042.PNG', 'ZZ middle ticket.pdf', 'till.png']);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await sorted(page);
+  await expect(need(page, 'Ticket Verona → Tirana').first()).toContainText('Booking SAMPLE-MID-7');
+
+  // The original goes only when it is itself deleted, and from everywhere.
+  await docs.getByRole('button', { name: 'Match ZZ middle ticket.pdf' }).click();
+  await docs.getByRole('button', { name: 'Delete document' }).click();
+  await expect(docs.getByRole('status')).toHaveText('Document deleted.');
+  expect((await stored(page)).docs).toEqual(['IMG_0042.PNG', 'till.png']);
+
+  // None of it is in anything shown or shared as the trip's own pictures.
+  await page.goto(`/#/trip/${t.trip}/export`);
+  await page.locator('summary', { hasText: 'Photo list (2' }).click(); // the two journal photos
+  await page.locator('summary', { hasText: 'Preview trip pack' }).click();
+  await expect(page.locator('.pack-preview')).not.toContainText(/IMG_0042|till\.png|middle ticket/);
+});
+
+test('a failed save of documents keeps what was saved and offers the rest again', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const t = await seedWalkthrough(page);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    let n = 0;
+    const real = db.photos.bulkAdd.bind(db.photos);
+    (db.photos as any).bulkAdd = (...a: any[]) => {
+      n += 1;
+      if (n === 2) throw new Error('Synthetic quota exceeded');
+      return (real as any)(...a);
+    };
+  });
+  const docs = page.getByRole('region', { name: 'Tickets and documents' });
+  await docs.locator('input[type="file"]').setInputFiles([ticketPdf, screenshot]);
+  await expect(docs.getByRole('alert')).toContainText('Not saved: Synthetic quota exceeded');
+  expect((await stored(page)).docs).toEqual(['ZZ middle ticket.pdf']);
+  await docs.getByRole('button', { name: 'Try the rest again (1)' }).click();
+  await expect(docs.getByRole('status')).toHaveText('1 saved with the trip.');
+  expect((await stored(page)).docs).toEqual(['IMG_0042.PNG', 'ZZ middle ticket.pdf']);
+});
+
+test('London → Verona → Tirana → London: three tickets, when to leave and land, and a connection that is not one', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2027-03-11T12:00:00Z'));
+  await page.goto('/');
+  const t = await seedWalkthrough(page);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+
+  // Three tickets, and the times at each end of the trip.
+  const labels = page.locator('.before > .need .need-label');
+  await expect(labels.filter({ hasText: 'Ticket' })).toHaveText([
+    'Ticket out',
+    'Ticket Verona → Tirana',
+    'Ticket home',
+  ]);
+  const card = page.getByRole('region', { name: 'Next departure' });
+  await expect(card).toContainText('Leave for STN by Fri 12 Mar, 02:13.');
+  await expect(card).toContainText('It takes 34 min to reach');
+  await expect(card).toContainText('lands Verona Fri 12 Mar, 09:35');
+  await expect(card).toContainText('Flight home lands Mon 15 Mar, 00:35 at STN · home at 02:20.');
+  await capture(page, 'three-tickets');
+  await page.goto('/');
+  await expect(page.locator('.trip-card', { hasText: 'ZZ Verona' })).toContainText(
+    'Leave for STN by Fri 12 Mar, 02:13',
+  );
+  await page.goto(`/#/trip/${t.trip}/plan`);
+
+  // The calendar has the same two times.
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    card.getByRole('button', { name: 'Calendar reminders' }).click(),
+  ]);
+  const ics = Buffer.concat(await (await file.createReadStream()).toArray())
+    .toString()
+    .replace(/\r\n /g, '');
+  expect(ics).toContain('DTSTART:20270312T012800Z\r\nDTEND:20270312T021300Z'); // get ready
+  expect(ics).toContain('DTSTART:20270312T021300Z\r\nDTEND:20270312T042000Z'); // leave, until STN
+  expect(ics).toContain('the 03:02 Coach to STN\\, 34 min to reach it');
+
+  // The editor says the sum, and clearing the approach says it is not set.
+  await card.getByRole('button', { name: 'Adjust Home → Verona' }).click();
+  const sheet = page.locator('dialog.modal[open]');
+  await expect(sheet.getByRole('status')).toContainText(
+    'Leave by 02:13 — the 03:02 coach, 34 min to reach it, 15 min spare. Past 02:28 the spare is gone.',
+  );
+  await sheet.getByLabel('How long it takes to reach it (min)').fill('');
+  await expect(sheet.getByRole('status')).toContainText(
+    'Leave by 02:47 — the 03:02 coach, time to reach it not set, 15 min spare.',
+  );
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+
+  // The phases, as the clock reaches them.
+  for (const [at, stage, words] of [
+    ['2027-03-12T01:40:00Z', 'Prepare', 'Start getting ready'],
+    ['2027-03-12T02:05:00Z', 'Leave by', 'by 02:13'],
+    ['2027-03-12T02:20:00Z', 'Time to go', 'go by 02:28'],
+    ['2027-03-12T02:40:00Z', 'Plan B', 'no longer reach the 03:02'],
+    ['2027-03-12T07:00:00Z', 'Later', 'Leave for VRN'],
+  ]) {
+    await page.clock.setFixedTime(new Date(at));
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(card.locator('.depart-stage')).toHaveText(stage);
+    await expect(card).toContainText(words);
+  }
+  await page.clock.setFixedTime(new Date('2027-03-11T12:00:00Z'));
+  await page.reload();
+
+  // The middle flight is said to be on the ticket out: nothing to buy for it,
+  // and not sorted until that ticket is.
+  await need(page, 'Ticket Verona → Tirana').getByRole('button').click();
+  await sheet.getByLabel('This journey is on').selectOption({ label: 'The ticket out' });
+  await expect(sheet.getByLabel('What it cost, for everyone')).toHaveCount(0);
+  await expect(sheet.getByLabel('Booking reference')).toHaveCount(0);
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  await expect(need(page, 'Ticket out').first()).toContainText('also covers Verona → Tirana');
+  await expect(need(page, 'Ticket Verona → Tirana')).toContainText('on the ticket out');
+  await expect(
+    page.getByRole('region', { name: 'Before you go' }).locator('.before-count'),
+  ).toHaveText('11 to sort out');
+  await need(page, 'Ticket out').first().getByRole('button').click();
+  await sheet.getByLabel('Booking reference').fill('THRU-1');
+  await save(page);
+  await expect(page.getByText('Ticket out: booked.')).toBeVisible();
+  await sorted(page);
+  await expect(page.locator('.before-done')).toContainText('On the ticket out');
+
+  // A reference of its own is never thrown away by that choice: it says the
+  // journey is not on another ticket, and has to be taken out in plain sight.
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Change' }).click();
+  await sheet.getByLabel('This journey is on').selectOption({ label: 'A ticket of its own' });
+  await sheet.getByLabel('Booking reference').fill('OWN-REF-9');
+  await expect(sheet.getByLabel('This journey is on')).toBeDisabled();
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Price it' }).click();
+  await expect(sheet.getByLabel('Booking reference')).toHaveValue('OWN-REF-9');
+  await expect(sheet.getByLabel('This journey is on')).toBeDisabled();
+  await sheet.getByLabel('Link to the flight or ticket').fill('https://example.test/mid');
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  const exit = () =>
+    page.evaluate(async (id) => {
+      const { db } = await import('/src/lib/db.ts');
+      const { ref, ticketBy, link } = (await db.cities.get(id))!.exit!;
+      return { ref, ticketBy, link };
+    }, t.verona);
+  expect(await exit()).toEqual({
+    ref: 'OWN-REF-9',
+    ticketBy: undefined,
+    link: 'https://example.test/mid',
+  });
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Price it' }).click();
+  await sheet.getByLabel('Booking reference').fill('');
+  await sheet.getByLabel('This journey is on').selectOption({ label: 'The ticket out' });
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  expect(await exit()).toEqual({
+    ref: undefined,
+    ticketBy: 'flight:outbound',
+    link: 'https://example.test/mid',
+  });
+
+  // The ticket's PDF opens from both, kept once.
+  await page.getByRole('button', { name: 'Ticket out: Price it' }).click();
+  await sheet.locator('input[type="file"]').setInputFiles(ticketPdf);
+  await expect(sheet.getByRole('status')).toHaveText('1 saved with the trip.');
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Open ZZ middle ticket.pdf for Ticket Verona → Tirana' }),
+  ).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Open ZZ middle ticket.pdf' })).toBeVisible();
+
+  // Cancelled: it is a ticket of its own after all, and to be bought again.
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Change' }).click();
+  await sheet.getByLabel('This journey is on').selectOption({ label: 'A ticket of its own' });
+  await save(page);
+  await expect(need(page, 'Ticket Verona → Tirana').first()).not.toContainText('ticket out');
+  await expect(
+    page.getByRole('region', { name: 'Before you go' }).locator('.before-count'),
+  ).toHaveText('11 to sort out');
+
+  // Entered from Expenses instead: matched to the flight as it is typed, and
+  // edited there and here as the same one payment.
+  await page.goto(`/#/trip/${t.trip}/expenses`);
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await sheet.getByRole('button', { name: 'GBP', exact: true }).click();
+  await sheet.getByLabel('Amount (GBP)').fill('41.50');
+  await sheet.getByRole('button', { name: 'Flight', exact: true }).first().click();
+  await sheet.locator('.more-details summary').click();
+  await sheet.getByLabel('Pays for').selectOption({ label: 'Ticket Verona → Tirana' });
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await sorted(page);
+  await expect(page.locator('.before-done')).toContainText('£41.50');
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Edit' }).click();
+  await expect(sheet.getByLabel('What it cost, for everyone')).toHaveValue('41.5');
+  // Its own payment answers for it, so it cannot also be on another ticket.
+  await expect(sheet.getByLabel('This journey is on')).toHaveCount(0);
+  await sheet.getByLabel('What it cost, for everyone').fill('45');
+  await save(page);
+  await page.goto(`/#/trip/${t.trip}/expenses`);
+  await expect(page.locator('.expense-row')).toHaveCount(1);
+  await expect(page.locator('.expense-row')).toContainText('£45.00');
+  // Unlinked: still spent, and the flight is asked for again.
+  await page.locator('.expense-row').click();
+  await sheet.getByLabel('Pays for').selectOption({ label: 'Nothing on Before you go' });
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await expect(
+    page.locator('.before > .need', { hasText: 'Ticket Verona → Tirana' }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(async () => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.expenses.toArray()).map((e) => [e.amountGBP, e.need]);
+    }),
+  ).toEqual([[45, '']]);
+
+  // Checking in is asked for close to each flight, the middle one included.
+  await page.clock.setFixedTime(new Date('2027-03-12T20:00:00Z'));
+  await page.reload();
+  const checkIn = page.locator('.before > .need', { hasText: 'Check in — flight from Verona' });
+  await checkIn.getByRole('button', { name: 'Checked in' }).click();
+  await expect(checkIn).toHaveCount(0);
+
+  // A city after Tirana: its flight home is a new one to book, and Tirana's
+  // keeps whatever was bought for it.
+  await page.evaluate(
+    async ([trip]) => {
+      const { db } = await import('/src/lib/db.ts');
+      const { bookNeed, tripNeeds } = await import('/src/lib/needs.ts');
+      const tr = (await db.trips.get(trip))!;
+      const cities = await db.cities.where('tripId').equals(trip).toArray();
+      const home = tripNeeds(tr, cities, [], []).find((n) => n.key === 'flight:inbound')!;
+      await bookNeed(tr, home, { amountGBP: 60 });
+    },
+    [t.trip],
+  );
+  await page.goto(`/#/trip/${t.trip}/edit`);
+  await page.getByLabel('Add a city').fill('Athens');
+  await page.getByRole('button', { name: 'Add city' }).click();
+  await expect(page.locator('.leg')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.locator('.before > .need', { hasText: 'Ticket home' })).toBeVisible();
+  await sorted(page);
+  await expect(
+    page.locator('.before-done .need', { hasText: 'Ticket Tirana → Athens' }),
+  ).toContainText('£60');
 });

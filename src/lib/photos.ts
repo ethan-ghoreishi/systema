@@ -1,6 +1,6 @@
 import { db, type Photo, type PhotoKind } from './db';
 import { newId } from './ids';
-import { TOMBSTONE } from './sync';
+import { DOC_LINK, TOMBSTONE, same, type PhotoMeta } from './sync';
 import { exifTime } from './exif';
 import { wallToInstant } from './tz';
 import { photoFormat, type PhotoFormat } from './photo-format';
@@ -26,6 +26,30 @@ export async function sha256Hex(buf: ArrayBuffer): Promise<string | undefined> {
   const digest = await crypto.subtle.digest('SHA-256', buf);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+export type OriginalCheck = 'ok' | 'unverified' | 'empty' | 'size' | 'digest';
+
+/**
+ * Whether these bytes are the original a record describes. Every way a copy
+ * comes back — a backup file, an older JSON one, the NAS — is put to it before
+ * it is stored: a checksum over the container says the copy arrived, not that
+ * it was the right one. 'unverified' is a record too old to say (or a platform
+ * without WebCrypto) whose size, where known, still matches: kept, never
+ * claimed as proven.
+ */
+export async function checkOriginal(
+  buf: ArrayBuffer,
+  meta: Pick<Photo, 'bytes' | 'sha256'>,
+): Promise<OriginalCheck> {
+  if (!buf.byteLength) return 'empty';
+  if (meta.bytes != null && meta.bytes !== buf.byteLength) return 'size';
+  const sha256 = meta.sha256 ? await sha256Hex(buf) : undefined;
+  if (!sha256) return 'unverified';
+  return sha256 === meta.sha256 ? 'ok' : 'digest';
+}
+
+/** The copy is not the original it is meant to be. */
+export const damagedCopy = (c: OriginalCheck) => c !== 'ok' && c !== 'unverified';
 
 /** When a picked image was taken: EXIF first, else the file's own date if it isn't "now". */
 export async function captureTime(file: Blob, tz?: string): Promise<number | undefined> {
@@ -84,6 +108,9 @@ async function photoRecord(
     bytes: buf.byteLength,
     ...(sha256 ? { sha256 } : {}),
     ...(takenAt != null ? { takenAt } : {}),
+    ...(target.kind === 'receipt' && (file as File).name
+      ? { name: (file as File).name, ...(file.type ? { mime: file.type } : {}) }
+      : {}),
     createdAt,
   };
 }
@@ -186,27 +213,75 @@ export function photoTime(p: Pick<Photo, 'takenAt' | 'createdAt'>): number {
 }
 
 /**
- * Delete photos and record a tombstone for each, so the deletion reaches other
- * devices (sync never infers a photo deletion from absence: it may be the only
- * copy). `only` narrows which of the matches go — a moment's photos are
- * indexed under the stop it was linked to as well, and must not go with that
- * stop. Call inside a transaction that includes db.photos and db.kv.
+ * Originals another copy of this data lists and this device does not hold yet:
+ * the NAS had no file for them, a restore was interrupted, or it ran offline.
+ * Kept (device-local) until they arrive or are deliberately given up, so a
+ * push for something else can never quietly drop them from the NAS's list.
+ */
+export const OUTSTANDING_KEY = 'local:outstandingPhotos';
+
+export async function outstandingPhotos(): Promise<Record<string, PhotoMeta>> {
+  return ((await db.kv.get(OUTSTANDING_KEY))?.value as Record<string, PhotoMeta> | undefined) ?? {};
+}
+
+/** Replace the outstanding list, writing only when it changed. Call inside a transaction on db.kv. */
+export async function setOutstanding(next: Record<string, PhotoMeta>): Promise<void> {
+  const had = await db.kv.get(OUTSTANDING_KEY);
+  if (!Object.keys(next).length) {
+    if (had) await db.kv.delete(OUTSTANDING_KEY);
+  } else if (!same((had?.value as object) ?? {}, next))
+    await db.kv.put({ key: OUTSTANDING_KEY, value: next });
+}
+
+/**
+ * Delete originals and record a tombstone for each, so the deletion reaches
+ * other devices (sync never infers a photo deletion from absence: it may be
+ * the only copy). Their document links go with them, and one still outstanding
+ * is given up too — left behind, it would bring its trip back with it. `only`
+ * narrows which of the matches go — a moment's photos are indexed under the
+ * stop it was linked to as well, and must not go with that stop. Call inside a
+ * transaction that includes db.photos and db.kv.
  */
 export async function deletePhotosWhere(
-  index: 'id' | 'tripId' | 'stopId' | 'expenseId' | 'momentId',
+  index: 'id' | 'tripId' | 'stopId' | 'momentId',
   value: string,
-  only?: (photo: Photo) => boolean,
+  only?: (photo: Pick<Photo, 'momentId'>) => boolean,
 ): Promise<void> {
   const match = db.photos.where(index).equals(value);
   const ids = (await (only ? match.filter(only) : match).primaryKeys()) as string[];
-  if (!ids.length) return;
+  const waiting = await outstandingPhotos();
+  const given = Object.values(waiting).filter((m) => m[index] === value && (!only || only(m)));
+  const all = [...new Set([...ids, ...given.map((m) => m.id)])];
+  if (!all.length) return;
   const at = Date.now();
-  await db.kv.bulkPut(ids.map((id) => ({ key: `${TOMBSTONE}${id}`, value: at })));
+  await db.kv.bulkPut(all.map((id) => ({ key: `${TOMBSTONE}${id}`, value: at })));
   await db.photos.bulkDelete(ids);
+  for (const id of all) await db.kv.where('key').startsWith(`${DOC_LINK}${id}:`).delete();
+  if (given.length) {
+    for (const m of given) delete waiting[m.id];
+    await setOutstanding(waiting);
+  }
 }
 
 export async function deletePhoto(id: string): Promise<void> {
   await db.transaction('rw', db.photos, db.kv, () => deletePhotosWhere('id', id));
+}
+
+/**
+ * The name to save an original under: the one it came with, where it had one,
+ * without anything a file system would read as a path — and always the
+ * extension its bytes earn, since a name is only what somebody called it.
+ */
+export function originalName(
+  photo: Pick<Photo, 'name' | 'kind' | 'createdAt'>,
+  format: PhotoFormat,
+): string {
+  const name = photo.name?.replace(/[\p{Cc}\p{Cf}/\\:*?"<>|]+/gu, ' ').trim();
+  const stem = name
+    ?.replace(/\.[A-Za-z0-9]{1,5}$/, '')
+    .replace(/^[.\s]+/, '')
+    .slice(0, 120);
+  return `${stem || `systema-${photo.kind}-${photo.createdAt}`}.${format.ext}`;
 }
 
 /**
@@ -220,7 +295,7 @@ export function downloadPhoto(
   const url = URL.createObjectURL(photo.blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `systema-${photo.kind}-${photo.createdAt}.${format.ext}`;
+  a.download = originalName(photo, format);
   document.body.appendChild(a);
   a.click();
   a.remove();

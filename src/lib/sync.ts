@@ -70,6 +70,42 @@ export function isLocalKey(key: string): boolean {
 
 export const TOMBSTONE = 'deleted-photo:';
 export const CONFLICT = 'conflict:';
+/**
+ * One document serving one booking or one payment (see attachments.ts). A kv
+ * row per link, so links made and undone on two devices are separate records
+ * that merge on their own, and an older version carries them without knowing
+ * what they are.
+ */
+export const DOC_LINK = 'doc-link:';
+
+export interface DocLink {
+  docId: string;
+  tripId: string;
+  kind: 'need' | 'expense';
+  /** The need key or expense id this document is for. */
+  ref: string;
+  at: number;
+}
+
+export const docLinkKey = (l: Pick<DocLink, 'docId' | 'kind' | 'ref'>) =>
+  `${DOC_LINK}${l.docId}:${l.kind}:${l.ref}`;
+
+/** A synced row's link, or null when it is something else or not well formed. */
+export function docLink(row: { key: string; value: unknown }): DocLink | null {
+  if (!row.key.startsWith(DOC_LINK)) return null;
+  const v = row.value as Partial<DocLink> | null;
+  return v &&
+    typeof v === 'object' &&
+    typeof v.docId === 'string' &&
+    typeof v.tripId === 'string' &&
+    typeof v.ref === 'string' &&
+    (v.kind === 'need' || v.kind === 'expense') &&
+    typeof v.at === 'number' &&
+    Number.isFinite(v.at) &&
+    docLinkKey(v as DocLink) === row.key
+    ? (v as DocLink)
+    : null;
+}
 
 // Bookkeeping and derived fields: never reported as conflicts (the newer
 // side's value is taken; derived trip dates are recomputed after a merge).
@@ -81,6 +117,10 @@ const QUIET = new Set([
   'returnFlightAt',
   'accommodation',
 ]);
+/** The rate's line in an expense's notes, kept apart from them during a merge. */
+const FX_NOTE = ' fxNote';
+/** `FX: 1 EUR = £0.86` — the one line expenses.ts writes there by itself. */
+export const FX_LINE = /^FX: 1 [A-Z]{3} = £\S+$/;
 // Never part of content equality: a bumped timestamp or upload flag alone is not a change.
 const IGNORED = new Set(['updatedAt', 'backedUp']);
 
@@ -112,6 +152,75 @@ export interface FieldConflict {
 }
 
 /**
+ * Fields that only mean something together. Merging them one by one can build
+ * a value neither device ever held — one's euros at the other's rate, half of
+ * each one's map pin — so a group is taken whole from one side, and where both
+ * changed it the other side's whole group is kept for review.
+ */
+const COUPLED: Partial<Record<SyncTable, string[][]>> = {
+  trips: [
+    ['coverMode', 'coverPhotoId'],
+    ['opportunityId', 'optionId'],
+  ],
+  stops: [
+    ['lat', 'lng'],
+    ['visited', 'visitedAt'],
+    ['cityId', 'tz', 'legName'],
+  ],
+  // A moment linked to a stop takes the stop's leg and carries no pin of its own.
+  moments: [
+    ['at', 'timePrecision'],
+    ['stopId', 'cityId', 'lat', 'lng', 'tz', 'legName'],
+  ],
+  expenses: [
+    ['cityId', 'shared', 'destination'],
+    ['category', 'subcategory'],
+    ['need', 'needLeg'],
+  ],
+};
+/** What was paid: the amounts, the currency, and where the £ came from. */
+const MONEY = [
+  'amountGBP',
+  'amountLocal',
+  'currency',
+  'fxRate',
+  'fxDate',
+  'fxPending',
+  'gbpManual',
+  'skeleton',
+  FX_NOTE,
+];
+
+/**
+ * The line in an expense's notes that states the rate used (see withFxNote).
+ * It belongs to the money, not to what the traveller wrote beside it.
+ */
+function splitNotes(notes: unknown): { text: string; fx: string | undefined } {
+  const parts = String(notes ?? '').split(' · ');
+  return {
+    text: parts.filter((p) => !FX_LINE.test(p.trim())).join(' · '),
+    fx: parts.map((p) => p.trim()).find((p) => FX_LINE.test(p)),
+  };
+}
+
+const splitExpense = (row: Row | undefined): Row | undefined => {
+  if (!row || typeof row.notes !== 'string') return row;
+  const { text, fx } = splitNotes(row.notes);
+  return { ...row, notes: text, [FX_NOTE]: fx };
+};
+const joinNotes = (text: unknown, fx: unknown) =>
+  [String(text ?? ''), fx === undefined ? '' : String(fx)].filter(Boolean).join(' · ');
+
+function coupledGroups(table: SyncTable, rows: (Row | undefined)[]): string[][] {
+  const groups = COUPLED[table] ?? [];
+  if (table !== 'expenses') return groups;
+  // The date picks the rate, so it belongs with the money — but not for an
+  // amount in pounds, where correcting a date says nothing about the figure.
+  const foreign = rows.some((r) => r && r.currency && r.currency !== 'GBP');
+  return [...groups, foreign ? [...MONEY, 'date'] : MONEY];
+}
+
+/**
  * Field-level three-way merge of one record changed on both sides.
  *
  * `descends` says whether the remote side is known to include the base. When
@@ -124,37 +233,74 @@ export interface FieldConflict {
  */
 function mergeFields(
   table: SyncTable,
-  b: Row | undefined,
-  l: Row,
-  r: Row,
+  baseRow: Row | undefined,
+  localRow: Row,
+  remoteRow: Row,
   descends: boolean,
 ): { row: Row; conflict: FieldConflict | null } {
-  const lt = Number(l.updatedAt ?? 0);
-  const rt = Number(r.updatedAt ?? 0);
-  const localWins = lt >= rt;
+  const lt = Number(localRow.updatedAt ?? 0);
+  const rt = Number(remoteRow.updatedAt ?? 0);
+  // Edits stamped the same instant are settled by their content, so both
+  // devices choose the same one whichever of them merges first.
+  const localWins = lt === rt ? canonical(localRow) >= canonical(remoteRow) : lt > rt;
+  const money = table === 'expenses';
+  const [b, l, r] = money
+    ? [splitExpense(baseRow), splitExpense(localRow)!, splitExpense(remoteRow)!]
+    : [baseRow, localRow, remoteRow];
   // A difference is only attributable to a side with a base the remote is
   // known to descend from.
   const attributable = !!b && descends;
   const row: Row = {};
   const fields: FieldConflict['fields'] = {};
+  const groups = coupledGroups(table, [b, l, r]);
+  const groupOf = new Map(groups.flatMap((g) => g.map((k) => [k, g] as const)));
+  const pick = (g: string[], from: Row | undefined) => g.map((k) => from?.[k]);
+  // Value by value: inside one array, JSON reads a missing field and a null as equal.
+  const eq = (x: unknown[], y: unknown[]) => x.every((v, i) => same(v, y[i]));
+
+  const merged = new Set<string>();
   for (const k of new Set([...Object.keys(l), ...Object.keys(r)])) {
-    if (k === 'updatedAt') continue;
-    const [lv, rv, bv] = [l[k], r[k], b?.[k]];
-    let v: unknown;
-    if (same(lv, rv)) v = lv;
-    else if (attributable && same(lv, bv)) v = rv;
-    else if (b && same(rv, bv)) v = lv;
-    // Unattributable, and one side has no such field at all: take the value
-    // from the side that has one. Nothing is displaced, so there is nothing to
-    // review. Only a missing field counts — an empty string, null or empty
-    // list is a value someone chose, and replacing it needs asking.
-    else if (!attributable && (lv === undefined) !== (rv === undefined))
-      v = lv === undefined ? rv : lv;
+    if (k === 'updatedAt' || merged.has(k)) continue;
+    const g = groupOf.get(k) ?? [k];
+    for (const m of g) merged.add(m);
+    const [lv, rv, bv] = [pick(g, l), pick(g, r), pick(g, b)];
+    let v: unknown[];
+    if (eq(lv, rv)) v = lv;
+    else if (attributable && eq(lv, bv)) v = rv;
+    else if (b && eq(rv, bv)) v = lv;
+    // Unattributable, and the sides differ only in what one of them has never
+    // carried: take each value from the side that has one. Nothing is
+    // displaced, so there is nothing to review. Only a missing field counts —
+    // an empty string, null or empty list is a value someone chose, and
+    // replacing it needs asking.
+    else if (
+      !attributable &&
+      g.every((_, i) => lv[i] === undefined || rv[i] === undefined || same(lv[i], rv[i]))
+    )
+      v = g.map((_, i) => (lv[i] === undefined ? rv[i] : lv[i]));
     else {
       v = localWins ? lv : rv;
-      if (!QUIET.has(k)) fields[k] = { kept: v, other: localWins ? rv : lv };
+      const other = localWins ? rv : lv;
+      g.forEach((m, i) => {
+        if (!QUIET.has(m) && !same(v[i], other[i])) fields[m] = { kept: v[i], other: other[i] };
+      });
     }
-    if (v !== undefined) row[k] = v;
+    g.forEach((m, i) => {
+      if (v[i] !== undefined) row[m] = v[i];
+    });
+  }
+  if (money && typeof localRow.notes === 'string') {
+    // Put the rate's line back with the money it belongs to, on both versions.
+    const fx = fields[FX_NOTE];
+    const text = fields.notes;
+    if (fx || text)
+      fields.notes = {
+        kept: joinNotes(text ? text.kept : row.notes, fx ? fx.kept : row[FX_NOTE]),
+        other: joinNotes(text ? text.other : row.notes, fx ? fx.other : row[FX_NOTE]),
+      };
+    delete fields[FX_NOTE];
+    row.notes = joinNotes(row.notes, row[FX_NOTE]);
+    delete row[FX_NOTE];
   }
   const t = Math.max(lt, rt);
   if (t) row.updatedAt = t;
@@ -214,6 +360,21 @@ export function mergeRecords(
   // Photos: union, minus explicit tombstones.
   const dead = new Set(
     merged.kv.filter((r) => r.key.startsWith(TOMBSTONE)).map((r) => r.key.slice(TOMBSTONE.length)),
+  );
+  // Deleting an original on purpose removes every link it knew of in the same
+  // write. So a tombstone beside a link to something that still exists came
+  // from a device that did not know of that link — an older version deleting
+  // an expense along with its receipt, or a link made elsewhere meanwhile. The
+  // shared original is kept, the way an edited record outlives a deletion.
+  const alive = (l: DocLink) =>
+    merged.trips.some((t) => t.id === l.tripId) &&
+    (l.kind === 'need' || merged.expenses.some((e) => e.id === l.ref));
+  for (const r of merged.kv) {
+    const l = docLink(r);
+    if (l && dead.has(l.docId) && alive(l)) dead.delete(l.docId);
+  }
+  merged.kv = merged.kv.filter(
+    (r) => !r.key.startsWith(TOMBSTONE) || dead.has(r.key.slice(TOMBSTONE.length)),
   );
   const photos = byKey(remote?.photosMeta as Row[] | undefined, 'id');
   for (const p of local.photosMeta) photos.set(p.id, p as unknown as Row);

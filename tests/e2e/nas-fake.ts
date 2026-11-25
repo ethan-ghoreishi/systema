@@ -1,6 +1,8 @@
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /**
@@ -25,10 +27,11 @@ export class FakeNas {
   maxBody = Infinity;
   /**
    * 1 = the original receiver (no listing, no hashes); 2 = adds both; 3 = also
-   * takes the token in the X-Systema-Token header. Below 3 the header is
-   * refused, as an un-updated receiver refuses it.
+   * takes the token in the X-Systema-Token header, 4 = refuses the token it
+   * ships with. Below 3 the header is refused, as an un-updated receiver
+   * refuses it.
    */
-  version: 1 | 2 | 3 = 3;
+  version: 1 | 2 | 3 | 4 = 4;
   /** Requests whose token arrived in the URL rather than the header. */
   tokenInUrl = 0;
   /** Pushes refused because the NAS had moved on. */
@@ -41,6 +44,12 @@ export class FakeNas {
    */
   cutOffAbove = Infinity;
   latestOverride: { status: number; body: string } | null = null;
+  /** The bytes to answer a photo download with, in place of the stored ones. */
+  serve = new Map<string, Buffer>();
+  /** Store the next data push, then go out of reach instead of replying. */
+  loseDataReply = false;
+  /** Refuse every push as stale, however fresh it is. */
+  alwaysStale = false;
 
   handle = async (route: Route) => {
     if (this.unreachable) return route.abort('failed');
@@ -105,7 +114,7 @@ export class FakeNas {
           ok: true,
           photos: [...this.photos].map(([pid, b]) => ({ id: pid, ext: 'png', bytes: b.length })),
         });
-      const photo = this.photos.get(id);
+      const photo = this.serve.get(id) ?? this.photos.get(id);
       if (kind === 'photo' && photo && url.searchParams.get('meta') === '1' && this.version >= 2)
         return json(200, { ok: true, bytes: photo.length, sha256: sha(photo) });
       if (kind === 'photo' && photo)
@@ -132,6 +141,10 @@ export class FakeNas {
       // is no longer the newest snapshot here is refused, so the newest one is
       // never missing another device's work.
       const parent = url.searchParams.get('parent') ?? '';
+      if (this.alwaysStale) {
+        this.staleRefusals += 1;
+        return json(200, { ok: false, stale: true, error: 'a newer snapshot is already here' });
+      }
       if (this.version >= 3 && parent) {
         const newest = [...this.files.keys()].sort().at(-1);
         const current = newest ? (JSON.parse(this.files.get(newest)!).sync?.id ?? '') : '';
@@ -152,6 +165,11 @@ export class FakeNas {
       for (const old of [...this.files.keys()].sort().slice(0, Math.max(0, this.files.size - 60)))
         this.files.delete(old);
       this.dataPosts += 1;
+      if (this.loseDataReply) {
+        this.loseDataReply = false;
+        this.unreachable = true;
+        return route.abort('connectionreset');
+      }
       return json(200, { ok: true, stored: name });
     }
     if (kind === 'photo') {
@@ -187,12 +205,14 @@ export class FakeNas {
 export async function device(
   makeContext: () => Promise<BrowserContext>,
   nas: FakeNas | { url: string },
+  /** Another origin's app (the previous release); the one under test by default. */
+  origin = '',
 ): Promise<Page> {
   const context = await makeContext();
   if (nas instanceof FakeNas) await context.route('https://nas.test/**', nas.handle);
   const nasUrl = nas instanceof FakeNas ? 'https://nas.test/systema-backup.php' : nas.url;
   const page = context.pages()[0] ?? (await context.newPage());
-  await page.goto('/');
+  await page.goto(`${origin}/`);
   await page.evaluate(async (nasUrl) => {
     const paths = [
       '/src/lib/db.ts',
@@ -204,8 +224,12 @@ export async function device(
       '/src/lib/export.ts',
       '/src/lib/nas.svelte.ts',
       '/src/lib/settings.svelte.ts',
+      // Not in the previous release.
+      '/src/lib/attachments.ts',
     ];
-    const mods = await Promise.all(paths.map((p) => import(/* @vite-ignore */ p)));
+    const mods = await Promise.all(
+      paths.map((p) => import(/* @vite-ignore */ p).catch(() => ({}))),
+    );
     const m = Object.assign({}, ...mods);
     m.settingsStore.current = { nasUrl, nasToken: 'synthetic' };
     // Tests drive every sync explicitly; no debounced background syncs.
@@ -227,6 +251,8 @@ export async function sync(page: Page): Promise<{ ok: boolean; message: string }
  */
 export function phpReceiver(
   receiver = 'nas/systema-backup.php',
+  /** Another token (or none: as shipped), and another place to keep things. */
+  over: { token?: string; base?: string } = { token: 'synthetic' },
 ): { url: string; dir: string } | null {
   const root = process.env.SYSTEMA_PHP_ROOT;
   const base = process.env.SYSTEMA_PHP_URL;
@@ -234,11 +260,62 @@ export function phpReceiver(
   const name = `r${Date.now()}${Math.random().toString(36).slice(2, 8)}`;
   const dir = join(root, name);
   mkdirSync(dir, { recursive: true });
+  let php = readFileSync(receiver, 'utf8');
   // Whatever placeholder the receiver version ships with (the frozen ones keep theirs).
-  const php = readFileSync(receiver, 'utf8').replace(
-    /^\$TOKEN = '[^']*';$/m,
-    () => "$TOKEN = 'synthetic';",
-  );
+  if (over.token !== undefined)
+    php = php.replace(/^\$TOKEN = '[^']*';$/m, () => `$TOKEN = '${over.token}';`);
+  if (over.base !== undefined)
+    php = php.replace(/^\$BASE = .*;$/m, () => `$BASE = '${over.base}';`);
   writeFileSync(join(dir, 'systema-backup.php'), php);
   return { url: `${base}/${name}/systema-backup.php`, dir };
+}
+
+/** The release this version replaces, as it was published. */
+const PRIOR = '2910caea3f83859d420b61f11f22c734efa72386';
+
+/**
+ * The previous release itself, running from its own source: the reader and
+ * writer a phone still has for days after an update ships. Null where the
+ * history isn't there to take it from (a shallow checkout).
+ */
+export async function priorRelease(): Promise<{ url: string; close: () => void } | null> {
+  const dir = mkdtempSync(join(tmpdir(), 'systema-prior-'));
+  try {
+    execFileSync('git', ['cat-file', '-e', `${PRIOR}^{commit}`], { stdio: 'ignore' });
+    const tar = execFileSync('git', ['archive', PRIOR], { maxBuffer: 64e6 });
+    execFileSync('tar', ['-x', '-C', dir], { input: tar });
+  } catch {
+    return null;
+  }
+  symlinkSync(join(process.cwd(), 'node_modules'), join(dir, 'node_modules'));
+  // Its own dependency cache, so it never disturbs the server under test.
+  writeFileSync(
+    join(dir, 'prior.config.mjs'),
+    `import { mergeConfig } from 'vite';
+import base from './vite.config.ts';
+export default (env) => mergeConfig(base(env), {
+  cacheDir: './.vite-prior',
+  server: { port: 0, host: '127.0.0.1', hmr: false, fs: { strict: false } },
+});
+`,
+  );
+  // The server itself, not a shell around it, so closing it leaves nothing behind.
+  const vite = join(dir, 'node_modules', 'vite', 'bin', 'vite.js');
+  const child = spawn(process.execPath, [vite, '--config', 'prior.config.mjs'], {
+    cwd: dir,
+    env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' }, // the address is read from its output
+  });
+  const url = await new Promise<string>((resolve, reject) => {
+    let out = '';
+    const seen = (b: Buffer) => {
+      out += b.toString();
+      const m = out.match(/http:\/\/127\.0\.0\.1:(\d+)/);
+      if (m) resolve(m[0]);
+    };
+    child.stdout.on('data', seen);
+    child.stderr.on('data', seen);
+    child.on('exit', () => reject(new Error(`The previous release did not start: ${out}`)));
+    setTimeout(() => reject(new Error(`The previous release did not start: ${out}`)), 60_000);
+  });
+  return { url, close: () => void child.kill() };
 }

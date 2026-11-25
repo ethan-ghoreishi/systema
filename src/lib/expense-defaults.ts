@@ -1,4 +1,5 @@
-import type { City, Expense } from './db';
+import type { City, DepartPlan, Expense, Trip } from './db';
+import { tripPresets } from './presets';
 import { subcategories } from './vocab';
 
 /**
@@ -98,6 +99,62 @@ export function likelySubcategory(category: string, expenses: Expense[]): string
   const valid = subcategories[category] ?? [];
   if (used && valid.includes(used)) return used;
   return LIKELY[category] ?? valid[0] ?? '';
+}
+
+/** Distinct, first spelling kept, in the order given. */
+function distinct(values: string[], limit: number): string[] {
+  const seen = new Set<string>();
+  return values
+    .map((v) => v.trim())
+    .filter((v) => v && !seen.has(v.toLowerCase()) && !!seen.add(v.toLowerCase()))
+    .slice(0, limit);
+}
+
+// Words the app writes itself, which nobody typed to be reused.
+const SEEDED = new Set(
+  [
+    ...tripPresets.flatMap((p) => p.skeleton.map((r) => r.description)),
+    'Airport transfer (UK) (Return)',
+  ].map((d) => d.toLowerCase()),
+);
+
+/**
+ * What was bought under this subcategory before, newest first: the shop, the
+ * operator, the pass. A suggestion is only text to start from — choosing one
+ * copies it, so editing it here never reaches the payment it came from.
+ */
+export function recentDescriptions(expenses: Expense[], subcategory: string, limit = 6): string[] {
+  return distinct(
+    newestFirst(expenses)
+      .filter((e) => e.subcategory === subcategory)
+      .map((e) => e.description)
+      .filter(
+        (d) =>
+          d.trim().toLowerCase() !== subcategory.toLowerCase() &&
+          !SEEDED.has(d.trim().toLowerCase()),
+      ),
+    limit,
+  );
+}
+
+/** Who you have travelled with to and from airports: newest trips first, the London end apart. */
+export function recentOperators(
+  trips: Trip[],
+  cities: City[],
+  where: 'uk' | 'abroad',
+  limit = 6,
+): string[] {
+  const how = (p: DepartPlan | undefined) => p?.transport ?? '';
+  return distinct(
+    [...trips]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .flatMap((t) =>
+        where === 'uk'
+          ? [how(t.outbound), how(t.homeward)]
+          : cities.filter((c) => c.tripId === t.id).flatMap((c) => [how(c.entry), how(c.exit)]),
+      ),
+    limit,
+  );
 }
 
 /**

@@ -1,10 +1,10 @@
 import { db, type Expense, type Trip } from './db';
 import { presetFor } from './presets';
 import { isShared } from './expense-defaults';
-import { same } from './sync';
+import { FX_LINE, same } from './sync';
 import { newId } from './ids';
 import { getRateForDate } from './fx';
-import { deletePhotosWhere } from './photos';
+import { dropExpenseLinks } from './attachments';
 
 /**
  * Expense mutations + pure summaries. Transaction numbers are derived from row
@@ -28,6 +28,9 @@ export interface ExpenseInput {
   fxRate: number | null;
   fxPending?: boolean;
   notes: string;
+  /** The booking this pays for, where it is known as it is entered (see needs.ts). */
+  need?: string;
+  needLeg?: string;
 }
 
 export async function addExpense(tripId: string, input: ExpenseInput): Promise<string> {
@@ -76,13 +79,22 @@ export async function updateExpense(
         (('cityId' in patch && (patch.cityId ?? null) !== (current.cityId ?? null)) ||
           isShared({ ...current, ...patch }) !== isShared(current)));
     // An empty key means deliberately detached; an absent key permits legacy matching.
-    await db.expenses.update(id, { ...patch, ...(moved ? { need: '' } : {}) });
+    // Unless this very edit says what it pays for now.
+    await db.expenses.update(id, {
+      ...patch,
+      ...(moved && !('need' in patch) ? { need: '', needLeg: undefined } : {}),
+    });
   });
 }
 
+/**
+ * Delete a payment. The documents it used stay with the trip: a ticket can be
+ * this payment's receipt and the booking's ticket at once, and the original is
+ * only ever deleted as itself (see attachments.ts).
+ */
 export async function deleteExpense(id: string): Promise<void> {
-  await db.transaction('rw', db.expenses, db.photos, db.kv, async () => {
-    await deletePhotosWhere('expenseId', id);
+  await db.transaction('rw', db.expenses, db.kv, async () => {
+    await dropExpenseLinks(id);
     await db.expenses.delete(id);
   });
 }
@@ -130,7 +142,7 @@ export function withFxNote(notes: string, currency: string, rate: number | null)
   const parts = notes
     .split(' · ')
     .map((p) => p.trim())
-    .filter((p) => p && !/^FX: 1 [A-Z]{3} = £\S+$/.test(p));
+    .filter((p) => p && !FX_LINE.test(p));
   if (rate != null) parts.push(`FX: 1 ${currency} = £${rate}`);
   return parts.join(' · ');
 }

@@ -2,12 +2,20 @@ import type { Transaction } from 'dexie';
 import { db, type Photo, type Trip } from './db';
 import { newId } from './ids';
 import { settingsStore } from './settings.svelte';
-import { sha256Hex } from './photos';
+import {
+  checkOriginal,
+  damagedCopy,
+  deletePhotosWhere,
+  outstandingPhotos,
+  setOutstanding,
+  sha256Hex,
+} from './photos';
 import { nasExt, photoFormat } from './photo-format';
 import { buildDataBackup, descendsFrom, mergeClocks, toRecords, type Backup } from './export';
 import { validateBackup } from './backup-validation';
 import {
   CONFLICT,
+  DOC_LINK,
   SYNC_TABLES,
   TOMBSTONE,
   countDifferences,
@@ -96,9 +104,14 @@ type PhotoState = Record<string, 'up' | 'redo'>;
  * Content-Type only echoes the extension it was uploaded under — every HEIC,
  * and anything unrecognised, went up as .jpg — so it is not evidence.
  */
-async function ownBytes(res: Response): Promise<Blob> {
+async function ownBytes(res: Response, meta: PhotoMeta): Promise<Blob | null> {
   const buf = await res.arrayBuffer();
-  return new Blob([buf], { type: photoFormat(new Uint8Array(buf).subarray(0, 32)).mime });
+  // What came back has to be the original that was recorded: a reply that is
+  // the right length can still be the wrong bytes.
+  if (damagedCopy(await checkOriginal(buf, meta))) return null;
+  return new Blob([buf], {
+    type: photoFormat(new Uint8Array(buf).subarray(0, 32), meta.mime).mime,
+  });
 }
 
 const isBacked = (p: { id: string; backedUp?: boolean }, state: PhotoState) =>
@@ -131,6 +144,8 @@ export interface SyncAttempt {
   ok: boolean;
   partial: boolean;
   kind?: FailureKind;
+  /** A push went out and no answer came back: the NAS may hold it. */
+  unconfirmed?: boolean;
   message: string;
 }
 
@@ -147,7 +162,8 @@ export interface PhotoFailure {
 /** Photos a snapshot lists that the NAS doesn't hold (from a check, sync or restore). */
 export interface MissingPhotos {
   at: number;
-  items: { id: string; tripId: string }[];
+  /** `damaged`: the NAS has a file for it, but not the original's bytes. */
+  items: { id: string; tripId: string; damaged?: boolean }[];
 }
 
 export interface ConnectionTest {
@@ -352,6 +368,12 @@ class NasBackup {
     };
     db.photos.hook('creating', photoChanged);
     db.photos.hook('deleting', photoChanged);
+    // What a document is for is an edit like any other.
+    const linkChanged = (key: string) => {
+      if (String(key).startsWith(DOC_LINK)) this.schedule();
+    };
+    db.kv.hook('creating', linkChanged);
+    db.kv.hook('deleting', linkChanged);
 
     // Catch anything that changed while the app was closed.
     this.schedule(4_000);
@@ -550,6 +572,14 @@ class NasBackup {
     return json?.bytes === bytes && json?.sha256 === sha256;
   }
 
+  /** The NAS says its copy hashes to something else. False when it can't say. */
+  private async nasHasOther(meta: PhotoMeta): Promise<boolean> {
+    const res = await this.request('GET', 'photo', `&id=${meta.id}&meta=1`);
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('json')) return false;
+    const json = (await res.json().catch(() => null)) as { sha256?: string } | null;
+    return typeof json?.sha256 === 'string' && json.sha256 !== meta.sha256;
+  }
+
   /**
    * A stored photo's bytes. WebKit has failed to read an IndexedDB Blob
    * ("The object can not be found here") and then read it fine moments later,
@@ -589,13 +619,9 @@ class NasBackup {
     // version never updates a photo's metadata from a snapshot, so changing
     // it would make two devices on different versions push forever.
     const sha256 = await sha256Hex(buf);
-    const intact =
-      p.sha256 && sha256
-        ? p.sha256 === sha256
-        : p.bytes != null
-          ? p.bytes === buf.byteLength
-          : undefined;
-    if (intact === false) throw new NasError(explain('unreadable'), 'unreadable');
+    const copy = await checkOriginal(buf, p);
+    const intact = copy === 'ok' || (!damagedCopy(copy) && p.bytes != null) ? true : undefined;
+    if (damagedCopy(copy)) throw new NasError(explain('unreadable'), 'unreadable');
     if (failedBefore && (await this.nasHasCopy(id, buf.byteLength, sha256))) {
       await this.setPhotoState([id], 'up');
       return;
@@ -733,51 +759,88 @@ class NasBackup {
     return { uploaded, failed, waiting };
   }
 
-  private async setMissing(items: { id: string; tripId: string }[]): Promise<void> {
+  private async setMissing(items: MissingPhotos['items']): Promise<void> {
     this.missing = items.length ? { at: Date.now(), items } : null;
     await db.kv.put({ key: MISSING_KEY, value: $state.snapshot(this.missing) });
   }
 
   /**
-   * Download the NAS photos this device lacks (and hasn't deleted), saving each
-   * as it arrives so memory stays flat and an interrupted sync resumes. Photos
-   * are immutable and union-only, so adding them ahead of the merge is safe.
+   * One original from the NAS, stored only if it is the one recorded. Adds the
+   * row and nothing else, so it can be repeated after any interruption and
+   * never touches an edit made since.
    */
-  private async downloadPhotos(remote: Backup): Promise<{ fetched: number; unavailable: number }> {
+  private async fetchOriginal(
+    meta: PhotoMeta,
+    undelete = false,
+  ): Promise<'added' | 'held' | 'absent' | 'damaged'> {
+    const res = await this.request('GET', 'photo', `&id=${meta.id}`);
+    if (res.status === 404) return 'absent';
+    if (!res.ok)
+      throw new NasError(
+        explain('server', `photo download: HTTP ${res.status}`),
+        'server',
+        res.status,
+      );
+    // Own bytes, not a network-backed Blob: WebKit can store those unreadably.
+    const blob = await ownBytes(res, meta);
+    if (!blob) return 'damaged';
+    return db.transaction('rw', db.photos, db.kv, async () => {
+      if (await db.photos.get(meta.id)) return 'held' as const;
+      if (undelete) await db.kv.delete(`${TOMBSTONE}${meta.id}`);
+      else if (await db.kv.get(`${TOMBSTONE}${meta.id}`)) return 'held' as const;
+      await db.photos.add({ ...meta, blob, backedUp: true });
+      const waiting = await outstandingPhotos();
+      if (waiting[meta.id]) {
+        delete waiting[meta.id];
+        await setOutstanding(waiting);
+      }
+      return 'added' as const;
+    });
+  }
+
+  /**
+   * Download the originals this device lacks (and hasn't deleted) — the ones
+   * the NAS lists, and any an interrupted restore is still waiting for —
+   * saving each as it arrives so memory stays flat and an interrupted sync
+   * resumes. Photos are immutable and union-only, so adding them ahead of the
+   * merge is safe.
+   */
+  private async downloadPhotos(
+    remote: Backup | null,
+  ): Promise<{ fetched: number; unavailable: number; damaged: number }> {
     const have = new Set(await db.photos.toCollection().primaryKeys());
+    const waiting = await outstandingPhotos();
     const dead = new Set(
       [
         ...((await db.kv.where('key').startsWith(TOMBSTONE).primaryKeys()) as string[]),
-        ...remote.settings.map((r) => r.key).filter((k) => k.startsWith(TOMBSTONE)),
+        ...(remote?.settings ?? []).map((r) => r.key).filter((k) => k.startsWith(TOMBSTONE)),
       ].map((k) => k.slice(TOMBSTONE.length)),
     );
     let fetched = 0;
-    const absent: { id: string; tripId: string }[] = [];
-    for (const meta of remote.photosMeta ?? []) {
-      if (have.has(meta.id) || dead.has(meta.id)) continue;
-      const res = await this.request('GET', 'photo', `&id=${meta.id}`);
-      if (res.status === 404) {
-        absent.push({ id: meta.id, tripId: meta.tripId }); // its device hasn't uploaded it yet
-        continue;
-      }
-      if (!res.ok)
-        throw new NasError(
-          explain('server', `photo download: HTTP ${res.status}`),
-          'server',
-          res.status,
-        );
-      // Own bytes, not a network-backed Blob: WebKit can store those unreadably.
-      const blob = await ownBytes(res);
-      await db.transaction('rw', db.photos, db.kv, async () => {
-        if (await db.photos.get(meta.id)) return;
-        if (await db.kv.get(`${TOMBSTONE}${meta.id}`)) return;
-        await db.photos.add({ ...meta, blob, backedUp: true });
-        fetched += 1;
-      });
+    const missing: MissingPhotos['items'] = [];
+    const listed = new Map(
+      [...(remote?.photosMeta ?? []), ...Object.values(waiting)].map((m) => [m.id, m]),
+    );
+    for (const meta of listed.values()) {
+      if (have.has(meta.id)) continue;
+      // Deleted elsewhere — unless this device is restoring it on purpose.
+      if (dead.has(meta.id) && !waiting[meta.id]) continue;
+      const got = await this.fetchOriginal(meta);
+      if (got === 'added') fetched += 1;
+      else if (got !== 'held')
+        missing.push({
+          id: meta.id,
+          tripId: meta.tripId,
+          ...(got === 'damaged' ? { damaged: true } : {}),
+        });
     }
     // What this device can't get and doesn't hold: reported, never skipped silently.
-    await this.setMissing(absent);
-    return { fetched, unavailable: absent.length };
+    await this.setMissing(missing);
+    return {
+      fetched,
+      unavailable: missing.filter((m) => !m.damaged).length,
+      damaged: missing.filter((m) => m.damaged).length,
+    };
   }
 
   /**
@@ -894,8 +957,11 @@ class NasBackup {
     const run = async (): Promise<SyncOutcome> => {
       const first = await this.syncOnce();
       // Each pass reports only its own push, so the second one's outcome is
-      // the honest account of what happened.
-      return this.pushedStale ? this.syncOnce() : first;
+      // the honest account of what happened — including a second refusal,
+      // which is not a sync: nothing of this device's reached the NAS.
+      const outcome = this.pushedStale ? await this.syncOnce() : first;
+      if (this.pushedStale) this.schedule();
+      return outcome;
     };
     // One sync at a time, across tabs too (a Mac may have several open).
     if (typeof navigator !== 'undefined' && navigator.locks)
@@ -912,12 +978,15 @@ class NasBackup {
     this.pushedStale = false;
     let outcome: SyncOutcome;
     let kind: FailureKind | undefined;
+    // A push has been sent and not answered yet.
+    let sending = false;
+    let unconfirmed = false;
     try {
       const device = await thisDevice();
       const up = await this.uploadPhotos();
 
       const remote = await this.readLatest();
-      const photos = remote ? await this.downloadPhotos(remote) : { fetched: 0, unavailable: 0 };
+      const photos = await this.downloadPhotos(remote);
 
       const otherDevice = remote?.sync?.deviceName ?? 'another device';
       const { changes, conflicts } = await db.transaction(
@@ -943,6 +1012,14 @@ class NasBackup {
             descends,
           );
           const changes = await applyMerge(local, result.merged);
+          // What the merged data lists and this device hasn't got stays listed
+          // until it arrives or is given up, whoever pushes next.
+          const held = new Set(await db.photos.toCollection().primaryKeys());
+          await setOutstanding(
+            Object.fromEntries(
+              result.merged.photosMeta.filter((p) => !held.has(p.id)).map((p) => [p.id, p]),
+            ),
+          );
           const now = Date.now();
           await db.kv.bulkPut(
             result.conflicts.map((c) => ({
@@ -973,7 +1050,7 @@ class NasBackup {
       const records = toRecords(snapshot);
       const ahead = remote
         ? countDifferences(records, toRecords(remote), true) > 0
-        : records.trips.length + records.kv.length > 0;
+        : countDifferences(records, null) > 0;
       if (ahead) {
         const clock = mergeClocks(await this.clock(), remote?.sync?.clock);
         clock[device.id] = (clock[device.id] ?? 0) + 1;
@@ -990,7 +1067,9 @@ class NasBackup {
         // snapshot would become the newest while missing what the other
         // device just pushed, and nothing would ever go looking for it.
         const parent = `&parent=${encodeURIComponent(remote?.sync?.id ?? NO_SNAPSHOT)}`;
+        sending = true;
         const reply = await this.post('data', parent, JSON.stringify(snapshot));
+        sending = false;
         if (reply?.stale) {
           // Another device pushed first. Nothing was written; merge again.
           this.pushedStale = true;
@@ -1001,8 +1080,10 @@ class NasBackup {
           await db.kv.put({ key: LAST_PUSH_KEY, value: this.lastDataAt });
         }
       }
-      this.lastSyncAt = Date.now();
-      await db.kv.put({ key: SYNCED_AT_KEY, value: this.lastSyncAt });
+      if (!this.pushedStale) {
+        this.lastSyncAt = Date.now();
+        await db.kv.put({ key: SYNCED_AT_KEY, value: this.lastSyncAt });
+      }
       await this.refreshCounts();
 
       const outstanding = Object.keys(this.failures).length;
@@ -1011,24 +1092,42 @@ class NasBackup {
         photos.fetched && `${plural(photos.fetched, 'photo')} downloaded`,
         up.uploaded && `${plural(up.uploaded, 'photo')} uploaded`,
         ahead && !this.pushedStale && 'your changes sent',
-        this.pushedStale && 'another device pushed first, merging again',
         conflicts && `${plural(conflicts, 'edit')} made on two devices to review`,
         photos.unavailable &&
           `${plural(photos.unavailable, 'photo')} not on the NAS yet (still on the device that took them)`,
+        photos.damaged &&
+          `${plural(photos.damaged, 'photo')} on the NAS not the original saved, so not downloaded`,
       ].filter(Boolean);
       const done = parts.length ? `Synced: ${parts.join(', ')}.` : 'Up to date.';
-      outcome = outstanding
-        ? {
-            ok: true,
-            partial: true,
-            message: `${done} ${plural(outstanding, 'photo')} from this device not on the NAS yet — see Backup in Settings.`,
-          }
-        : { ok: true, message: done };
+      if (this.pushedStale) {
+        // The refusal was honest and nothing was written: not a sync.
+        kind = 'stale';
+        this.lastError =
+          'Another device saved to the NAS while this one was sending. Your changes are still here and go up on the next sync.';
+        outcome = { ok: false, message: `Not finished. ${this.lastError}` };
+      } else
+        outcome = outstanding
+          ? {
+              ok: true,
+              partial: true,
+              message: `${done} ${plural(outstanding, 'photo')} from this device not on the NAS yet — see Backup in Settings.`,
+            }
+          : { ok: true, message: done };
     } catch (err) {
       kind = classifyThrown(err, online());
       const msg = this.safe(err instanceof Error ? err.message : String(err));
+      // The request went out and no answer came back that this can trust: the
+      // NAS may hold the snapshot. The next sync reads what is there and
+      // carries on from it, so say what is known rather than either guess.
+      unconfirmed =
+        sending && ['unreachable', 'offline', 'server', 'bad-response', 'other'].includes(kind);
       this.lastError = msg;
-      outcome = { ok: false, message: `Not synced (${msg}). Nothing on the NAS was replaced.` };
+      outcome = {
+        ok: false,
+        message: unconfirmed
+          ? `Not confirmed (${msg}). The NAS may or may not have stored your changes; they are still here, and the next sync checks.`
+          : `Not synced (${msg}). Nothing on the NAS was replaced.`,
+      };
     } finally {
       this.running = false;
     }
@@ -1037,6 +1136,7 @@ class NasBackup {
       ok: outcome.ok,
       partial: !!outcome.partial,
       kind,
+      ...(unconfirmed ? { unconfirmed } : {}),
       message: outcome.message,
     });
     return outcome;
@@ -1076,31 +1176,53 @@ class NasBackup {
   }
 
   /**
-   * Fetch photo files from the NAS for photos restored without them (an older
-   * NAS snapshot picked from the share holds only their metadata), un-deleting
-   * them. Reports which ones the NAS doesn't have, instead of skipping them.
+   * Originals a restore listed without their files (a NAS snapshot picked from
+   * the share holds only their records). Remembered first, in the same write
+   * that un-deletes them, so going offline or closing the app part-way leaves
+   * them outstanding for the next sync instead of forgotten.
+   */
+  async wantPhotos(metas: PhotoMeta[]): Promise<void> {
+    if (!metas.length) return;
+    await db.transaction('rw', db.photos, db.kv, async () => {
+      const waiting = await outstandingPhotos();
+      const held = await db.photos.bulkGet(metas.map((m) => m.id));
+      for (const [i, m] of metas.entries()) if (!held[i]) waiting[m.id] = m;
+      await setOutstanding(waiting);
+      await db.kv.bulkDelete(metas.map((m) => `${TOMBSTONE}${m.id}`));
+    });
+  }
+
+  /**
+   * Fetch them now. Reports the ones the NAS doesn't have — or has a damaged
+   * copy of — instead of skipping them; those stay outstanding.
    */
   async restorePhotos(metas: PhotoMeta[]): Promise<{ fetched: number; missing: PhotoMeta[] }> {
+    await this.wantPhotos(metas);
     let fetched = 0;
     const missing: PhotoMeta[] = [];
+    const items: MissingPhotos['items'] = [];
     for (const meta of metas) {
       if (await db.photos.get(meta.id)) continue;
-      const res = await this.request('GET', 'photo', `&id=${meta.id}`);
-      if (!res.ok) {
+      const got = await this.fetchOriginal(meta, true);
+      if (got === 'added') fetched += 1;
+      else if (got !== 'held') {
         missing.push(meta);
-        continue;
+        items.push({
+          id: meta.id,
+          tripId: meta.tripId,
+          ...(got === 'damaged' ? { damaged: true } : {}),
+        });
       }
-      // Own bytes, not a network-backed Blob: WebKit can store those unreadably.
-      const blob = await ownBytes(res);
-      await db.transaction('rw', db.photos, db.kv, async () => {
-        if (await db.photos.get(meta.id)) return;
-        await db.photos.add({ ...meta, blob, backedUp: true });
-        await db.kv.delete(`${TOMBSTONE}${meta.id}`);
-        fetched += 1;
-      });
     }
-    if (missing.length) await this.setMissing(missing.map((m) => ({ id: m.id, tripId: m.tripId })));
+    if (items.length) await this.setMissing(items);
     return { fetched, missing };
+  }
+
+  /** Stop looking for an original this device never got: a deliberate deletion, everywhere. */
+  async giveUpPhoto(id: string): Promise<void> {
+    await db.transaction('rw', db.photos, db.kv, () => deletePhotosWhere('id', id));
+    await this.setMissing((this.missing?.items ?? []).filter((m) => m.id !== id));
+    this.schedule();
   }
 
   /** Note that a full backup file was prepared (for the backup-health status). */
@@ -1139,11 +1261,19 @@ class NasBackup {
       const absent: PhotoMeta[] = [];
       const damaged: PhotoMeta[] = [];
       if (listing) {
-        for (const m of metas) {
-          if (!listing.has(m.id)) absent.push(m);
-          else if (m.bytes != null && listing.get(m.id) !== m.bytes) damaged.push(m);
-        }
-        onProgress?.(metas.length, metas.length);
+        // The size is in the listing; whether it is the same file takes the NAS
+        // hashing it, one photo at a time. Only ever done when asked to check.
+        let done = 0;
+        const queue = [...metas];
+        const worker = async () => {
+          for (let m = queue.shift(); m; m = queue.shift()) {
+            if (!listing.has(m.id)) absent.push(m);
+            else if (m.bytes != null && listing.get(m.id) !== m.bytes) damaged.push(m);
+            else if (m.sha256 && (await this.nasHasOther(m))) damaged.push(m);
+            onProgress?.((done += 1), metas.length);
+          }
+        };
+        await Promise.all(Array.from({ length: 6 }, worker));
       } else {
         // The original receiver can't list: ask for each photo (status only).
         let done = 0;
@@ -1170,11 +1300,12 @@ class NasBackup {
       );
       if (requeue.length) await this.refreshCounts();
       await this.setMissing(
-        absent
+        problem
           .filter((m) => !requeue.some((p) => p.id === m.id))
           .map((m) => ({
             id: m.id,
             tripId: m.tripId,
+            ...(damaged.includes(m) ? { damaged: true } : {}),
           })),
       );
 
@@ -1201,7 +1332,9 @@ class NasBackup {
           : metas.length
             ? 'Every photo it lists is on the NAS.'
             : '',
-        damaged.length ? `${plural(damaged.length, 'photo')} on the NAS at the wrong size.` : '',
+        damaged.length
+          ? `${plural(damaged.length, 'photo')} on the NAS not the original that was saved.`
+          : '',
         requeue.length
           ? `${plural(requeue.length, 'photo')} of those ${requeue.length === 1 ? 'is' : 'are'} on this device and will upload again on the next sync.`
           : '',
@@ -1262,7 +1395,13 @@ class NasBackup {
     }
 
     // 1. Reach the receiver (no token needed).
-    type Info = { version?: number; maxBody?: number; displayErrors?: boolean; writable?: boolean };
+    type Info = {
+      version?: number;
+      maxBody?: number;
+      displayErrors?: boolean;
+      writable?: boolean;
+      tokenSet?: boolean;
+    };
     const probe = async (u: string) => {
       try {
         const res = await fetch(u);
@@ -1304,7 +1443,11 @@ class NasBackup {
             : `Found${
                 json.version
                   ? ` (version ${json.version}${
-                      json.version < 3 ? ': update it to keep the token out of the NAS log' : ''
+                      json.version < 3
+                        ? ': update it to keep the token out of the NAS log'
+                        : json.version < 4
+                          ? ': update it so a token nobody changed is refused'
+                          : ''
                     })`
                   : ' (original version: update it for verified uploads and a photo list)'
               }.${moved ? ` The saved address (${shown(moved)}) isn't the receiver; switched to this one.` : ''}`,
@@ -1343,7 +1486,14 @@ class NasBackup {
       const res = await this.request('GET', 'latest', '&empty=ok');
       const json = await res.json().catch(() => null);
       if (res.status === 403) {
-        checks.push({ label: 'Token', ok: false, detail: explain('auth') });
+        checks.push({
+          label: 'Token',
+          ok: false,
+          detail:
+            info?.tokenSet === false
+              ? 'The receiver still has the token it shipped with, so it refuses everyone. Set $TOKEN in systema-backup.php to a long random string, and enter the same one here.'
+              : explain('auth'),
+        });
         return finish();
       }
       const empty = json?.empty || res.status === 404;

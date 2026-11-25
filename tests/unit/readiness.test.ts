@@ -2,11 +2,13 @@ import { describe, it, expect } from 'vitest';
 import type { City, DepartPlan, Trip } from '../../src/lib/db';
 import {
   departuresIcs,
+  homeJourney,
   nextDeparture,
   readiness,
   stageAt,
   tripDepartures,
 } from '../../src/lib/readiness';
+import { legIssues } from '../../src/lib/trip-shape';
 
 const Z = (s: string) => Date.parse(`${s}Z`);
 const MIN = 60_000;
@@ -292,4 +294,143 @@ describe('transfer arrival dates', () => {
     expect(d.serviceArr).toBe(Z('2026-03-29T02:00'));
     expect(d.journeyMin).toBe(170);
   });
+});
+
+// Travel and slack are different things: the walk to the coach has to happen,
+// the cushion is what is left if something goes wrong. Every expected time
+// here is worked out by hand and written as the instant it falls at.
+it('counts travel to the coach separately from the boarding cushion', () => {
+  const coach = (plan: DepartPlan, at = '2027-03-12T06:30', tz = 'Europe/London') =>
+    tripDepartures(trip({ outbound: { at, tz, hub: 'STN', transport: 'Coach', ...plan } }), [])[0];
+  const d = coach({
+    transferAt: '03:02',
+    transferArr: '04:20',
+    approachMin: 34,
+    contingencyMin: 15,
+    prepareMin: 45,
+  });
+  expect(d.leaveBy).toBe(Z('2027-03-12T02:13'));
+  expect(d.latestLeave).toBe(Z('2027-03-12T02:28'));
+  expect(d.prepareAt).toBe(Z('2027-03-12T01:28'));
+  expect(d.serviceAt).toBe(Z('2027-03-12T03:02'));
+  expect(d.slackMin).toBe(130); // 04:20 at the airport, 06:30 away
+  expect(
+    ['01:20', '01:30', '02:05', '02:13', '02:27', '02:28'].map((t) =>
+      stageAt(d, Z(`2027-03-12T${t}`)),
+    ),
+  ).toEqual(['later', 'prepare', 'leave-by', 'go', 'go', 'plan-b']);
+  expect(readiness(d, Z('2027-03-12T01:30')).detail).toContain('It takes 34 min to reach');
+  expect(readiness(d, Z('2027-03-12T02:15')).detail).toContain('go by 02:28');
+  expect(readiness(d, Z('2027-03-12T02:30')).detail).toContain('no longer reach the 03:02');
+
+  // Nobody has said how long it takes is not the same as it taking no time:
+  // both leave the cushion before the coach, and only one is claimed as known.
+  const unsaid = coach({ transferAt: '03:02', transferArr: '04:20', contingencyMin: 15 });
+  const door = coach({
+    transferAt: '03:02',
+    transferArr: '04:20',
+    contingencyMin: 15,
+    approachMin: 0,
+  });
+  for (const x of [unsaid, door]) {
+    expect(x.leaveBy).toBe(Z('2027-03-12T02:47'));
+    expect(x.latestLeave).toBe(Z('2027-03-12T03:02'));
+  }
+  expect([unsaid.approachMin, unsaid.assumed.includes('approach')]).toEqual([undefined, true]);
+  expect([door.approachMin, door.assumed.includes('approach')]).toEqual([0, false]);
+  expect(readiness(unsaid, Z('2027-03-12T00:00')).detail).toContain('is not set');
+  expect(readiness(door, Z('2027-03-12T00:00')).detail).not.toContain('is not set');
+
+  // No timetable: the whole journey is one figure, and nothing is added to it.
+  for (const approachMin of [undefined, 34]) {
+    const u = coach({ journeyMin: 70, bufferMin: 90, contingencyMin: 15, approachMin });
+    expect(u.leaveBy).toBe(Z('2027-03-12T03:35'));
+    expect(u.latestLeave).toBe(Z('2027-03-12T03:50'));
+    expect([u.approachMin, u.assumed]).toEqual([undefined, []]);
+  }
+
+  // Before midnight is the day before, on the calendar.
+  const midnight = coach(
+    { transferAt: '00:10', transferArr: '01:15', approachMin: 34, contingencyMin: 15 },
+    '2027-03-12T02:40',
+  );
+  expect(midnight.leaveBy).toBe(Z('2027-03-11T23:21'));
+  expect(midnight.latestLeave).toBe(Z('2027-03-11T23:36'));
+  const evening = coach({
+    transferAt: '23:50',
+    transferArr: '01:00',
+    approachMin: 34,
+    contingencyMin: 15,
+  });
+  expect(evening.leaveBy).toBe(Z('2027-03-11T23:01'));
+  // Tirana's clocks go forward at 02:00 on 28 March: 03:20 there is 01:20Z, and
+  // 49 minutes before it is 01:31 on the old time, not 02:31.
+  const spring = coach(
+    { transferAt: '03:20', transferArr: '04:00', approachMin: 34, contingencyMin: 15 },
+    '2027-03-28T06:30',
+    'Europe/Tirane',
+  );
+  expect(spring.leaveBy).toBe(Z('2027-03-28T00:31'));
+
+  // A coach that arrives after the flight is said to, whatever the approach.
+  const late = coach({ transferAt: '05:20', transferArr: '06:50', approachMin: 34 });
+  expect(late.slackMin).toBe(-20);
+  expect(readiness(late, late.prepareAt).detail).toContain('after the departure');
+
+  // Landing is on the ticket; being home needs the ride. Tirana 22:55 (21:55Z)
+  // lands at 00:35 in London, the next day.
+  const last: City = {
+    id: 'tia',
+    tripId: 't',
+    name: 'Tirana',
+    currency: 'ALL',
+    order: 0,
+    arrival: '2027-03-13T21:00',
+    departure: '2027-03-14T22:55',
+    tz: 'Europe/Tirane',
+  };
+  const homeward = (plan: DepartPlan) =>
+    trip({ homeward: { at: '2027-03-15T00:35', tz: 'Europe/London', hub: 'STN', ...plan } });
+  const flight = tripDepartures(homeward({}), [last])[0];
+  expect(flight.at).toBe(Z('2027-03-14T21:55'));
+  expect(flight.lands).toEqual({
+    at: Z('2027-03-15T00:35'),
+    wall: '2027-03-15T00:35',
+    tz: 'Europe/London',
+    where: 'STN',
+  });
+  const home = (plan: DepartPlan) => homeJourney(homeward(plan))!;
+  expect(home({}).landsAt).toBe(Z('2027-03-15T00:35'));
+  expect(home({}).homeAt).toBeUndefined(); // unknown
+  expect(home({ journeyMin: 0 }).homeAt).toBe(Z('2027-03-15T00:35')); // known to be nothing
+  expect(home({ journeyMin: 75 }).homeAt).toBe(Z('2027-03-15T01:50'));
+  expect(home({ transferAt: '01:05', transferArr: '02:20' })).toMatchObject({
+    homeAt: Z('2027-03-15T02:20'),
+    timetabled: true,
+  });
+  // The last coach went before you landed: not tomorrow's, and no time home.
+  const gone = home({ transferAt: '00:10', transferArr: '01:20', journeyMin: 75 });
+  expect([gone.homeAt, gone.problem]).toEqual([
+    undefined,
+    'The 00:10 ride leaves before you land.',
+  ]);
+  // A landing the evening before takes the coach after midnight.
+  expect(
+    homeJourney(
+      trip({
+        homeward: { at: '2027-03-14T23:50', transferAt: '00:30', transferArr: '01:40' },
+      }),
+    )!.homeAt,
+  ).toBe(Z('2027-03-15T01:40'));
+  expect(homeJourney(trip({ homeward: { hub: 'STN', journeyMin: 60 } }))).toBeNull();
+  // Landing before the flight has left is a wrong date, and is reported.
+  expect(
+    legIssues(trip({ homeward: { at: '2027-03-14T20:35' } }), [last]).map((i) => i.kind),
+  ).toContain('home');
+  expect(legIssues(homeward({}), [last])).toEqual([]);
+
+  // The calendar carries the same times, until you are at the airport.
+  const ics = departuresIcs('t', 'Trip', [d], Z('2027-03-10T00:00')).replace(/\r\n /g, '');
+  expect(ics).toContain('DTSTART:20270312T021300Z\r\nDTEND:20270312T042000Z');
+  expect(ics).toContain('the 03:02 Coach to STN\\, 34 min to reach it');
 });

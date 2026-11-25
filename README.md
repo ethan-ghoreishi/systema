@@ -62,11 +62,21 @@ subscription.**
   the legacy Travel Spending sheet into a backup file the app imports (trips,
   cities with currencies, expenses, and visited stops inferred from ticket
   purchases). Generated files contain personal data — never commit them.
+- **New trip** starts from a place, or a flight's link, and nothing else:
+  **Save and add the rest later**. Dates, currency, money and bookings stay blank
+  until they are known, and coming back is the same trip, not a new one. A link
+  is kept exactly as it is and never fetched; where its address says the airports
+  and date in words (the finder's own links do) they are offered, and used only
+  when confirmed. The patterns (day trip, city break, two-city stopover…) are
+  still there, and take what was typed with them.
 - **Considering → Compare → Choose → a trip.** Add a destination by hand and
-  type an option straight off a Google Flights search, or — when a finder
-  search looks serious — pick the files it saved on Home (its `.csv` and, beside
-  it, its `.config.json`, which says what that run priced for) and tick the
-  trips worth comparing. The search's price map and its older calendar exports
+  type an option — a link alone is a start — or, when a finder search looks
+  serious, pick the files it saved on Home (its `.csv` and, beside it, its
+  `.config.json`, which says what that run priced for) and tick the trips worth
+  comparing. The same table pastes from the file, the notebook or a spreadsheet
+  without saying which: a notebook's row numbers, which a copy leaves without a
+  heading, are lined up rather than read as a column, and a table that can't be
+  lined up is refused. The search's price map and its older calendar exports
   share their first four columns with the results, so they are refused by name
   rather than imported as destinations with no flights; a row the search never
   found flights for is left out and counted. Each destination becomes an
@@ -81,13 +91,28 @@ subscription.**
   its outbound;
   where its dates span a night it asks where that night is spent, so an airport
   sleep typed by hand becomes the same trip shape a finder row would.
-  Two places of the same name in different countries stay two destinations. The finder has already ranked the world on true cost per
-  usable daylight hour, and none of that is recomputed; what it cannot know is
+  Two places of the same name in different countries stay two destinations.
+  **The fare comes first, and is never mixed with the rest.** It is per person,
+  as quoted — the search's own total where there is one, since its legs are
+  rounded apart — and it stands whether or not anything else is known. A leg with
+  no fare makes it incomplete, never cheap; £0 is a fare. The **estimate** beside
+  it is arithmetic, called that, with each line marked _your history_ or
+  _allowance_ (nothing allowed for is something you must buy). Order by lowest
+  fare, lowest estimate, most daytime or best per hour; ties say so, and where
+  the lowest fare is not the lowest estimate the figures that turned it round are
+  a tap away. Home shows both, each with its own dates.
+  The finder has already ranked the world on true cost per usable hour (its hours
+  are those between 08:00 and 20:00 local, not daylight), and none of that is
+  recomputed; what it cannot know is
   you, so each figure is **re-priced from your own ledger** (what Stansted has
   really cost you, what you really pay for a hotel night, what a transfer in
   that city came to last time), with every substitution and every assumption
-  left standing spelled out in plain words — no score, no weights. Alongside the
-  money: the daylight hours on the ground, the clock time you would leave home
+  left standing spelled out in plain words — no score, no weights. Your history is like with like: a room's price comes from the same size of party,
+  a visit's transfers from both directions, a payment still waiting for its rate
+  from nowhere, and a city's name from the country's currency where two places
+  share it — with how many payments, their spread and the latest one named.
+  Alongside the
+  money: the daytime hours on the ground, the clock time you would leave home
   (not a flat "early departure" penalty) and when you would be back, a sentence
   saying how each option differs from the leading one, and a warning when a fare
   is a fortnight old. Changing airports, dates, times, fares or hotel nights
@@ -116,7 +141,12 @@ subscription.**
   fare you change yourself replaces the search's total rather than sitting
   under it.
 - **Before you go** — a card on the Plan tab: what is still unresolved, worked
-  out rather than ticked. Every line is derived from the trip itself, in the
+  out rather than ticked. Every journey between places has its ticket: out, home
+  and each hop in between, bought apart or not. One that rides on another ticket
+  (a connection, a return) says whose, is held when that is, and is never a second
+  thing to buy; a train or coach can be one you buy when you get there. A payment
+  and a document belong to the flight they bought, so adding or moving a city
+  never hands them to another one. Every line is derived from the trip itself, in the
   state its own record puts it: **planned** (you know how you are getting there
   and will pay on the day), **booked** (a reference, or a reservation that cost
   nothing — a free timed entry), **paid** (the ledger has it). A ride you buy at
@@ -142,6 +172,13 @@ subscription.**
   it settles both journeys without pretending they are one.
   Checking in is the one plain tick (the airline's window leaves no trace in the
   data), and it only appears within 48 hours of the flight.
+- **Tickets and documents** — screenshots and PDFs, saved to the trip the moment
+  they are picked from Photos or Files and matched later, to as many bookings and
+  payments as they serve. One original is stored once; taking it off a booking,
+  or deleting the expense it was a receipt for, leaves it with the trip, and only
+  deleting it (or the trip) removes it. They open from the trip, the booking, the
+  next departure and the reopened expense with no connection. Private: never in
+  the journal, a cover, the trip pack or the shared photos.
 - **Getting ready** — the half of a trip no booking covers: food, charging, the
   bag, the flat. Not a list copied from the last trip — ten rules, each shown
   with the fact about _this_ trip that earned it, so a 04:00 dash is fed and
@@ -162,9 +199,12 @@ subscription.**
   Leaving home is a departure too, and so is getting home from the airport —
   both edited together on the trip's London end. A booked coach or train has its
   own departure and arrival printed on the ticket: given those, leave-by counts
-  back from the service itself instead of from an assumed journey length, says
-  which of the two it used, and warns when the ride reaches the airport later
-  than you asked to be there. From those the app derives the trip's shape (same-day dash,
+  back from the service itself instead of from an assumed journey length — less
+  the time it takes to reach it, then your spare minutes, which are not the same
+  thing: past the spare it says when you must go. It says which it used, says
+  when the time to reach it was never set, and warns when the ride reaches the
+  airport later than you asked to be there. When you land and when you are home
+  are two times; the second is given only when the ride home is known. From those the app derives the trip's shape (same-day dash,
   airport sleep, city break, multi-city, **two-city stopover** 1–4…), dates and
   name — so nothing has to be kept in sync by hand. A departure before its own
   arrival is refused, with how to fix it; other timing clashes are explained.
@@ -224,6 +264,9 @@ subscription.**
      Plan edits save after review; journal text still autosaves.
   3. **Expenses** — capture is an amount and one tap: stable quick picks set the category; city, currency, date, destination and
      payment default from the leg you're in; the rest is under More details.
+     What was bought under a heading before is offered as a tap; choosing it
+     copies the words, so editing one never touches the other. **Pays for** ties
+     a payment to the ticket or ride it bought, so nothing is entered twice.
      Trip-wide spend is an explicit choice. New entries get a likely-duplicate
      warning; editing saves the same record directly. Description names the
      purchase and defaults to the subcategory on new entries; Notes hold optional
@@ -272,8 +315,10 @@ npm run lint         # ESLint
 `npm run test` (Vitest) covers the pure logic: zone maths across clock
 changes, leave-by and stages, .ics output, chronology, the two-city scenarios,
 per-city prompts, plan blocks, anchors, `Book ahead:` lines, place visit history and planned Moment placement,
-journal photo references, quick-capture defaults and duplicates, CSV round trip,
-insights, what the London airports and a hotel night have really cost, reading
+journal photo references, quick-capture defaults and duplicates, CSV round trip
+(text a spreadsheet would run is exported as text; numbers stay numbers), coupled
+fields in a merge (money, currency and its rate; a pin; a visit), documents and
+their links, tickets for every hop and who covers them, insights, what the London airports and a hotel night have really cost, reading
 and re-pricing a finder search (and refusing its price map), the four states of
 the Before-you-go list, which preparation each trip shape earns,
 NAS failure classes, EXIF — what a saved expense's £ comes to (a corrected
@@ -291,17 +336,24 @@ the fallback sheet, itinerary zones and refusals, city-local maps and covers,
 moments and library imports, quick capture and the CSV, a finder search through
 to a chosen trip and a booked coach, a destination and an option written by
 hand, a quoted fare through booking to a corrected price in Expenses, a sheet
-making room for the on-screen keyboard, v3 → v4 → v5 database upgrades, and NAS sync, partial backups, retries and diagnostics against a fake
-receiver — plus the real PHP receiver (current, previous and original) in CI.
+making room for the on-screen keyboard, a trip from a place alone, documents
+from capture to recovery, the journal's photographs enlarged, every changed
+screen at four widths in light and dark (nothing off the side, AA contrast,
+keyboard and focus), v3 → v4 → v5 database upgrades, and NAS sync, partial backups, retries and diagnostics against a fake
+receiver — plus the real PHP receiver (current, previous and original) in CI,
+and, where the checkout has its history, the **previous release itself** reading,
+editing, pushing and backing up what this one wrote. `npm run test:pwa` adds a
+cold offline start of the cached app.
 The [travel reliability closure](docs/travel-reliability-closure.md) lists the
 focused proof route for Stop identity, plan revisions and photo originals.
 
 ### On the iPhone (what emulation can't show)
 
-Use the consolidated [iPhone and Mac acceptance walkthrough](docs/iphone-mac-acceptance.md)
-after deployment. It uses one disposable trip, takes about 20 minutes, and covers
-Safari and the installed app, Google Maps return, keyboard/navigation, Visited,
-Moments/camera, booking/Expenses and real NAS sync, with cleanup.
+Use the [physical iPhone acceptance](docs/iphone-mac-acceptance.md): 8–10 minutes
+on a disposable preview address with sync off and one synthetic trip restored
+from a file, for the Files and Photos pickers, a PDF in the installed app, pinch
+zoom and a cold start in Airplane Mode. The longer check from the previous
+release (Maps, Visited, camera, two devices) follows it.
 
 See the [focused reliability review](docs/reliability-review.md) for confirmed
 findings, compatibility decisions and the limits of automated iPhone evidence.
@@ -353,6 +405,8 @@ src/
     FinderImport.svelte    Take a Cheap-Trip Finder search (paste or .csv)
     BeforeYouGo.svelte     What is still unresolved, derived from the trip
     BookNeed.svelte        Record a booking: travel detail and expense at once
+    TripDocuments.svelte   A trip's tickets and receipts: add, match, open
+    AttachmentViewer.svelte One photo, screenshot or PDF, enlarged
     PhotoPicker.svelte     Take photo / Choose from library
     UpdateToast.svelte     Update / offline-ready toast
     TripCover.svelte       Trip cover (route sketch / photo / ribbon)
@@ -360,7 +414,7 @@ src/
     tabs/                  PlanTab, StopsTab, ExpensesTab, ExportTab
   routes/
     Home.svelte            Trip list + new trip
-    NewTrip.svelte         Starting-point (template) picker
+    NewTrip.svelte         A place, a flight link, or a pattern to start from
     Trip.svelte            Four-tab trip frame
     TripEdit.svelte        Legs editor + details + cover
     Opportunity.svelte     One destination, its options compared
@@ -396,7 +450,8 @@ src/
     vocab.ts               Expense controlled vocabularies
     fx.ts                  Frankfurter FX + local cache
     stops.ts               Stop + checklist mutations, plan extraction
-    photos.ts              Photo blobs (add / delete / download)
+    photos.ts              Photo blobs (add / delete / download), originals checked
+    attachments.ts         Documents, and what each one is for
     prompt.ts              Research-prompt builder (pure text assembly)
     export.ts              Trip pack, ZIP backup, add-only restore (+ dry run)
     zip.ts                 Minimal store-only ZIP (CRC-checked, ZIP64 when needed)
@@ -432,6 +487,10 @@ tests/
   instead of "last device wins": edits to different things combine; the same
   thing edited on both keeps the newer edit and lists the other in Settings to
   choose from; a deletion applies unless the other device edited the record.
+  Values that only mean something together (an amount, its currency and the rate
+  behind it; a pin; a visit and its time) are taken whole from one device, never
+  half from each, and choosing the other version is refused once what is there
+  has moved on.
   Clearing a field is an edit like any other — never an empty space for the
   other device's old text to flow back into.
   Two devices pushing at the same moment would otherwise leave the NAS with a
@@ -451,23 +510,31 @@ tests/
   retried with a growing wait, while the data and every other photo still back
   up (an explicit partial-success state). Photos never leave because a
   snapshot lacks them (only an explicit delete does), and download one at a
-  time. A new, reset or empty device merges before it pushes, so it can't
+  time. What comes down is stored only if it is the original that was recorded;
+  one the NAS lacks or holds damaged stays listed — through other pushes, a
+  restart, an interrupted or offline restore — until it arrives or you stop
+  looking for it. A sync refused twice, or sent with no answer, says exactly that
+  and is never shown as done. A new, reset or empty device merges before it pushes, so it can't
   replace the NAS copy; an idle sync writes and pushes nothing. A device still
   on the previous version keeps syncing safely: every new field is optional,
   and a snapshot without the newer tables deletes nothing.
 - **Backup files:** Settings → Download full backup gives a ZIP — the data
-  plus every photo as a normal image file — built one photo at a time, so the
+  plus every photo, ticket and receipt as a normal image or PDF file — built one photo at a time, so the
   size of the library doesn't decide whether it works (ZIP64 past 4 GB), and a
   photo the device momentarily can't read is retried instead of failing the
   whole backup. Restore checks every checksum and shows what would be added before
-  writing; it only ever adds what the device lacks. Older .json backups and NAS
+  writing; it only ever adds what the device lacks, and only files whose bytes
+  are the ones recorded (the rest are counted and left out; an interrupted restore
+  says what it kept). Older .json backups and NAS
   snapshot files restore too (a snapshot's photos are fetched from the NAS).
   One opt-in box, off by default, also fills fields a record here has left
   **blank** (an empty journal, say) from the backup — never over anything
   already written, so no information can be displaced; the preview counts them.
 - **Test connection** tells apart the address, no connection, a CORS block, a
-  refused token and an upload size limit. **Check NAS copy** verifies the NAS
-  snapshot and that every photo it lists is on the NAS at the right size, names
+  refused token (or a receiver still on the token it shipped with, which refuses
+  everyone) and an upload size limit. **Check NAS copy** verifies the NAS
+  snapshot and that every photo it lists is on the NAS and is the one recorded
+  (size, and digest where the receiver can say), names
   the missing ones, and queues any this device holds to upload again. The token
   is sent in a request header, not in the URL, so it stays out of the NAS's
   access log (a receiver older than version 3 only reads it from the URL — the
@@ -479,8 +546,9 @@ tests/
   have always been named by random id, and snapshots now carry one too, while
   listing the folder is refused. The receiver also writes a deny rule and a
   blank index into the folder, which Apache honours and nginx does not — for a
-  complete block on nginx (Web Station's default) add the one-line rule in the
-  setup guide. See [`docs/nas-backup-setup.md`](docs/nas-backup-setup.md).
+  complete block, move the folder out of the web root (one line in the receiver,
+  and reversible) or add the one-line nginx rule; the setup guide says how, and
+  how to check which you have. See [`docs/nas-backup-setup.md`](docs/nas-backup-setup.md).
 - The Cheap-Trip Finder hand-off is a **paste or a local file**, read on the
   device. systema never calls the finder, Google Flights or any fare service,
   and monitors no prices: the links on an option open Google Flights in your
@@ -507,10 +575,8 @@ tests/
 
 ## Parked (future options)
 
-General file/PDF attachments (27 trips' worth of notes show only booking
-screenshots, whose value is the price — already in Expenses — and whose access
-proof belongs in Apple Wallet or a booking reference), fare monitoring, hotel
-search,
+Reading text out of documents, a file manager across trips, tags, fare
+monitoring, hotel search,
 weather, a configurable scoring model for options, a separate saved-places
 library. Also parked: strict JSON itinerary import, an accreting lens library, a configurable template
 engine, AI-assisted candidate sorting, logistics beyond the countdown, journal

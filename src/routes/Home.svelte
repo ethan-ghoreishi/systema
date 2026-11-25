@@ -1,7 +1,7 @@
 <script lang="ts">
   import { liveQuery } from 'dexie';
   import { db, type City, type Trip } from '../lib/db';
-  import { tripDisplayName, tripMetaLabel } from '../lib/trip-shape';
+  import { tripDisplayName, tripMetaLabel, tripStartIso } from '../lib/trip-shape';
   import { realExpenses, tripTotalGBP } from '../lib/expenses';
   import { formatGBP } from '../lib/money';
   import TopBar from '../components/TopBar.svelte';
@@ -11,10 +11,11 @@
   import TripCover from '../components/TripCover.svelte';
   import { conflictsQuery } from '../lib/conflicts';
   import FinderImport from '../components/FinderImport.svelte';
-  import { isPast, optionDates, viewOpportunity } from '../lib/options';
+  import { isPast, optionDates, pounds, viewOpportunity } from '../lib/options';
   import { createOpportunity, measuredFacts } from '../lib/opportunities';
   import { nasBackup } from '../lib/nas.svelte';
-  import { clockLabel, nextDeparture, tripDepartures } from '../lib/readiness';
+  import { clockLabel, homeJourney, nextDeparture, tripDepartures } from '../lib/readiness';
+  import { wallLabel } from '../lib/tz';
 
   const tripsQ = liveQuery(() => db.trips.orderBy('order').reverse().toArray());
   const oppsQ = liveQuery(() => db.opportunities.toArray());
@@ -63,7 +64,11 @@
   });
   function leaveLine(trip: Trip): string {
     const d = nextDeparture(tripDepartures(trip, citiesFor(trip)), now);
-    if (!d || d.leaveBy - now > 36 * 3_600_000) return '';
+    if (!d) {
+      const home = homeJourney(trip);
+      return home && home.landsAt > now ? `Lands home ${wallLabel(home.landsWall)}` : '';
+    }
+    if (d.leaveBy - now > 36 * 3_600_000) return '';
     return d.leaveBy <= now
       ? `Time to leave for ${d.hub}`
       : `Leave for ${d.hub} by ${clockLabel(d.leaveBy, d.tz, now)}`;
@@ -93,10 +98,11 @@
     const rows = ($oppsQ ?? [])
       .filter((o) => !chosenOppIds.has(o.id))
       .map((o) => {
-        const view = facts ? viewOpportunity(o, facts) : null;
-        return { opp: o, view, past: isPast(o, false) };
+        const view = facts ? viewOpportunity(o, facts, 'fare') : null;
+        const estimate = facts ? viewOpportunity(o, facts, 'cost').best : null;
+        return { opp: o, view, estimate, past: isPast(o, false) };
       });
-    const cheapest = (r: (typeof rows)[number]) => r.view?.best?.totalPP ?? Infinity;
+    const cheapest = (r: (typeof rows)[number]) => r.view?.best?.farePP ?? Infinity;
     return [
       ...rows.filter((r) => !r.past).sort((a, b) => cheapest(a) - cheapest(b)),
       ...rows.filter((r) => r.past).sort((a, b) => a.opp.city.localeCompare(b.opp.city)),
@@ -112,8 +118,15 @@
     const n = row.view?.rows.length ?? row.opp.options.length;
     const parts = [`${n} option${n === 1 ? '' : 's'}`];
     const best = row.view?.best;
-    if (best?.totalPP != null) parts.push(`from ${formatGBP(best.totalPP)} each`);
-    if (best) parts.push(optionDates(best.option));
+    // Two different figures, each called what it is, and each with its own dates
+    // when they are not the same trip.
+    if (best?.farePP != null)
+      parts.push(`lowest fare ${pounds(best.farePP)} each, ${optionDates(best.option)}`);
+    const e = row.estimate;
+    if (e?.totalPP != null)
+      parts.push(
+        `lowest estimate about ${pounds(Math.round(e.totalPP))} each${e.option.id === best?.option.id ? '' : `, ${optionDates(e.option)}`}`,
+      );
     return parts.join(' · ');
   }
 
@@ -144,7 +157,12 @@
   }
 
   function currentMeta(trip: Trip): string {
-    const base = tripMetaLabel(trip, citiesFor(trip));
+    const base = [
+      trip.status === 'planning' && !tripStartIso(trip, citiesFor(trip)) ? 'No dates yet' : '',
+      tripMetaLabel(trip, citiesFor(trip)),
+    ]
+      .filter(Boolean)
+      .join(' · ');
     return base
       ? `${base} · ${statusLabel[trip.status] ?? trip.status}`
       : (statusLabel[trip.status] ?? trip.status);

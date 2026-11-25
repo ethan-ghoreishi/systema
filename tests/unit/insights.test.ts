@@ -424,7 +424,7 @@ describe('what a transfer in a city has really cost', () => {
   it('is the middle of the visits that logged one, with their real spread', () => {
     const by = destTransferByCity(trips, cities, rows, []);
     // £3, £9 and £8 each: the middle is £8, not the £6.67 mean.
-    expect(by.faro).toEqual({ perPerson: 8, samples: 3, low: 3, high: 9 });
+    expect(by.faro).toMatchObject({ perPerson: 8, samples: 3, low: 3, high: 9 });
   });
 
   it('says nothing about a city that never logged one', () => {

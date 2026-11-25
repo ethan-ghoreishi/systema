@@ -6,6 +6,10 @@ import { HOME_TZ, instantToWall, wallLabel, wallToInstant } from './tz';
  *
  *   leaveBy = departure − arrival buffer − journey − contingency
  *
+ * or, where the ride to it has a timetable,
+ *
+ *   leaveBy = that ride's departure − the time to reach it − contingency
+ *
  * and a plain-language stage instead of a ticking countdown. Pure: the card
  * feeds it `Date.now()` once a minute.
  */
@@ -38,13 +42,20 @@ const MIN = 60_000;
  * journey length is guesswork laid over a fact. So the fact wins, and the card
  * says which of the two it used.
  */
+type Assumed = 'journey' | 'buffer' | 'approach';
+
 export interface Timing {
   journeyMin: number;
   bufferMin: number;
   contingencyMin: number;
   prepareMin: number;
-  /** Values filled from defaults, so the card can say so. */
-  assumed: ('journey' | 'buffer')[];
+  /** What nobody has said: filled from a default, or (the approach) left out of the sum. */
+  assumed: Assumed[];
+  /**
+   * Minutes to reach the booked ride. Present only with a timetable, and only
+   * when somebody said: zero is a ride from the door, absent is not known.
+   */
+  approachMin?: number;
   /** The instant the ride to the hub leaves, where its time is known. */
   serviceAt?: number;
   /** And arrives, where the ticket says so. */
@@ -118,16 +129,21 @@ export function planTiming(
   const bufferMin = n(plan.bufferMin) ?? d.bufferMin;
   const contingencyMin = n(plan.contingencyMin) ?? d.contingencyMin;
   const prepareMin = n(plan.prepareMin) ?? PREPARE_MIN;
+  const approachMin = serviceAt == null ? undefined : n(plan.approachMin);
   const assumed: Timing['assumed'] = [];
   if (!timed && n(plan.journeyMin) == null) assumed.push('journey');
   if (n(plan.bufferMin) == null) assumed.push('buffer');
-  // With a timetable, the spare minutes are the walk to the stop: miss the
-  // coach and the next one is not a cushion away. Without one, they are slack
-  // on top of a journey nobody has measured.
-  const leaveBy =
+  if (serviceAt != null && approachMin == null) assumed.push('approach');
+  // With a timetable, the last moment you can set off is the ride's departure
+  // less the time it takes to reach it, and the spare minutes are a cushion
+  // before that: travel and slack are different things, and only one of them
+  // can be used up standing still. Without one, both go before a journey
+  // nobody has measured.
+  const latestLeave =
     serviceAt != null
-      ? serviceAt - contingencyMin * MIN
-      : departAt - (bufferMin + journeyMin + contingencyMin) * MIN;
+      ? serviceAt - (approachMin ?? 0) * MIN
+      : departAt - (bufferMin + journeyMin) * MIN;
+  const leaveBy = latestLeave - contingencyMin * MIN;
   // When you are at the hub on the booked ride: its own arrival where the
   // ticket states one, else the journey laid on its departure.
   const hubAt = serviceAt == null ? undefined : (serviceArr ?? serviceAt + journeyMin * MIN);
@@ -137,13 +153,12 @@ export function planTiming(
     contingencyMin,
     prepareMin,
     assumed,
+    ...(approachMin != null ? { approachMin } : {}),
     ...(serviceAt != null ? { serviceAt } : {}),
     ...(serviceArr != null ? { serviceArr } : {}),
     leaveBy,
     prepareAt: leaveBy - prepareMin * MIN,
-    // The coach you must be on is the last moment you can leave; otherwise the
-    // cushion is what is left.
-    latestLeave: serviceAt != null ? serviceAt : leaveBy + contingencyMin * MIN,
+    latestLeave,
     ...(hubAt != null
       ? {
           slackMin: Math.round((departAt - hubAt) / MIN),
@@ -174,8 +189,8 @@ export interface Departure {
   bufferMin: number;
   contingencyMin: number;
   prepareMin: number;
-  /** Values filled from defaults, so the card can say so. */
-  assumed: ('journey' | 'buffer')[];
+  assumed: Assumed[];
+  approachMin?: number;
   leaveBy: number;
   prepareAt: number;
   /** Past this, the contingency is used up. */
@@ -185,6 +200,8 @@ export interface Departure {
   serviceArr?: number;
   slackMin?: number;
   hubDayBefore?: boolean;
+  /** Where and when this service arrives, as its ticket says, where the trip knows. */
+  lands?: { at: number; wall: string; tz?: string; where: string };
 }
 
 function hubName(plan: DepartPlan, mode: string, from: string): string {
@@ -202,9 +219,11 @@ function build(
   wall: string,
   tz: string | undefined,
   plan: DepartPlan,
+  landing?: { wall?: string; tz?: string; where: string },
 ): Departure | null {
   const at = wallToInstant(wall, tz);
   if (at == null) return null;
+  const landsAt = wallToInstant(landing?.wall, landing?.tz);
   const mode = plan.mode && MODE_DEFAULTS[plan.mode] ? plan.mode : 'flight';
   return {
     key,
@@ -218,6 +237,9 @@ function build(
     mode,
     hub: hubName(plan, mode, from),
     ...planTiming(at, wall, tz, plan, mode),
+    ...(landsAt != null
+      ? { lands: { at: landsAt, wall: landing!.wall!, tz: landing!.tz, where: landing!.where } }
+      : {}),
   };
 }
 
@@ -235,6 +257,7 @@ export function tripDepartures(trip: Trip, cities: City[]): Departure[] {
       ob.at,
       ob.tz ?? HOME_TZ,
       ob,
+      { wall: legs[0]?.arrival, tz: legs[0]?.tz, where: legs[0]?.name ?? '' },
     );
     if (d) {
       // Leaving home, "home airport" reads better than "home airport airport".
@@ -252,10 +275,55 @@ export function tripDepartures(trip: Trip, cities: City[]): Departure[] {
       c.departure,
       c.tz,
       c.exit ?? {},
+      legs[i + 1]
+        ? { wall: legs[i + 1].arrival, tz: legs[i + 1].tz, where: legs[i + 1].name }
+        : {
+            wall: trip.homeward?.at,
+            tz: trip.homeward?.tz ?? HOME_TZ,
+            where: trip.homeward?.hub?.trim() || 'London',
+          },
     );
     if (d) out.push(d);
   });
   return out.sort((a, b) => a.at - b.at);
+}
+
+export interface HomeJourney {
+  /** When the flight home lands: a fact off the ticket, in the home zone. */
+  landsAt: number;
+  landsWall: string;
+  tz: string;
+  hub: string;
+  /** When you are actually home. Absent when the ride from the airport isn't known. */
+  homeAt?: number;
+  /** It comes from a timetable, rather than from how long the ride usually takes. */
+  timetabled?: boolean;
+  /** The named ride cannot be the one: it has gone before you land. */
+  problem?: string;
+}
+
+/**
+ * Landing and being home are two times, and only the first is on the ticket.
+ * The second needs the ride: its own timetable, or how long it takes — zero
+ * included — and is left unsaid without either.
+ */
+export function homeJourney(trip: Trip): HomeJourney | null {
+  const plan = trip.homeward;
+  const tz = plan?.tz ?? HOME_TZ;
+  const landsAt = wallToInstant(plan?.at, tz);
+  if (!plan || landsAt == null) return null;
+  const base: HomeJourney = { landsAt, landsWall: plan.at!, tz, hub: plan.hub?.trim() ?? '' };
+  const serviceAt = rideInstant(plan.transferAt, landsAt, plan.at!, tz, true);
+  if (serviceAt != null && serviceAt - landsAt > DAY_EARLY_MIN * MIN)
+    return { ...base, problem: `The ${plan.transferAt} ride leaves before you land.` };
+  const from = serviceAt ?? landsAt;
+  const arrives =
+    serviceAt == null
+      ? undefined
+      : rideInstant(plan.transferArr, serviceAt, instantToWall(serviceAt, tz), tz, true);
+  if (arrives != null && arrives > from) return { ...base, homeAt: arrives, timetabled: true };
+  const journey = n(plan.journeyMin);
+  return journey == null ? base : { ...base, homeAt: from + journey * MIN };
 }
 
 /** The next departure that hasn't happened yet — not necessarily the final flight home. */
@@ -318,9 +386,15 @@ export function readiness(d: Departure, now: number, deviceTz?: string): Readine
     : '';
   // Where the times only read as a ride at all by being put on the day before,
   // saying it "does not wait" would dress a wrong time up as a timetable.
-  const ride = service && !d.hubDayBefore ? ` The ${service} does not wait.` : '';
+  const reach = d.approachMin ? ` It takes ${duration(d.approachMin * MIN)} to reach.` : '';
+  const ride =
+    service && !d.hubDayBefore
+      ? ` ${service.charAt(0).toUpperCase()}${service.slice(1)} does not wait.${reach}`
+      : '';
   const assumed = d.serviceAt
-    ? ''
+    ? d.assumed.includes('approach')
+      ? ` How long it takes to reach it is not set, so this allows only the ${d.contingencyMin} min spare.`
+      : ''
     : d.assumed.includes('journey')
       ? ` Assuming ${d.journeyMin} min to get there — set the real time.`
       : '';
@@ -357,18 +431,21 @@ export function readiness(d: Departure, now: number, deviceTz?: string): Readine
         stage,
         title: `Time to go — leave for ${d.hub} now.`,
         detail: d.serviceAt
-          ? `The ${clockLabel(d.serviceAt, d.tz, now)} service leaves in ${duration(d.serviceAt - now)}.${tight}${ref}`
+          ? `Your ${d.contingencyMin}-minute cushion is in use. The ${clockLabel(d.serviceAt, d.tz, now)} service leaves in ${duration(d.serviceAt - now)}${d.approachMin ? `, and takes ${duration(d.approachMin * MIN)} to reach: go by ${clockLabel(d.latestLeave, d.tz, now)}` : ''}.${tight}${ref}`
           : `Your ${d.contingencyMin}-minute cushion is in use; you're still fine.${ref}`,
       };
     default: {
-      const margin = Math.round((d.at - (now + d.journeyMin * MIN)) / MIN);
+      const margin = Math.round((d.at - (now + ((d.approachMin ?? 0) + d.journeyMin) * MIN)) / MIN);
+      const missed = d.serviceAt
+        ? `You would no longer reach the ${clockLabel(d.serviceAt, d.tz, now)} service. `
+        : '';
       const advice =
         margin <= 0
           ? 'Going now you would arrive after departure: look at the next service or rebooking.'
           : margin < d.bufferMin / 2
             ? `Going now you'd reach ${d.hub} about ${margin} min before departure — take the fastest option and check when the gate or bag drop closes.`
             : `Going now you'd still reach ${d.hub} about ${margin} min before departure. Take the quickest way.`;
-      return { stage, title: `Plan B for ${d.hub}.`, detail: `${advice}${tight}${ref}` };
+      return { stage, title: `Plan B for ${d.hub}.`, detail: `${missed}${advice}${tight}${ref}` };
     }
   }
 }
@@ -433,7 +510,9 @@ export function departuresIcs(
       d.plan.number && `${d.mode === 'flight' ? 'Flight' : 'Service'} ${d.plan.number}`,
       `departs ${d.wall.slice(11, 16)} local time`,
       d.plan.terminal && `terminal ${d.plan.terminal}`,
-      `${d.journeyMin} min${d.plan.transport ? ` by ${d.plan.transport}` : ''} to ${d.hub}`,
+      d.serviceAt
+        ? `the ${instantToWall(d.serviceAt, d.tz).slice(11, 16)} ${d.plan.transport?.trim() || 'service'} to ${d.hub}${d.approachMin != null ? `, ${d.approachMin} min to reach it` : ''}`
+        : `${d.journeyMin} min${d.plan.transport ? ` by ${d.plan.transport}` : ''} to ${d.hub}`,
       d.plan.ref && `booking ${d.plan.ref}`,
     ]
       .filter(Boolean)
@@ -450,7 +529,11 @@ export function departuresIcs(
       {
         id: 'leave',
         start: d.leaveBy,
-        end: d.leaveBy + d.journeyMin * MIN,
+        // Until you are at the hub: past the wait for a timed ride, not just its length.
+        end:
+          d.slackMin != null && d.at - d.slackMin * MIN > d.leaveBy
+            ? d.at - d.slackMin * MIN
+            : d.leaveBy + d.journeyMin * MIN,
         summary: `Leave now for ${d.hub}`,
       },
     ];

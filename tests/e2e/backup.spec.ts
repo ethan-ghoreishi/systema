@@ -1,4 +1,5 @@
 import type { BrowserContext, Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { test, expect } from './fixtures';
 
 // Backup files: build on one device, check and restore on another, through
@@ -182,4 +183,275 @@ test('200 photos back up and restore intact', async ({ page, makeContext }) => {
   );
   expect(new Set(texts).size).toBe(200);
   expect(texts).toContain('photo 199');
+});
+
+// ---- The bytes are the originals, not just an intact container ----
+
+/** Rebuild a backup ZIP with some photo files swapped, under the real CRCs of the new bytes. */
+async function repack(page: Page, zip: Buffer, swap: Record<string, number[] | null>) {
+  const bytes = await page.evaluate(
+    async ([bytes, swap]) => {
+      const { unzip, zip } = await import(/* @vite-ignore */ '/src/lib/zip.ts' as string);
+      const entries = await unzip(new Blob([new Uint8Array(bytes)]));
+      const out = [];
+      for (const e of entries) {
+        const id = e.name.match(/^photos\/(.+)\.[^.]+$/)?.[1];
+        const to = id ? swap[id] : undefined;
+        if (to === null) continue;
+        out.push({ name: e.name, data: to ? new Blob([new Uint8Array(to)]) : e.data });
+      }
+      return Array.from(new Uint8Array(await (await zip(out)).arrayBuffer()));
+    },
+    [Array.from(zip), swap] as const,
+  );
+  return Buffer.from(bytes);
+}
+
+const photoIds = (page: Page) =>
+  page.evaluate(async () =>
+    (await (window as any).m.db.photos.orderBy('id').toArray()).map((p: any) => p.id),
+  ) as Promise<string[]>;
+
+test('a restore stores only originals: wrong, empty, cut short and missing files are named, not kept', async ({
+  page,
+  makeContext,
+}) => {
+  const zip = await deviceWithBackup(page, 6);
+  const ids = await photoIds(page);
+  const size = Buffer.from('photo 0').length;
+  const swapped = await repack(page, zip, {
+    [ids[0]]: Array(size).fill(65), // right size, wrong bytes, and a correct checksum
+    [ids[1]]: [1, 2, 3], // shorter
+    [ids[2]]: [], // empty
+    [ids[3]]: null, // not there at all
+  });
+  const fresh = await freshDevice(makeContext);
+  await chooseBackup(fresh, swapped);
+  const status = fresh.locator('#backup').getByRole('status');
+  await expect(status).toContainText('the records are intact, some photo files are not');
+  await expect(status).toContainText('3 photo file(s) in the backup are not the original');
+  await expect(status).toContainText('1 photo file(s) were missing from the backup');
+  expect(await counts(fresh)).toEqual({ trips: 0, photos: 0, plan: undefined });
+  await fresh.getByRole('button', { name: 'Restore these records' }).click();
+  await expect(status).toContainText('Added 1 trip(s)');
+  await expect(status).toContainText('3 photo file(s)');
+  expect(await photoIds(fresh)).toEqual(ids.slice(4).sort());
+  // The four are remembered, and the good file finishes the job.
+  expect(
+    await fresh.evaluate(
+      async () =>
+        Object.keys((await (window as any).m.db.kv.get('local:outstandingPhotos')).value).length,
+    ),
+  ).toBe(1); // the missing one: the NAS may have it. The damaged ones are in the file's own list.
+  await chooseBackup(fresh, zip);
+  await fresh.getByRole('button', { name: 'Restore these records' }).click();
+  await expect(status).toContainText('4 photo(s)');
+  expect(await photoIds(fresh)).toEqual([...ids].sort());
+});
+
+test('old records without a digest restore by what they do record, and no digest support is not a failure', async ({
+  page,
+  makeContext,
+}) => {
+  await load(page);
+  // Sizes only, then nothing at all — as photos from earlier versions are.
+  const zip = Buffer.from(
+    await page.evaluate(async () => {
+      const m = (window as any).m;
+      const trip = await m.createTrip('custom');
+      for (const [i, text] of ['sized one', 'sized two', 'bare one'].entries()) {
+        const id = await m.addPhoto(new Blob([text], { type: 'image/jpeg' }), {
+          tripId: trip,
+          kind: 'cover',
+        });
+        const p = await m.db.photos.get(id);
+        delete p.sha256;
+        if (i === 2) delete p.bytes;
+        await m.db.photos.put({ ...p, createdAt: i });
+      }
+      return Array.from(new Uint8Array(await (await m.buildZipBackup()).arrayBuffer()));
+    }),
+  );
+  const [one, two, bare] = await page.evaluate(async () =>
+    (await (window as any).m.db.photos.toArray())
+      .sort((a: any, b: any) => a.createdAt - b.createdAt)
+      .map((p: any) => p.id),
+  );
+  const changed = await repack(page, zip, {
+    [one]: Array.from(Buffer.from('SIZED ONE')), // same size: nothing recorded can tell
+    [two]: Array.from(Buffer.from('longer than it was')),
+    [bare]: Array.from(Buffer.from('anything')),
+  });
+  const restored = async (file: Buffer, noDigest: boolean) => {
+    const fresh = await freshDevice(makeContext);
+    if (noDigest)
+      await fresh.evaluate(() =>
+        Object.defineProperty(crypto, 'subtle', { value: undefined, configurable: true }),
+      );
+    return fresh.evaluate(async (bytes) => {
+      const m = (window as any).m;
+      const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
+      const r = await m.importBackup(read.backup, read.files);
+      return [r.photos, r.damagedPhotos];
+    }, Array.from(file));
+  };
+  expect(await restored(changed, false)).toEqual([2, 1]);
+  expect(await restored(zip, false)).toEqual([3, 0]);
+  // No WebCrypto: sizes still count, and a digest that can't be checked is not
+  // claimed to have been.
+  const hashed = await deviceWithBackup(await freshDevice(makeContext), 2);
+  expect(await restored(hashed, true)).toEqual([2, 0]);
+});
+
+test('a legacy JSON photo that is not the one recorded is left out, the rest restored', async ({
+  page,
+}) => {
+  await load(page);
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const photo = (id: string, text: string, meta: object) => ({
+    meta: {
+      id,
+      tripId: 'legacy-trip',
+      stopId: null,
+      expenseId: null,
+      kind: 'cover',
+      createdAt: 1,
+      ...meta,
+    },
+    dataUrl: `data:image/jpeg;base64,${Buffer.from(text).toString('base64')}`,
+  });
+  const legacy = {
+    app: 'systema',
+    version: 1,
+    exportedAt: '2026-07-01T10:00:00.000Z',
+    trips: [
+      {
+        id: 'legacy-trip',
+        name: 'Vienna',
+        type: 'custom',
+        startDate: '',
+        endDate: '',
+        partySize: 2,
+        returnFlightAt: '',
+        accommodation: true,
+        status: 'done',
+        planText: 'Legacy plan',
+        order: 0,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    cities: [],
+    stops: [],
+    expenses: [],
+    fxRates: [],
+    settings: [],
+    photos: [
+      photo('good-0001', 'good', { bytes: 4, sha256: sha('good') }),
+      photo('wrong-001', 'baad', { bytes: 4, sha256: sha('good') }),
+      photo('short-001', 'go', { bytes: 4 }),
+      photo('empty-001', '', {}),
+      photo('plain-001', 'nothing recorded', {}),
+    ],
+  };
+  await chooseBackup(page, Buffer.from(JSON.stringify(legacy)), 'old-backup.json');
+  const status = page.locator('#backup').getByRole('status');
+  await expect(status).toContainText('3 photo file(s) in the backup are not the original');
+  await page.getByRole('button', { name: 'Restore these records' }).click();
+  await expect(status).toContainText('Added 1 trip(s)');
+  expect(await photoIds(page)).toEqual(['good-0001', 'plain-001']);
+});
+
+test('a backup leaves out a copy damaged on this device, and says which', async ({
+  page,
+  makeContext,
+}) => {
+  await deviceWithBackup(page, 3);
+  const ids = await photoIds(page);
+  const r = await page.evaluate(async (id) => {
+    const m = (window as any).m;
+    const p = await m.db.photos.get(id);
+    await m.db.photos.put({ ...p, blob: new Blob(['PHOTO !'], { type: 'image/jpeg' }) });
+    const damaged: string[] = [];
+    const blob = await m.buildZipBackup(undefined, (x: any) => damaged.push(x.id));
+    return { damaged, bytes: Array.from(new Uint8Array(await blob.arrayBuffer())) };
+  }, ids[1]);
+  expect(r.damaged).toEqual([ids[1]]);
+  const file = Buffer.from(r.bytes);
+  expect(file.includes(`photos/${ids[0]}`)).toBe(true);
+  expect(file.includes(`photos/${ids[1]}`)).toBe(false);
+  // Its record is in there, so a restore knows something is missing.
+  const fresh = await freshDevice(makeContext);
+  await chooseBackup(fresh, file);
+  await expect(fresh.locator('#backup').getByRole('status')).toContainText(
+    '1 photo file(s) were missing from the backup',
+  );
+  // On screen too, by name.
+  await page.evaluate(() => (location.hash = '/settings'));
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download full backup (.zip)' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toContain('systema-backup-');
+  await expect(page.locator('#backup').getByRole('status')).toContainText(
+    '1 photo(s) on this device no longer match what was saved',
+  );
+});
+
+test('a restore that stops part-way says what it kept, and finishes when repeated', async ({
+  page,
+}) => {
+  // More than one 16 MB batch, so there is a part-way to stop at. Built, cleared
+  // and picked in the page: the file is too big to pass through the test.
+  await load(page);
+  await page.evaluate(async () => {
+    const m = (window as any).m;
+    const trip = await m.createTrip('custom');
+    for (let i = 0; i < 3; i += 1)
+      await m.addPhoto(new Blob([new Uint8Array(9e6).fill(i + 1)], { type: 'image/jpeg' }), {
+        tripId: trip,
+        kind: 'cover',
+      });
+    const file = new File([await (await m.buildZipBackup()).arrayBuffer()], 'big.zip');
+    await m.db.photos.clear();
+    await m.db.trips.clear();
+    (window as any).pick = () => {
+      const input = document.querySelector<HTMLInputElement>('input[type="file"][accept*=".zip"]')!;
+      const data = new DataTransfer();
+      data.items.add(file);
+      input.files = data.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    // The second batch fails to write, as a full disk would make it.
+    let writes = 0;
+    const original = m.db.photos.bulkAdd.bind(m.db.photos);
+    m.db.photos.bulkAdd = (...a: any[]) => {
+      writes += 1;
+      if (writes === 2) throw new Error('Synthetic quota exceeded');
+      return original(...a);
+    };
+    (window as any).heal = () => (m.db.photos.bulkAdd = original);
+    location.hash = '/settings';
+  });
+  const pick = async () => {
+    await page.locator('input[type="file"][accept*=".zip"]').waitFor({ state: 'attached' });
+    await page.evaluate(() => (window as any).pick());
+    await page.getByRole('button', { name: 'Restore these records' }).click();
+  };
+  const status = page.locator('#backup').getByRole('status');
+  await pick();
+  await expect(status).toContainText('Failed: Synthetic quota exceeded.');
+  await expect(status).toContainText('It stopped part-way: Added 1 trip(s)');
+  await expect(status).toContainText('2 photo(s)');
+  await expect(status).not.toContainText('Nothing was changed');
+  expect((await counts(page)).photos).toBe(2);
+  await page.evaluate(async () => {
+    (window as any).heal();
+    const { db } = (window as any).m;
+    const t = await db.trips.toCollection().first();
+    await db.trips.update(t.id, { planText: 'Edited before finishing' });
+  });
+  await pick();
+  await expect(status).toContainText('1 photo(s)');
+  expect(await counts(page)).toMatchObject({ photos: 3, plan: 'Edited before finishing' });
 });

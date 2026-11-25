@@ -1,6 +1,8 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { FakeNas, device, sync } from './nas-fake';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { FakeNas, device, priorRelease, sync } from './nas-fake';
 
 // Every field this version added must survive the real paths: a ZIP backup
 // restored on a fresh device, and NAS sync between two devices — including
@@ -16,6 +18,7 @@ const MODS = [
   '/src/lib/export.ts',
   '/src/lib/opportunities.ts',
   '/src/lib/options.ts',
+  '/src/lib/attachments.ts',
 ];
 
 async function load(page: Page) {
@@ -83,6 +86,11 @@ async function seedRich(page: Page): Promise<string> {
         bufferMin: 75,
         notes: 'Marconi Express',
         transferRef: 'NX-5521',
+        transferAt: '16:40',
+        transferArr: '17:05',
+        approachMin: 12,
+        ticketBy: 'flight:outbound',
+        link: 'https://example.test/hop',
       },
     });
     await m.updateCity(bcn.id, {
@@ -96,7 +104,13 @@ async function seedRich(page: Page): Promise<string> {
     });
     await m.updateTrip(trip, {
       outbound: { at: '2026-10-16T06:10', hub: 'LGW', ref: 'ABC123', checkedIn: true },
-      homeward: { transport: 'National Express', journeyMin: 70, transferRef: 'NX-9001' },
+      homeward: {
+        transport: 'National Express',
+        journeyMin: 70,
+        transferRef: 'NX-9001',
+        at: '2026-10-18T00:35',
+        tz: 'Europe/London',
+      },
       prep: { done: ['charge:devices'], extra: ['Water the plants'] },
     });
     const stop = await m.addStop(trip, 'Archiginnasio', blq.id);
@@ -120,7 +134,8 @@ async function seedRich(page: Page): Promise<string> {
       amountLocal: 0,
       currency: 'GBP',
       fxRate: null,
-      need: 'flight:outbound',
+      need: 'flight:inbound',
+      needLeg: bcn.id,
       notes: '',
     });
     await m.addExpense(trip, {
@@ -265,4 +280,386 @@ test('every new field syncs between devices; deleting a moment or a trip reaches
   await sync(mac);
   await sync(phone);
   expect((await snapshot(phone)).opportunities).toEqual([]);
+});
+
+// ---- Documents: one original, shared by a booking and its payment ----
+
+const TICKET = readFileSync('tests/fixtures/reliability/sample-ticket.pdf');
+const SCREENSHOT = readFileSync('tests/fixtures/reliability/sample.png');
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+const TICKET_SHA = '71de06de858fe06946a7d447793893751490b06cd017a21ce9f5c2f0cd78efcf';
+
+/** A trip with a middle leg, its payment, and two documents nobody has placed yet. */
+async function seedDocuments(page: Page) {
+  return page.evaluate(
+    async ([pdf, png]) => {
+      const m = (window as any).m;
+      const trip = await m.createTrip('custom');
+      const verona = await m.addCity(trip, 'Verona', 'EUR');
+      await m.addCity(trip, 'Tirana', 'ALL');
+      const expense = await m.addExpense(trip, {
+        cityId: null,
+        shared: true,
+        destination: 'Verona/Tirana',
+        date: '2027-02-01',
+        category: 'Transportation',
+        subcategory: 'Flight',
+        description: 'Verona to Tirana',
+        paymentMethod: 'Online Payment',
+        amountGBP: 41.5,
+        amountLocal: 0,
+        currency: 'GBP',
+        fxRate: null,
+        notes: '',
+      });
+      const file = (bytes: number[], name: string, type: string) =>
+        new File([new Uint8Array(bytes)], name, { type });
+      const { ids, refused } = await m.addDocuments(trip, [
+        file(pdf, 'Verona Tirana ticket.pdf', 'application/pdf'),
+        file(png, 'IMG_0042.PNG', 'image/png'),
+        new File(['<svg onload="x"/>'], 'sneaky.svg', { type: 'image/svg+xml' }),
+        new File([], 'nothing.pdf', { type: 'application/pdf' }),
+      ]);
+      return { trip, verona, expense, ticket: ids[0], shot: ids[1], saved: ids.length, refused };
+    },
+    [Array.from(TICKET), Array.from(SCREENSHOT)] as const,
+  );
+}
+
+/** What a device holds of them: name, type and bytes of each original, and every link. */
+const documents = (page: Page) =>
+  page.evaluate(async () => {
+    const { db } = (window as any).m;
+    const docs = await db.photos.filter((p: any) => p.kind === 'receipt').toArray();
+    const out = [];
+    for (const d of docs.sort((a: any, b: any) => a.createdAt - b.createdAt)) {
+      const digest = await crypto.subtle.digest('SHA-256', await d.blob.arrayBuffer());
+      out.push({
+        id: d.id,
+        name: d.name,
+        mime: d.mime,
+        type: d.blob.type,
+        expenseId: d.expenseId,
+        sha: [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join(''),
+      });
+    }
+    const links = (await db.kv.where('key').startsWith('doc-link:').toArray())
+      .map((r: any) => `${r.value.docId} ${r.value.kind} ${r.value.ref}`)
+      .sort();
+    return { docs: out, links };
+  });
+
+test('a ticket is stored once, shared, unlinked and recovered byte for byte', async ({
+  page,
+  makeContext,
+}) => {
+  expect(sha(TICKET)).toBe(TICKET_SHA);
+  await load(page);
+  const t = await seedDocuments(page);
+  // A file that is not a picture or a PDF is refused by its bytes, and says so.
+  expect([t.saved, t.refused]).toEqual([
+    2,
+    ['sneaky.svg is not a picture or a PDF', 'nothing.pdf is empty'],
+  ]);
+  const originals = [
+    {
+      id: t.ticket,
+      name: 'Verona Tirana ticket.pdf',
+      mime: 'application/pdf',
+      type: 'application/pdf',
+      expenseId: null,
+      sha: TICKET_SHA,
+    },
+    {
+      id: t.shot,
+      name: 'IMG_0042.PNG',
+      mime: 'image/png',
+      type: 'image/png',
+      expenseId: null,
+      sha: sha(SCREENSHOT),
+    },
+  ];
+  expect(await documents(page)).toEqual({ docs: originals, links: [] });
+
+  // One PDF for the booking and its payment; the screenshot for the payment.
+  const need = { kind: 'need', ref: `flight:${t.verona}` };
+  const payment = { kind: 'expense', ref: t.expense };
+  await page.evaluate(
+    async ([t, need, payment]) => {
+      const m = (window as any).m;
+      await m.linkDocument(t.ticket, need);
+      await m.linkDocument(t.ticket, payment);
+      await m.linkDocument(t.ticket, payment); // again: still one link
+      await m.linkDocument(t.shot, payment);
+    },
+    [t, need, payment] as const,
+  );
+  const shared = [
+    `${t.ticket} expense ${t.expense}`,
+    `${t.ticket} need flight:${t.verona}`,
+    `${t.shot} expense ${t.expense}`,
+  ].sort();
+  expect(await documents(page)).toEqual({ docs: originals, links: shared });
+
+  // Private by default: no journal photograph, no cover, no export pack.
+  const shown = await page.evaluate(async (trip) => {
+    const m = (window as any).m;
+    const photos = await m.db.photos.where('tripId').equals(trip).toArray();
+    const pack = m.buildTripPack({
+      trip: await m.db.trips.get(trip),
+      cities: await m.db.cities.toArray(),
+      stops: [],
+      expenses: await m.db.expenses.toArray(),
+      photos,
+    });
+    return { manifest: m.photoManifest(photos, [], [], []).length, pack };
+  }, t.trip);
+  expect(shown.manifest).toBe(0);
+  expect(shown.pack).not.toContain('Photos (attached');
+  expect(shown.pack).not.toContain('ticket.pdf');
+
+  // ZIP: a fresh device gets the same bytes, names and links, and nothing twice.
+  const zip = Buffer.from(
+    await page.evaluate(async () =>
+      Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
+    ),
+  );
+  expect(zip.includes(`photos/${t.ticket}.pdf`)).toBe(true);
+  const fresh = await freshDevice(makeContext);
+  const restore = (p: Page) =>
+    p.evaluate(async (bytes) => {
+      const m = (window as any).m;
+      const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
+      const { photos, links, missingPhotos, damagedPhotos } = await m.importBackup(
+        read.backup,
+        read.files,
+      );
+      return { photos, links, missingPhotos, damagedPhotos };
+    }, Array.from(zip));
+  expect(await restore(fresh)).toEqual({
+    photos: 2,
+    links: 3,
+    missingPhotos: 0,
+    damagedPhotos: 0,
+  });
+  expect(await documents(fresh)).toEqual({ docs: originals, links: shared });
+  expect(await restore(fresh)).toMatchObject({ photos: 0, links: 0 });
+
+  // Unlinking one owner, then deleting the other: the originals stay.
+  await page.evaluate(
+    async ([t, payment]) => {
+      const m = (window as any).m;
+      await m.unlinkDocument(t.ticket, payment);
+      await m.deleteExpense(t.expense);
+    },
+    [t, payment] as const,
+  );
+  expect(await documents(page)).toEqual({
+    docs: originals,
+    links: [`${t.ticket} need flight:${t.verona}`],
+  });
+
+  // Deleting the original is its own act, and takes its links with it.
+  await page.evaluate((id) => (window as any).m.deleteDocument(id), t.ticket);
+  expect(await documents(page)).toEqual({ docs: [originals[1]], links: [] });
+  // A whole trip goes with everything in it.
+  await page.evaluate(async (t) => {
+    const m = (window as any).m;
+    await m.linkDocument(t.shot, { kind: 'need', ref: 'flight:outbound' });
+    await m.deleteTrip(t.trip);
+  }, t);
+  expect(await documents(page)).toEqual({ docs: [], links: [] });
+
+  // …and a backup still brings all of it back, as it was.
+  await restore(page);
+  expect(await documents(page)).toEqual({ docs: originals, links: shared });
+});
+
+test('documents and their links survive the NAS, a move on one device and an unlink on another', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const t = await seedDocuments(phone);
+  const need = { kind: 'need', ref: `flight:${t.verona}` };
+  const payment = { kind: 'expense', ref: t.expense };
+  await phone.evaluate(
+    async ([t, need, payment]) => {
+      const m = (window as any).m;
+      await m.linkDocument(t.ticket, need);
+      await m.linkDocument(t.ticket, payment);
+    },
+    [t, need, payment] as const,
+  );
+  expect((await sync(phone)).ok).toBe(true);
+  const mac = await device(makeContext, nas);
+  expect((await sync(mac)).ok).toBe(true);
+  expect(await documents(mac)).toEqual(await documents(phone));
+
+  // The Mac moves the ticket to another booking; the phone unlinks the payment
+  // and gives the screenshot to it instead. Neither undoes the other.
+  await mac.evaluate(
+    async ([t, need]) =>
+      (window as any).m.moveDocument(t.ticket, need, { kind: 'need', ref: 'flight:outbound' }),
+    [t, need] as const,
+  );
+  await phone.evaluate(
+    async ([t, payment]) => {
+      const m = (window as any).m;
+      await m.unlinkDocument(t.ticket, payment);
+      await m.linkDocument(t.shot, payment);
+    },
+    [t, payment] as const,
+  );
+  await sync(mac);
+  await sync(phone);
+  await sync(mac);
+  const links = [`${t.ticket} need flight:outbound`, `${t.shot} expense ${t.expense}`].sort();
+  expect((await documents(phone)).links).toEqual(links);
+  expect(await documents(mac)).toEqual(await documents(phone));
+
+  // Deleted on the Mac while the phone gives it another use it can't know of:
+  // the shared original is kept, with the link that kept it.
+  await mac.evaluate((id) => (window as any).m.deleteDocument(id), t.shot);
+  await phone.evaluate(
+    async (t) => (window as any).m.linkDocument(t.shot, { kind: 'need', ref: 'transfer-uk:out' }),
+    t,
+  );
+  await sync(mac);
+  await sync(phone);
+  await sync(mac);
+  await sync(mac);
+  expect((await documents(phone)).docs.map((d) => d.id)).toEqual([t.ticket, t.shot]);
+  expect(await documents(mac)).toEqual(await documents(phone));
+
+  // With no use anywhere else, the deletion reaches the other device.
+  await phone.evaluate((id) => (window as any).m.deleteDocument(id), t.ticket);
+  await sync(phone);
+  await sync(mac);
+  expect((await documents(mac)).docs.map((d) => d.id)).toEqual([t.shot]);
+});
+
+test('the previous release carries documents and links through its own edit, push and backup', async ({
+  makeContext,
+}, info) => {
+  test.setTimeout(120_000);
+  test.skip(info.project.name !== 'chromium', 'one engine is enough to run another release');
+  const prior = await priorRelease();
+  test.skip(!prior, 'the previous release is not in this checkout (shallow clone)');
+  try {
+    const nas = new FakeNas();
+    const phone = await device(makeContext, nas);
+    const t = await seedDocuments(phone);
+    await phone.evaluate(async (t) => {
+      const m = (window as any).m;
+      await m.linkDocument(t.ticket, { kind: 'need', ref: `flight:${t.verona}` });
+      await m.linkDocument(t.ticket, { kind: 'expense', ref: t.expense });
+    }, t);
+    const before = await documents(phone);
+    expect((await sync(phone)).ok).toBe(true);
+
+    // The previous release reads it, holds the same bytes and pushes its own edit.
+    const old = await device(makeContext, nas, prior!.url);
+    // It really is the other release: it has no notion of documents at all.
+    expect(await old.evaluate(() => typeof (window as any).m.addDocuments)).toBe('undefined');
+    expect((await sync(old)).message).toContain('2 photos downloaded');
+    expect((await documents(old)).links).toEqual(before.links);
+    expect((await documents(old)).docs.map((d) => [d.id, d.sha, d.name])).toEqual(
+      before.docs.map((d) => [d.id, d.sha, d.name]),
+    );
+    await old.evaluate(
+      (id) => (window as any).m.updateTrip(id, { planText: 'written on 0.1' }),
+      t.trip,
+    );
+    const posts = nas.dataPosts;
+    expect((await sync(old)).message).toContain('your changes sent');
+    expect(nas.dataPosts).toBe(posts + 1);
+
+    // This release reads that snapshot back, on the device and on a fresh one.
+    expect((await sync(phone)).ok).toBe(true);
+    expect(await documents(phone)).toEqual(before);
+    const fresh = await device(makeContext, nas);
+    expect((await sync(fresh)).ok).toBe(true);
+    expect(await documents(fresh)).toEqual(before);
+    expect(
+      await fresh.evaluate(
+        async (id) => (await (window as any).m.db.trips.get(id)).planText,
+        t.trip,
+      ),
+    ).toBe('written on 0.1');
+
+    // A backup file written by the previous release restores whole in this one.
+    const zip = await old.evaluate(async () =>
+      Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
+    );
+    const restored = await freshDevice(makeContext);
+    const r = await restored.evaluate(async (bytes) => {
+      const m = (window as any).m;
+      const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
+      return m.importBackup(read.backup, read.files);
+    }, zip);
+    expect([r.photos, r.links]).toEqual([2, 2]);
+    expect(await documents(restored)).toEqual(before);
+
+    // The other way: this release's file into the previous one keeps every byte.
+    const ours = await phone.evaluate(async () =>
+      Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
+    );
+    const oldFresh = await device(makeContext, new FakeNas(), prior!.url);
+    await oldFresh.evaluate(async (bytes) => {
+      const m = (window as any).m;
+      const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
+      await m.importBackup(read.backup, read.files);
+    }, ours);
+    expect((await documents(oldFresh)).docs.map((d) => [d.id, d.sha])).toEqual(
+      before.docs.map((d) => [d.id, d.sha]),
+    );
+
+    // It deletes the payment: the shared original is not its to delete.
+    await old.evaluate((id) => (window as any).m.deleteExpense(id), t.expense);
+    await sync(old);
+    await sync(phone);
+    expect((await documents(phone)).docs).toEqual(before.docs);
+    // A legacy receipt it deletes with its expense, shared here with a booking,
+    // comes back to both: the link was one it could not know about.
+    const legacy = await old.evaluate(async (trip) => {
+      const m = (window as any).m;
+      const expense = await m.addExpense(trip, {
+        cityId: null,
+        destination: 'Verona',
+        date: '2027-02-02',
+        category: 'Food',
+        subcategory: 'Café',
+        description: 'Coffee',
+        paymentMethod: 'Card Payment',
+        amountGBP: 3,
+        amountLocal: 0,
+        currency: 'GBP',
+        fxRate: null,
+        notes: '',
+      });
+      const photo = await m.addPhoto(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 9])]), {
+        tripId: trip,
+        expenseId: expense,
+        kind: 'receipt',
+      });
+      return { expense, photo };
+    }, t.trip);
+    await sync(old);
+    await sync(phone);
+    await phone.evaluate(
+      (id) => (window as any).m.linkDocument(id, { kind: 'need', ref: 'flight:outbound' }),
+      legacy.photo,
+    );
+    await sync(phone);
+    await old.evaluate((id) => (window as any).m.deleteExpense(id), legacy.expense);
+    await sync(old);
+    await sync(phone);
+    await sync(old);
+    await sync(old);
+    for (const p of [phone, old])
+      expect((await documents(p)).docs.map((d) => d.id)).toContain(legacy.photo);
+  } finally {
+    prior!.close();
+  }
 });

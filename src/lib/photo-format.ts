@@ -1,5 +1,5 @@
 /**
- * What a photo's bytes are, read from the bytes themselves. A stored MIME
+ * What an original's bytes are, read from the bytes themselves. A stored MIME
  * type can be wrong or missing — an older NAS served every HEIC as JPEG, an
  * older ZIP named it .jpg, some browsers give HEIC no type at all — while the
  * first bytes never lie. Nothing here changes a photo's bytes.
@@ -18,6 +18,7 @@ const KNOWN: Record<string, PhotoFormat> = {
   webp: { ext: 'webp', mime: 'image/webp' },
   heic: { ext: 'heic', mime: 'image/heic' },
   heif: { ext: 'heif', mime: 'image/heif' },
+  pdf: { ext: 'pdf', mime: 'application/pdf' },
 };
 // ISO-BMFF major brands: HEVC-coded images are HEIC; the generic image and
 // sequence brands are HEIF.
@@ -31,6 +32,7 @@ const ascii = (b: Uint8Array, from: number, to: number) =>
 export function sniffFormat(head: Uint8Array): PhotoFormat | undefined {
   if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return KNOWN.jpg;
   if (ascii(head, 0, 8) === '\x89PNG\r\n\x1a\n') return KNOWN.png;
+  if (ascii(head, 0, 5) === '%PDF-') return KNOWN.pdf;
   if (ascii(head, 0, 4) === 'RIFF' && ascii(head, 8, 12) === 'WEBP') return KNOWN.webp;
   if (ascii(head, 4, 8) === 'ftyp') {
     const brand = ascii(head, 8, 12);
@@ -75,8 +77,9 @@ export async function photoFormats(
 /**
  * The extension a photo is uploaded to the NAS under. Every receiver version
  * stores only .jpg/.png/.webp (others become .jpg), and HEIC has always gone
- * up as .jpg, so it stays .jpg: a new name would put a second file beside the
- * one already there. Downloads read the format from the bytes again.
+ * up as .jpg, so it stays .jpg — and so does a PDF, which is what lets every
+ * receiver ever shipped hold one. The bytes are stored as they are, and
+ * downloads read the format from the bytes again.
  */
 export function nasExt(format: PhotoFormat): 'jpg' | 'png' | 'webp' {
   return format.ext === 'png' || format.ext === 'webp' ? format.ext : 'jpg';

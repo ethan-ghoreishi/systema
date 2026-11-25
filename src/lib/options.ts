@@ -2,6 +2,7 @@ import type { Opportunity, TripOption } from './db';
 import { MODE_DEFAULTS } from './readiness';
 import { wallParts } from './tz';
 import type { MeasuredCost } from './insights';
+import { currencyForCountry } from './currencies';
 import { parseMoney, MONEY_HINT } from './money';
 import { newId } from './ids';
 
@@ -9,7 +10,8 @@ import { newId } from './ids';
  * Comparing realistic ways to make a trip, without holding them in your head.
  *
  * The Cheap-Trip Finder already answers "which trips are cheap and when is it
- * light?" — it ranks on true cost per usable daylight hour. None of that is
+ * light?" — it ranks on true cost per usable hour, meaning between 08:00 and
+ * 20:00 local rather than daylight as such. None of that is
  * recomputed here. What it cannot know is you: what getting to Stansted has
  * actually cost you, what you actually pay for a hotel night, what a transfer
  * in that city came to last time. So this module takes the finder's figure and
@@ -101,54 +103,156 @@ export function safeLink(url: string | undefined): string | undefined {
   }
 }
 
+/** What an address states in plain words about the flight it is for. */
+export interface LinkFacts {
+  from: string;
+  to: string;
+  /** 'YYYY-MM-DD', where it says one. */
+  date?: string;
+}
+
+/**
+ * The airports and date written out in a flight-search address — the kind the
+ * finder makes, and Google Flights takes: `q=Flights from STN to FAO on
+ * 2027-03-12`. Only those words are read. Nothing is fetched, and an address
+ * that says it in a code of its own (most of them do) says nothing here: the
+ * link is kept as it is, and the rest is the traveller's to add.
+ */
+export function flightLinkFacts(link: string | undefined): LinkFacts | null {
+  const safe = safeLink(link);
+  if (!safe) return null;
+  const u = new URL(safe);
+  if (!/(?:^|\.)google\.[a-z.]+$/.test(u.hostname) || !u.pathname.startsWith('/travel/flights'))
+    return null;
+  const q = u.searchParams.get('q') ?? '';
+  const from = q.match(/\bfrom ([A-Z]{3})\b/)?.[1];
+  const to = q.match(/\bto ([A-Z]{3})\b/)?.[1];
+  const date = q.match(/\bon (\d{4}-\d{2}-\d{2})\b/)?.[1];
+  if (!from || !to || from === to) return null;
+  return { from, to, ...(date && realDate(date) ? { date } : {}) };
+}
+
+/** A calendar day that exists: 2027-02-30 is a typing mistake, not the 2nd of March. */
+const realDate = (d: string) => {
+  const t = new Date(`${d}T00:00:00Z`);
+  return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+};
+
 // ---- Reading the finder's CSV ----
 
-/** One row of a quoted CSV. Handles "" escapes and commas inside quotes. */
-function csvRow(line: string): string[] {
-  const out: string[] = [];
+/**
+ * A delimited table as rows of cells. A quote opens a quoted cell only where
+ * the cell starts: a copied table isn't quoted at all, and a note that says
+ * `a "long" layover` half-way through would otherwise swallow the rest of it.
+ */
+function tableRows(text: string, delimiter: string): string[][] {
+  const src = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+  const rows: string[][] = [];
+  let row: string[] = [];
   let cell = '';
   let quoted = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
+  let fresh = true; // nothing of this cell read yet
+  const endCell = () => {
+    row.push(cell.trim());
+    cell = '';
+    fresh = true;
+  };
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i];
     if (quoted) {
-      if (ch === '"' && line[i + 1] === '"') {
+      if (ch === '"' && src[i + 1] === '"') {
         cell += '"';
         i += 1;
       } else if (ch === '"') quoted = false;
       else cell += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ',') {
-      out.push(cell);
-      cell = '';
-    } else cell += ch;
-  }
-  out.push(cell);
-  return out.map((c) => c.trim());
-}
-
-/** Split CSV text into rows, keeping newlines that sit inside quotes. */
-function csvRows(text: string): string[][] {
-  const lines: string[] = [];
-  let cur = '';
-  let quoted = false;
-  for (const ch of text.replace(/\r\n?/g, '\n')) {
-    if (ch === '"') quoted = !quoted;
-    if (ch === '\n' && !quoted) {
-      lines.push(cur);
-      cur = '';
-      continue;
+    } else if (ch === '"' && fresh) {
+      quoted = true;
+      fresh = false;
+    } else if (ch === delimiter) endCell();
+    else if (ch === '\n') {
+      endCell();
+      rows.push(row);
+      row = [];
+    } else {
+      cell += ch;
+      fresh = false;
     }
-    cur += ch;
   }
-  if (cur.trim()) lines.push(cur);
-  return lines.filter((l) => l.trim()).map(csvRow);
+  if (quoted)
+    throw new OptionParseError(
+      'A quotation mark in that table is never closed, so its rows cannot be told apart. Pick the .csv file the search saved instead.',
+    );
+  endCell();
+  rows.push(row);
+  return rows.filter((r) => r.some((c) => c));
 }
 
-const num = (v: string | undefined): number | undefined => {
-  if (!v) return undefined;
-  const n = Number(v.replace(/[£,]/g, '').trim());
-  return Number.isFinite(n) ? n : undefined;
-};
+/** What a notebook shows for nothing. */
+const blankCell = (v: string | undefined) =>
+  !v || /^(?:nan|none|nat|<na>|null)$/i.test(v) ? undefined : v;
+
+const isHeader = (r: string[]) =>
+  r.includes('City') && r.some((c) => c === 'Out date' || c === 'Out Date');
+
+/**
+ * The table and its header, as cells under the columns they belong to.
+ *
+ * The same results arrive two ways: as the file a search saves (commas), and
+ * as the table copied out of a notebook or a spreadsheet (tabs). Copied from a
+ * notebook it also has a row number in front of every row and — because that
+ * column's heading is blank, and a browser drops it — nothing above it. Read
+ * by position, every value then sits one column too far left, and a fare is
+ * somebody's daylight. So the row length has to say which it is; where it
+ * can't, the table is refused rather than guessed at.
+ */
+function finderTable(text: string): { head: string[]; body: string[][] } {
+  let head: string[] | undefined;
+  let body: string[][] = [];
+  for (const delimiter of ['\t', ',']) {
+    const rows = tableRows(text, delimiter);
+    const at = rows.findIndex(isHeader);
+    if (at < 0) continue;
+    head = rows[at];
+    body = rows.slice(at + 1);
+    break;
+  }
+  if (!head)
+    throw new OptionParseError(
+      'That does not look like a Cheap-Trip Finder table. Paste the table including its header row (City, Country, Out date…), or pick the .csv file the search saved.',
+    );
+  if (head.some((c) => /^(?:\.{3}|…)$/.test(c)))
+    throw new OptionParseError(
+      'That copy left columns out: the notebook hides some of a wide table behind “…”. Pick the .csv file the search saved, which has them all.',
+    );
+  const named = head.filter(Boolean);
+  const twice = named.find((c, i) => named.indexOf(c) !== i);
+  if (twice)
+    throw new OptionParseError(
+      `That table has two columns called “${twice}”, so it cannot be told which is meant. Pick the .csv file the search saved.`,
+    );
+  // A caption under the table ("3 rows × 24 columns") is not a row of it.
+  body = body.filter((r) => r.filter(Boolean).length > 1);
+  const width = head.length;
+  const numbered = (r: string[]) => /^\d+$/.test(r[0]);
+  if (body.some((r) => r.length === width + 1)) {
+    if (!body.every((r) => numbered(r) && r.length <= width + 1))
+      throw new OptionParseError(
+        'The rows of that table are not all as wide as its header, so its columns cannot be lined up. Pick the .csv file the search saved.',
+      );
+    body = body.map((r) => r.slice(1));
+  }
+  const city = head.indexOf('City');
+  for (const [i, r] of body.entries())
+    if (r.length > width || (city === 0 && numbered(r)))
+      throw new OptionParseError(
+        `Row ${i + 1} of that table does not line up with its header. Pick the .csv file the search saved.`,
+      );
+  return { head, body };
+}
+
+/** An hours or nights figure: '19.2', '19,2'. Never read by dropping its separator. */
+const num = (v: string | undefined): number | undefined =>
+  v ? (parseMoney(v) ?? undefined) : undefined;
 
 /** 'STN→NTE 06:00→08:25' or 'TNG→BCN→LHR 07:30→20:05 (via BCN 8h25)'. */
 function parseLeg(v: string): {
@@ -199,9 +303,9 @@ export interface ParsedSearch {
 }
 
 /**
- * Read Cheap-Trip Finder rows — a pasted CSV or the saved `.csv` file, header
- * and all. The header is required: guessing at unlabelled columns is how a
- * fare ends up in the daylight column.
+ * Read Cheap-Trip Finder rows — the saved `.csv`, or the same table copied out
+ * of a notebook or a spreadsheet, header and all. The header is required:
+ * guessing at unlabelled columns is how a fare ends up in the daylight column.
  *
  * A search writes more than one table. The price map (`…_price_map.csv`) and
  * the older calendar exports have the same first four columns as the results,
@@ -210,35 +314,35 @@ export interface ParsedSearch {
  * is what is required, of the table and of each row.
  */
 export function parseFinderCsv(text: string): ParsedSearch {
-  const rows = csvRows(text);
-  const headIndex = rows.findIndex(
-    (r) => r.includes('City') && r.some((c) => c === 'Out date' || c === 'Out Date'),
-  );
-  if (headIndex < 0)
-    throw new OptionParseError(
-      'That does not look like a Cheap-Trip Finder table. Paste the CSV including its header row (the line starting "City,Country,Out date…"), or pick the .csv file the search saved.',
-    );
-  const head = rows[headIndex];
+  const { head, body } = finderTable(text);
   if (!head.includes('Out'))
     throw new OptionParseError(
       head.some((c) => c === 'Fits' || c === 'Price' || c === 'Calendar £pp')
         ? 'That is the search’s price map — the fares it found while looking, not the trips it worked out. Pick the file of the same name without "_price_map", which has the flights and times in it.'
         : 'That table has no flights in it, so there is nothing to compare. Pick the search’s own results .csv (its header runs "…Out,Out flights,Out £pp,Back…").',
     );
-  if (!head.includes('Back') && head.includes('In'))
+  if (!head.includes('Back'))
     throw new OptionParseError(
-      'That is an older search format, from before the results table settled. Run the search again to get a table this can read.',
+      head.includes('In')
+        ? 'That is an older search format, from before the results table settled. Run the search again to get a table this can read.'
+        : 'That table has no “Back” column, so there is no way home in it. Pick the search’s own results .csv.',
     );
   const at = (r: string[], name: string) => {
     const i = head.indexOf(name);
-    return i < 0 ? undefined : r[i];
+    return i < 0 ? undefined : blankCell(r[i]);
   };
   const out: ParsedRow[] = [];
   let skipped = 0;
-  for (const r of rows.slice(headIndex + 1)) {
+  for (const r of body) {
     const city = at(r, 'City');
     const outDate = at(r, 'Out date') ?? at(r, 'Out Date');
-    if (!city || !outDate || !/^\d{4}-\d{2}-\d{2}$/.test(outDate)) continue;
+    if (!city || !outDate) continue;
+    const backDate = at(r, 'Back date') ?? at(r, 'Back Date') ?? outDate;
+    for (const d of [outDate, backDate])
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !realDate(d))
+        throw new OptionParseError(
+          `${city}: “${d}” is not a date this can read. The search writes 2027-03-12; a spreadsheet may have changed it. Pick the .csv file the search saved.`,
+        );
     const o = parseLeg(at(r, 'Out') ?? '');
     const b = parseLeg(at(r, 'Back') ?? '');
     // No flights either way is a search that did not finish for this trip, not
@@ -247,16 +351,16 @@ export function parseFinderCsv(text: string): ParsedSearch {
       skipped += 1;
       continue;
     }
-    for (const field of ['Out £pp', 'Back £pp', 'True £pp']) {
+    for (const field of ['Out £pp', 'Back £pp', 'Fare £pp', 'True £pp']) {
       const value = at(r, field);
-      if (value?.trim() && parseMoney(value) == null)
+      if (value && parseMoney(value) == null)
         throw new OptionParseError(`${city}: ${field} is invalid or ambiguous. ${MONEY_HINT}`);
     }
     const overnight = at(r, 'Overnight') ?? '';
     const option: TripOption = {
       id: newId(),
       outDate,
-      backDate: at(r, 'Back date') ?? at(r, 'Back Date') ?? outDate,
+      backDate,
       outRoute: o.route,
       backRoute: b.route,
       outDep: o.dep,
@@ -265,27 +369,28 @@ export function parseFinderCsv(text: string): ParsedSearch {
       backArr: b.arr,
       ...(o.arrDay ? { outArrDay: o.arrDay } : {}),
       ...(b.arrDay ? { backArrDay: b.arrDay } : {}),
-      outFlights: at(r, 'Out flights') || undefined,
-      backFlights: at(r, 'Back flights') || undefined,
-      outFarePP: parseMoney(at(r, 'Out £pp') ?? '') ?? undefined,
-      backFarePP: parseMoney(at(r, 'Back £pp') ?? '') ?? undefined,
-      finderPP: parseMoney(at(r, 'True £pp') ?? '') ?? undefined,
+      outFlights: at(r, 'Out flights'),
+      backFlights: at(r, 'Back flights'),
+      outFarePP: num(at(r, 'Out £pp')),
+      backFarePP: num(at(r, 'Back £pp')),
+      finderFarePP: num(at(r, 'Fare £pp')),
+      finderPP: num(at(r, 'True £pp')),
       usableH: num(at(r, 'Usable h')),
       groundH: parseGroundHours(at(r, 'Ground')),
-      cities: at(r, 'Cities') || undefined,
+      cities: at(r, 'Cities'),
       overnight: overnight || undefined,
       paidNights: num(at(r, 'Paid nights')),
       ...(parseScenario(overnight) ? { scenario: parseScenario(overnight) } : {}),
-      checked: at(r, 'Checked') || undefined,
+      checked: at(r, 'Checked'),
       outLink: safeLink(at(r, 'Out link')),
       backLink: safeLink(at(r, 'Back link')),
     };
     out.push({
       city,
-      country: at(r, 'Country') || undefined,
+      country: at(r, 'Country'),
       option,
-      status: at(r, 'Status') || undefined,
-      notes: at(r, 'Notes') || undefined,
+      status: at(r, 'Status'),
+      notes: at(r, 'Notes'),
     });
   }
   if (!out.length)
@@ -334,9 +439,12 @@ export function blockers(o: TripOption): string[] {
 export interface Facts {
   /** Per person, one journey, by London IATA code. */
   ukTransfer: Record<string, MeasuredCost>;
-  /** Per person, one visit (both directions), by lower-cased city name. */
+  /**
+   * Per person, one visit (both directions), by lower-cased city name — and by
+   * 'name|CUR', which is what tells two places of one name apart.
+   */
   destTransfer: Record<string, MeasuredCost>;
-  /** For the whole party, per night. */
+  /** For a whole party of `partySize`, per night. */
   hotelNight: MeasuredCost | null;
   /**
    * How many people a figure is divided between when nothing else says. The
@@ -349,6 +457,10 @@ export interface Facts {
 
 export interface Adjustment {
   label: string;
+  /** What kind of cost it is, for saying why two rankings differ. */
+  kind: 'transfers' | 'nights' | 'allowances';
+  /** Read from your own payments, or a figure allowed for where there are none. */
+  source: 'history' | 'allowance';
   /** £ per person, added to the finder's figure. */
   deltaPP: number;
   /** The plain-English basis, e.g. '£12 each, the middle of 9 past journeys'. */
@@ -360,7 +472,9 @@ function basisOf(m: MeasuredCost, each: string, thing: string): string {
   const n = m.samples;
   const spread = m.low === m.high ? '' : ` (${pounds(m.low)}–${pounds(m.high)})`;
   const from = n === 1 ? `from 1 past ${thing}` : `the middle of ${n} past ${thing}s`;
-  return `${pounds(m.perPerson)} ${each}, ${from}${spread}`;
+  const when = m.latest ? wallParts(m.latest) : undefined;
+  const latest = when ? `, latest ${when.month.slice(0, 3)} ${when.y}` : '';
+  return `${pounds(m.perPerson)} ${each}, ${from}${spread}${latest}`;
 }
 
 /** '£10', '£34.50' — pennies only where there are any. */
@@ -379,8 +493,14 @@ export interface PricedOption {
    */
   basis: 'finder' | 'parts';
   blockers: string[];
-  /** Fares as quoted, per person. */
+  /**
+   * The whole fare as quoted, per person: the search's own total where there
+   * is one, else both legs. Null until both are known — a lone leg is not a
+   * cheap fare, and a fare of £0 is a fare.
+   */
   farePP: number | null;
+  /** The one leg that has a fare, when the other has none. */
+  partFarePP: number | null;
   /** The finder's true cost per person, untouched. */
   finderPP: number | null;
   /** The finder's figure with the measured inputs swapped in. */
@@ -392,7 +512,7 @@ export interface PricedOption {
   party: number;
   usableH: number | null;
   groundH: number | null;
-  /** £ per usable daylight hour, on the re-priced total. */
+  /** £ per usable hour (08:00–20:00 local), on the re-priced total. */
   perHour: number | null;
   /** When you would leave home, and be back — minutes-of-day, with the day offset. */
   leaveHome: { time: string; dayBefore: boolean } | null;
@@ -440,6 +560,19 @@ export function invalidateOptionEstimates(next: TripOption, original: TripOption
     delete result.finderPP;
     result.source = 'manual';
   }
+  // The search's fare is for the flights it found at the prices it found them.
+  if (
+    timingChanged ||
+    changed([
+      'outFarePP',
+      'backFarePP',
+      'outFareLocal',
+      'backFareLocal',
+      'outFareCcy',
+      'backFareCcy',
+    ])
+  )
+    delete result.finderFarePP;
   return result;
 }
 
@@ -489,9 +622,13 @@ export function priceOption(
   facts: Facts,
   city = '',
   now = Date.now(),
+  country = '',
 ): PricedOption {
+  const legFares = [o.outFarePP, o.backFarePP];
+  const whole = legFares.every((v) => v != null);
   const farePP =
-    o.outFarePP != null || o.backFarePP != null ? (o.outFarePP ?? 0) + (o.backFarePP ?? 0) : null;
+    o.finderFarePP ?? (whole ? round2((o.outFarePP ?? 0) + (o.backFarePP ?? 0)) : null);
+  const partFarePP = farePP == null ? (o.outFarePP ?? o.backFarePP ?? null) : null;
   const adjustments: Adjustment[] = [];
   const assumed: string[] = [];
   const unknown: string[] = [];
@@ -517,6 +654,8 @@ export function priceOption(
       if (parts)
         adjustments.push({
           label: `${hub} transfer ${which}`,
+          kind: 'transfers',
+          source: 'allowance',
           deltaPP: was,
           basis: `£${was} each, the usual allowance — your own trips have not priced it`,
         });
@@ -525,6 +664,8 @@ export function priceOption(
     }
     adjustments.push({
       label: `${hub} transfer ${which}`,
+      kind: 'transfers',
+      source: 'history',
       deltaPP: round2(parts ? m.perPerson : m.perPerson - was),
       basis: basisOf(m, 'each', 'journey'),
     });
@@ -533,21 +674,26 @@ export function priceOption(
   // The destination transfer, where this city has been visited before. Only
   // the named city can be looked up: a two-city row's second place is an
   // airport code, so its transfer keeps the finder's assumption, said plainly.
-  // ponytail: matched on the city's name alone, because a visited city is a
-  // leg and a leg carries no country. Two same-named places are kept apart as
-  // destinations, but a transfer measured in one would be read against the
-  // other. Giving City a country would fix it, and nothing here needs one yet.
+  // A visited city is a leg, and a leg carries no country — but it carries the
+  // currency spent there, so a destination whose country is known is matched
+  // on both, and a name visited under two currencies matches nothing without.
   const cities = o.cities ? cityCount(o.cities) : parts ? 1 : 0;
-  const destMeasured = city ? facts.destTransfer[city.trim().toLowerCase()] : undefined;
+  const key = city.trim().toLowerCase();
+  const spends = country.trim() ? currencyForCountry(country) : '';
+  const destMeasured = key ? facts.destTransfer[spends ? `${key}|${spends}` : key] : undefined;
   if (cities > 0 && destMeasured) {
     adjustments.push({
       label: `transfer in ${city}`,
+      kind: 'transfers',
+      source: 'history',
       deltaPP: round2(parts ? destMeasured.perPerson : destMeasured.perPerson - destWas),
       basis: basisOf(destMeasured, 'each for the visit', 'visit'),
     });
   } else if (cities > 0 && parts) {
     adjustments.push({
       label: `transfer in ${city || 'the destination'}`,
+      kind: 'transfers',
+      source: 'allowance',
       deltaPP: destWas,
       basis: `£${destWas} each, both ways — the usual allowance, nothing here measures it`,
     });
@@ -558,6 +704,8 @@ export function priceOption(
     if (parts)
       adjustments.push({
         label: "second city's transfer",
+        kind: 'transfers',
+        source: 'allowance',
         deltaPP: destWas * (cities - 1),
         basis: `£${destWas} each per city — the search allowance`,
       });
@@ -567,48 +715,59 @@ export function priceOption(
   // The three allowances the finder adds for the party and nothing here can
   // measure. For its own rows they are already inside `finderPP`; a
   // hand-written option has to carry them too, or a typed option would always
-  // undercut an imported one and the ranking would be a lie.
+  // undercut an imported one and the ranking would be a lie. They are money
+  // set aside, never things the trip is said to need.
   if (parts) {
     const esim = o.finderAssumptions?.esimPerTrip ?? FINDER_ESIM_PER_TRIP;
     if (esim > 0)
       adjustments.push({
         label: 'eSIM',
+        kind: 'allowances',
+        source: 'allowance',
         deltaPP: round2(esim / party),
-        basis: `${pounds(esim)} for the party, the same allowance the finder uses`,
+        basis: `${pounds(esim)} for the party, allowed for as the finder does — you may not need it`,
       });
     const bag = o.finderAssumptions?.bagStoragePerDay ?? FINDER_BAG_STORAGE_PER_DAY;
     if (bag > 0 && (o.paidNights ?? 0) === 0)
       adjustments.push({
-        label: 'bag storage',
+        label: 'somewhere for a bag',
+        kind: 'allowances',
+        source: 'allowance',
         deltaPP: round2(bag / party),
-        basis: `${pounds(bag)} for the party — a day in a city with no room to leave a bag in`,
+        basis: `${pounds(bag)} for the party, allowed for with no room booked — you may not need it`,
       });
     const early = o.finderAssumptions?.earlyDepPenalty ?? FINDER_EARLY_DEP_PENALTY;
     if (early > 0 && o.outDep && o.outDep < FINDER_EARLY_DEP_BEFORE)
       adjustments.push({
         label: 'early start',
+        kind: 'allowances',
+        source: 'allowance',
         deltaPP: round2(early / party),
-        basis: `${pounds(early)} for the party — nothing runs before ${FINDER_EARLY_DEP_BEFORE}, so it is a taxi`,
+        basis: `${pounds(early)} for the party, allowed for before ${FINDER_EARLY_DEP_BEFORE}, when getting there can cost more — check what actually runs`,
       });
   }
 
   const nights = o.paidNights ?? 0;
   if (accommodationUndecided(o)) unknown.push('Overnight accommodation has not been decided.');
   if (nights > 0) {
-    if (facts.hotelNight) {
-      const perPersonNight = facts.hotelNight.perPerson / party;
+    const label = `${nights} hotel night${nights === 1 ? '' : 's'}`;
+    // A room's price is for the people who shared it: what two paid for a
+    // night says nothing about three.
+    const hotel = party === facts.partySize ? facts.hotelNight : null;
+    if (hotel) {
+      const perPersonNight = hotel.perPerson / party;
       adjustments.push({
-        label: `${nights} hotel night${nights === 1 ? '' : 's'}`,
+        label,
+        kind: 'nights',
+        source: 'history',
         deltaPP: round2((perPersonNight - (parts ? 0 : hotelWas / party)) * nights),
-        basis: basisOf(
-          facts.hotelNight,
-          `a night for ${party === 1 ? 'one' : 'the party'}`,
-          'stay',
-        ),
+        basis: basisOf(hotel, `a night for ${party === 1 ? 'one' : 'the party'}`, 'stay'),
       });
     } else if (parts) {
       adjustments.push({
-        label: `${nights} hotel night${nights === 1 ? '' : 's'}`,
+        label,
+        kind: 'nights',
+        source: 'allowance',
         deltaPP: round2((hotelWas / party) * nights),
         basis: `£${hotelWas} a night for the party — the usual allowance, nothing here measures it`,
       });
@@ -619,11 +778,7 @@ export function priceOption(
 
   // One fare typed is not a trip: the other might be most of it, so a partial
   // sum would rank as the cheapest. It stays unknown until both are in.
-  const base = parts
-    ? o.outFarePP != null && o.backFarePP != null
-      ? farePP
-      : null
-    : (o.finderPP ?? null);
+  const base = parts ? farePP : (o.finderPP ?? null);
   const totalPP =
     base == null || unknown.length
       ? null
@@ -639,7 +794,8 @@ export function priceOption(
     option: o,
     basis: parts ? 'parts' : 'finder',
     blockers: blockers(o),
-    farePP: farePP == null ? null : round2(farePP),
+    farePP,
+    partFarePP,
     finderPP: o.finderPP ?? null,
     totalPP,
     adjustments,
@@ -669,30 +825,37 @@ function round2(n: number): number {
 
 // ---- Ordering and plain words ----
 
-export type OptionSort = 'cost' | 'daylight' | 'perHour';
+export type OptionSort = 'fare' | 'cost' | 'daylight' | 'perHour';
 
 export const SORT_LABEL: Record<OptionSort, string> = {
-  cost: 'Cheapest',
-  daylight: 'Most daylight',
+  fare: 'Lowest fare',
+  cost: 'Lowest estimate',
+  daylight: 'Most daytime',
   perHour: 'Best per hour',
 };
 
-const optionMetric = (r: PricedOption, by: OptionSort): number | null =>
-  by === 'cost' ? r.totalPP : by === 'daylight' ? r.usableH : r.perHour;
+export const optionMetric = (r: PricedOption, by: OptionSort): number | null =>
+  by === 'fare' ? r.farePP : by === 'cost' ? r.totalPP : by === 'daylight' ? r.usableH : r.perHour;
+
+/** Earliest first, with no date yet after every date. */
+const byDate = (a: PricedOption, b: PricedOption) =>
+  (a.option.outDate || '9999').localeCompare(b.option.outDate || '9999') ||
+  (a.option.outDep ?? '').localeCompare(b.option.outDep ?? '');
 
 /**
  * Order the options, with a blocked one and an unknown figure last — an
- * unknown is not a bad score, so it never beats a real one either way.
+ * unknown is not a bad score, so it never beats a real one either way. Equal
+ * figures go by date, and stay equal (see `leaders`).
  */
 export function sortPriced(rows: PricedOption[], by: OptionSort): PricedOption[] {
   const better = by === 'daylight' ? -1 : 1;
   return [...rows].sort((a, b) => {
     if (!!a.blockers.length !== !!b.blockers.length) return a.blockers.length ? 1 : -1;
     const [ka, kb] = [optionMetric(a, by), optionMetric(b, by)];
-    if (ka == null && kb == null) return a.option.outDate.localeCompare(b.option.outDate);
+    if (ka == null && kb == null) return byDate(a, b);
     if (ka == null) return 1;
     if (kb == null) return -1;
-    return (ka - kb) * better || a.option.outDate.localeCompare(b.option.outDate);
+    return (ka - kb) * better || byDate(a, b);
   });
 }
 
@@ -711,17 +874,28 @@ function minutesOfDay(t: string): number {
  * Only differences that could change the decision are mentioned: pennies and
  * a few minutes are noise.
  */
-export function describeDifference(row: PricedOption, best: PricedOption): string {
+export function describeDifference(
+  row: PricedOption,
+  best: PricedOption,
+  by: OptionSort = 'cost',
+): string {
   if (row.option.id === best.option.id) return '';
   const bits: string[] = [];
-  if (row.totalPP == null || best.totalPP == null) bits.push('cost not worked out yet');
+  // Judged on what the list is ordered by: a fare is quoted, a total is not.
+  const fare = by === 'fare';
+  const [mine, theirs] = fare ? [row.farePP, best.farePP] : [row.totalPP, best.totalPP];
+  if (mine == null || theirs == null)
+    bits.push(fare ? 'fare not complete' : 'cost not worked out yet');
   else {
-    const d = row.totalPP - best.totalPP;
-    bits.push(Math.abs(d) < 1 ? 'about the same cost' : `${money(d)} ${d > 0 ? 'more' : 'less'}`);
+    const d = mine - theirs;
+    const what = fare ? 'fare' : 'estimate';
+    bits.push(
+      Math.abs(d) < 1 ? `about the same ${what}` : `${what} ${money(d)} ${d > 0 ? 'more' : 'less'}`,
+    );
   }
   if (row.usableH != null && best.usableH != null) {
     const d = row.usableH - best.usableH;
-    if (Math.abs(d) >= 0.5) bits.push(`${hours(d)} ${d > 0 ? 'more' : 'less'} daylight`);
+    if (Math.abs(d) >= 0.5) bits.push(`${hours(d)} ${d > 0 ? 'more' : 'less'} daytime`);
   }
   const a = row.leaveHome;
   const b = best.leaveHome;
@@ -736,12 +910,51 @@ export function describeDifference(row: PricedOption, best: PricedOption): strin
   return `${bits[0][0].toUpperCase()}${bits[0].slice(1)}${bits.length > 1 ? `, ${bits.slice(1).join(' and ')}` : ''}.`;
 }
 
+const KIND_WORD: Record<Adjustment['kind'], string> = {
+  transfers: 'transfers',
+  nights: 'nights',
+  allowances: 'allowances',
+};
+
+/** What an estimate adds to its fare, and how much of it is which kind of cost. */
+function beyondFare(r: PricedOption): { total: number; words: string } {
+  const total = round2(r.totalPP! - r.farePP!);
+  const sums = new Map<string, number>();
+  // For a search's row its own allowances are inside the figure it gave.
+  if (r.basis === 'finder' && r.finderPP != null)
+    sums.set("the search's own allowances", round2(r.finderPP - r.farePP!));
+  for (const a of r.adjustments)
+    sums.set(KIND_WORD[a.kind], round2((sums.get(KIND_WORD[a.kind]) ?? 0) + a.deltaPP));
+  const words = [...sums]
+    .filter(([, v]) => v !== 0)
+    .sort(([, x], [, y]) => Math.abs(y) - Math.abs(x))
+    .map(([k, v]) => `${k} ${v < 0 ? '−' : ''}${pounds(Math.abs(v))}`)
+    .join(', ');
+  return { total, words };
+}
+
+/**
+ * Why the lowest fare is not the lowest estimate, in the figures that turned
+ * it round. Empty when the same option leads both, or they cannot be compared.
+ */
+export function explainReversal(rows: PricedOption[]): string {
+  const able = rows.filter((r) => !r.blockers.length && r.farePP != null && r.totalPP != null);
+  if (new Set(able.map((r) => r.party)).size !== 1) return '';
+  const [fare] = sortPriced(able, 'fare');
+  const [cost] = sortPriced(able, 'cost');
+  if (!fare || fare === cost || fare.farePP! >= cost.farePP! || cost.totalPP! >= fare.totalPP!)
+    return '';
+  const [a, b] = [beyondFare(fare), beyondFare(cost)];
+  return `${optionDates(fare.option)} has the lower fare (${pounds(fare.farePP!)} against ${pounds(cost.farePP!)}) and ${optionDates(cost.option)} the lower estimate (${pounds(cost.totalPP!)} against ${pounds(fare.totalPP!)}). Beyond the fare, the first adds ${pounds(a.total)} each (${a.words || 'nothing'}) and the second ${pounds(b.total)} (${b.words || 'nothing'}).`;
+}
+
 /**
  * 'Fri 11 – Sat 12 Dec' from the option's dates, built from the calendar parts
  * rather than from Intl: engines word the same request differently (WebKit on
  * Linux writes 'Sat, 13 Feb'), and two of those joined by a dash read badly.
  */
 export function optionDates(o: TripOption): string {
+  if (!o.outDate) return 'No date yet';
   const a = wallParts(o.outDate);
   if (!a) return o.outDate;
   const dayOf = (p: NonNullable<ReturnType<typeof wallParts>>) =>
@@ -813,10 +1026,17 @@ export interface OpportunityView {
   rows: PricedOption[];
   /** The leading option under the chosen order, blockers aside. */
   best: PricedOption | null;
+  /** Every option that shares the leading figure: more than one is a tie, and says so. */
+  leaders: string[];
+  /** Why the fare and the estimate put different options first. */
+  reversal: string;
   /** Options whose outbound date has gone — still here, just not in the running. */
   past: PricedOption[];
   pastCount: number;
 }
+
+/** Still ahead: dated today or later, or not dated yet. */
+const isAhead = (o: TripOption, today: string) => !o.outDate || o.outDate >= today;
 
 /**
  * Price and order every option of an opportunity. Dates that have gone are set
@@ -827,25 +1047,32 @@ export interface OpportunityView {
 export function viewOpportunity(
   opp: Opportunity,
   facts: Facts,
-  by: OptionSort = 'cost',
+  by: OptionSort = 'fare',
   now = Date.now(),
 ): OpportunityView {
   const today = new Date(now).toISOString().slice(0, 10);
-  const priced = opp.options.map((o) => priceOption(o, facts, opp.city, now));
+  const priced = opp.options.map((o) => priceOption(o, facts, opp.city, now, opp.country));
   const rows = sortPriced(
-    priced.filter((r) => r.option.outDate >= today),
+    priced.filter((r) => isAhead(r.option, today)),
     by,
   );
-  const past = [...priced.filter((r) => r.option.outDate < today)].sort((a, b) =>
+  const past = [...priced.filter((r) => !isAhead(r.option, today))].sort((a, b) =>
     b.option.outDate.localeCompare(a.option.outDate),
   );
   const eligible = rows.filter((r) => !r.blockers.length && optionMetric(r, by) != null);
+  const best =
+    by === 'daylight' || new Set(eligible.map((r) => r.party)).size < 2
+      ? (eligible[0] ?? null)
+      : null;
   return {
     rows,
-    best:
-      by === 'daylight' || new Set(eligible.map((r) => r.party)).size < 2
-        ? (eligible[0] ?? null)
-        : null,
+    best,
+    leaders: best
+      ? eligible
+          .filter((r) => optionMetric(r, by) === optionMetric(best, by))
+          .map((r) => r.option.id)
+      : [],
+    reversal: explainReversal(rows),
     past,
     pastCount: past.length,
   };
@@ -858,5 +1085,5 @@ export function viewOpportunity(
 export function isPast(opp: Opportunity, chosen: boolean, now = Date.now()): boolean {
   if (chosen) return false;
   const today = new Date(now).toISOString().slice(0, 10);
-  return !opp.options.some((o) => o.outDate >= today);
+  return !opp.options.some((o) => isAhead(o, today));
 }

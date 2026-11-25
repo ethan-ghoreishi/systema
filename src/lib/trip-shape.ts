@@ -332,7 +332,7 @@ export function scenarioPattern(n: StopoverScenario): {
 export interface LegIssue {
   cityId: string;
   /** 'order': departs before it arrives (refused on save). Others are warnings. */
-  kind: 'order' | 'overlap' | 'outbound' | 'pattern';
+  kind: 'order' | 'overlap' | 'outbound' | 'home' | 'pattern';
   message: string;
 }
 
@@ -380,6 +380,16 @@ export function legIssues(trip: Trip, cities: City[]): LegIssue[] {
       cityId: firstLeg.id,
       kind: 'outbound',
       message: `${firstLeg.name} arrival (${wallLabel(firstLeg.arrival!)}) is before you leave home (${wallLabel(out0!.at!)}). Check the date of either.`,
+    });
+  }
+  const lastLeg = legs.at(-1);
+  const home = trip.homeward;
+  const landsAt = wallToInstant(home?.at, home?.tz ?? HOME_TZ);
+  if (landsAt != null && lastLeg?.departureMs != null && landsAt <= lastLeg.departureMs) {
+    out.push({
+      cityId: lastLeg.id,
+      kind: 'home',
+      message: `The flight home lands (${wallLabel(home!.at!)}) before it leaves ${lastLeg.name} (${wallLabel(lastLeg.departure!)}). Check the date of either.`,
     });
   }
   return out;

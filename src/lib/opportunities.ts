@@ -15,6 +15,7 @@ import { suggestTz, HOME_TZ } from './tz';
 import {
   accommodationUndecided,
   invalidateOptionEstimates,
+  safeLink,
   type Facts,
   type ParsedRow,
 } from './options';
@@ -112,6 +113,13 @@ function sameConfiguration(a: TripOption, b: TripOption): boolean {
   );
 }
 
+/** The option already here that a search's row is a newer look at, if there is one. */
+export function listedOption(opps: Opportunity[], row: ParsedRow): TripOption | undefined {
+  return opps
+    .find((o) => sameDestination(o, row))
+    ?.options.find((o) => sameConfiguration(o, row.option));
+}
+
 export interface AddResult {
   /** Opportunities created, and options added or refreshed. */
   opportunities: number;
@@ -206,6 +214,8 @@ function viaCode(o: TripOption): string | undefined {
 
 /** The starting point that matches the option's shape. */
 export function presetForOption(o: TripOption): string {
+  // Nothing is known about the days yet, so no pattern is assumed for them.
+  if (!o.outDate) return 'custom';
   if (o.scenario) return 'two-city';
   if (/airport sleep/i.test(o.overnight ?? '')) return 'airport-sleep';
   if ((o.paidNights ?? 0) > 0 || /hotel/i.test(o.overnight ?? '')) return 'weekend';
@@ -300,6 +310,7 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
         ...(option.outRoute[0] ? { hub: option.outRoute[0] } : {}),
         ...(firstFlight(option.outFlights) ? { number: firstFlight(option.outFlights) } : {}),
         ...(connectionNote(option, 'out') ? { notes: connectionNote(option, 'out') } : {}),
+        ...(safeLink(option.outLink) ? { link: safeLink(option.outLink) } : {}),
       },
     });
 
@@ -311,6 +322,7 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
       mode: 'flight',
       ...(option.backRoute[0] ? { hub: option.backRoute[0] } : {}),
       ...(firstFlight(option.backFlights) ? { number: firstFlight(option.backFlights) } : {}),
+      ...(safeLink(option.backLink) ? { link: safeLink(option.backLink) } : {}),
     };
 
     // Both ends of the London side, which the row does state: the airport the
@@ -432,7 +444,7 @@ export async function measuredFacts(): Promise<Facts> {
   return {
     ukTransfer: ukTransferByAirport(trips, expenses),
     destTransfer: destTransferByCity(trips, cities, expenses, stops),
-    hotelNight: hotelNightCost(trips, cities, expenses),
+    hotelNight: hotelNightCost(trips, cities, expenses, DEFAULT_PARTY_SIZE),
     partySize: DEFAULT_PARTY_SIZE,
   };
 }

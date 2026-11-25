@@ -1,4 +1,5 @@
 import type { Backup } from './export';
+import { DOC_LINK, docLink } from './sync';
 
 /**
  * Reject malformed data before any write. Optional legacy fields stay optional,
@@ -47,11 +48,11 @@ export function validateBackup(value: unknown): asserts value is Backup {
     (object(v) &&
       optional(
         v,
-        'mode hub terminal number ref transferRef notes from transport at tz transferAt transferArr coveredBy',
+        'mode hub terminal number ref transferRef notes from transport at tz transferAt transferArr coveredBy ticketBy link',
         'string',
       ) &&
-      optionalNumbers(v, 'journeyMin bufferMin contingencyMin prepareMin') &&
-      optional(v, 'checkedIn payOnDay', 'boolean') &&
+      optionalNumbers(v, 'journeyMin approachMin bufferMin contingencyMin prepareMin') &&
+      optional(v, 'checkedIn payOnDay ticketOnDay', 'boolean') &&
       (v.throughTicket === undefined || ['outbound', 'return'].includes(v.throughTicket)));
   if (!object(value) || value.app !== 'systema' || value.version !== 1)
     fail('not a version 1 systema backup');
@@ -166,7 +167,7 @@ export function validateBackup(value: unknown): asserts value is Backup {
       (r.cityId === null || typeof r.cityId === 'string') &&
       typeof r.skeleton === 'boolean' &&
       optional(r, 'fxPending gbpManual shared', 'boolean') &&
-      optional(r, 'fxDate need', 'string') &&
+      optional(r, 'fxDate need needLeg', 'string') &&
       (r.quote === undefined ||
         (object(r.quote) &&
           typeof r.quote.amountGBP === 'number' &&
@@ -206,7 +207,7 @@ export function validateBackup(value: unknown): asserts value is Backup {
       ) &&
       optionalNumbers(
         v,
-        'outArrDay backArrDay outFarePP backFarePP outFareLocal backFareLocal finderPP usableH groundH paidNights scenario',
+        'outArrDay backArrDay outFarePP backFarePP outFareLocal backFareLocal finderFarePP finderPP usableH groundH paidNights scenario',
       ) &&
       (v.source === undefined || v.source === 'manual') &&
       (v.finderAssumptions === undefined ||
@@ -228,7 +229,13 @@ export function validateBackup(value: unknown): asserts value is Backup {
     );
   }
   rows('fxRates', 'code', (r) => numbers(r, 'rate fetchedAt') && r.rate > 0 && strings(r, 'date'));
-  rows('settings', 'key', (r) => 'value' in r);
+  rows(
+    'settings',
+    'key',
+    (r) =>
+      'value' in r &&
+      (!r.key.startsWith(DOC_LINK) || docLink(r as { key: string; value: unknown }) !== null),
+  );
   const photoMeta = (r: Record<string, any>) =>
     strings(r, 'id tripId kind') &&
     numbers(r, 'createdAt') &&
@@ -237,7 +244,7 @@ export function validateBackup(value: unknown): asserts value is Backup {
     (r.expenseId === null || typeof r.expenseId === 'string') &&
     (r.momentId === undefined || r.momentId === null || typeof r.momentId === 'string') &&
     optionalNumbers(r, 'takenAt bytes') &&
-    optional(r, 'sha256', 'string');
+    optional(r, 'sha256 name mime', 'string');
   if (!Array.isArray(data.photos)) fail('photos missing');
   const photoIds = new Set<string>();
   for (const [i, p] of data.photos.entries()) {
@@ -276,6 +283,22 @@ export function validateBackup(value: unknown): asserts value is Backup {
       (p.momentId && moments.has(p.momentId) && moments.get(p.momentId) !== p.tripId)
     )
       fail(`photo ${p.id} links to a stop, expense or moment in another trip`);
+  }
+  // The same for a document's links: to a trip or a payment of its own trip.
+  const photoTrip = new Map(
+    [...data.photos.map((p: any) => p.meta), ...(data.photosMeta ?? [])].map((p: any) => [
+      p.id,
+      p.tripId,
+    ]),
+  );
+  for (const row of data.settings) {
+    const l = docLink(row);
+    if (
+      l &&
+      ((photoTrip.has(l.docId) && photoTrip.get(l.docId) !== l.tripId) ||
+        (l.kind === 'expense' && expenses.has(l.ref) && expenses.get(l.ref) !== l.tripId))
+    )
+      fail(`document ${l.docId} is linked to another trip`);
   }
   const sync = data.sync;
   if (

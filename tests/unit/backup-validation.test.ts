@@ -122,3 +122,116 @@ it('accepts the exact record shape the history importer script emits', () => {
     'trips row 1, t1',
   );
 });
+
+it('refuses a malformed document link, or one into another trip, before any write', () => {
+  const trip = (id: string) => ({
+    id,
+    name: '',
+    type: 'custom',
+    startDate: '',
+    endDate: '',
+    partySize: 2,
+    returnFlightAt: '',
+    accommodation: false,
+    status: 'planning',
+    planText: '',
+    order: 0,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  const expense = {
+    id: 'e1',
+    tripId: 't1',
+    cityId: null,
+    date: '',
+    destination: '',
+    category: '',
+    subcategory: '',
+    description: '',
+    paymentMethod: '',
+    notes: '',
+    currency: 'GBP',
+    amountGBP: 1,
+    amountLocal: 0,
+    fxRate: null,
+    skeleton: false,
+    order: 0,
+    createdAt: 1,
+  };
+  const doc = (tripId: string) => ({
+    id: 'doc-00001',
+    tripId,
+    kind: 'receipt',
+    stopId: null,
+    expenseId: null,
+    name: 'ticket.pdf',
+    mime: 'application/pdf',
+    createdAt: 1,
+  });
+  const link = (over: object = {}, key = 'doc-link:doc-00001:expense:e1') => ({
+    key,
+    value: { docId: 'doc-00001', tripId: 't1', kind: 'expense', ref: 'e1', at: 1, ...over },
+  });
+  const backup = (over: object) => ({
+    app: 'systema',
+    version: 1,
+    trips: [trip('t1'), trip('t2')],
+    cities: [],
+    stops: [],
+    expenses: [expense],
+    fxRates: [],
+    settings: [link()],
+    photos: [],
+    photosMeta: [doc('t1')],
+    ...over,
+  });
+  expect(() => validateBackup(backup({}))).not.toThrow();
+  // A link may dangle (its document or payment deleted on another device).
+  expect(() => validateBackup(backup({ photosMeta: [], expenses: [] }))).not.toThrow();
+  // Any other synced row is nobody's business here.
+  expect(() =>
+    validateBackup(backup({ settings: [{ key: 'conflict:x', value: null }] })),
+  ).not.toThrow();
+  for (const settings of [
+    [link({ kind: 'trip' })],
+    [link({ ref: 7 })],
+    [link({ at: 'now' })],
+    [link({}, 'doc-link:another:expense:e1')],
+    [{ key: 'doc-link:doc-00001:expense:e1', value: null }],
+  ])
+    expect(() => validateBackup(backup({ settings }))).toThrow('settings row 1');
+  for (const bad of [
+    { photosMeta: [doc('t2')] },
+    { expenses: [{ ...expense, tripId: 't2' }] },
+    { photosMeta: [{ ...doc('t1'), name: 7 }] },
+    { photosMeta: [{ ...doc('t1'), kind: 'document' }] },
+  ])
+    expect(() => validateBackup(backup(bad))).toThrow('No data imported');
+});
+
+it('validates the journey and option fields this version adds', () => {
+  const city = (exit: object) => ({
+    app: 'systema',
+    version: 1,
+    trips: [],
+    cities: [{ id: 'c1', tripId: 't1', name: 'Verona', currency: '', order: 0, exit }],
+    stops: [],
+    expenses: [],
+    fxRates: [],
+    settings: [],
+    photos: [],
+  });
+  expect(() =>
+    validateBackup(
+      city({ approachMin: 0, ticketBy: 'flight:outbound', ticketOnDay: true, link: 'https://x' }),
+    ),
+  ).not.toThrow();
+  for (const exit of [
+    { approachMin: '34' },
+    { approachMin: Infinity },
+    { ticketBy: 1 },
+    { ticketOnDay: 'yes' },
+    { link: {} },
+  ])
+    expect(() => validateBackup(city(exit))).toThrow('cities row 1');
+});

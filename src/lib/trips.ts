@@ -3,6 +3,10 @@ import { presetByKey } from './presets';
 import { newId } from './ids';
 import { seedSkeleton } from './expenses';
 import { deletePhotosWhere } from './photos';
+import { tripDocLinks } from './attachments';
+import { anchorHomeTicket } from './needs';
+import { safeLink, type LinkFacts } from './options';
+import { docLinkKey } from './sync';
 import {
   derivedTripFields,
   hasLegDates,
@@ -48,6 +52,40 @@ export async function createTrip(key: string): Promise<string> {
   return id;
 }
 
+export interface TripStart {
+  /** Where, if that is known. */
+  city?: string;
+  /** A flight found for it: the link, and what the traveller confirmed it says. */
+  link?: string;
+  facts?: LinkFacts;
+}
+
+/**
+ * Start a trip from as little as is known: a place, or a flight's link. What
+ * isn't known — dates, times, money, a booking — stays blank, and the trip is
+ * an ordinary one from the first moment, so leaving and coming back to add to
+ * it is the same as any other edit.
+ */
+export async function startTrip(key: string, start: TripStart): Promise<string> {
+  const link = safeLink(start.link);
+  const city = start.city?.trim() || start.facts?.to || '';
+  return db.transaction('rw', db.trips, db.cities, db.expenses, async () => {
+    const id = await createTrip(key);
+    if (city) await addCity(id, city, '', start.facts ? { entry: { hub: start.facts.to } } : {});
+    if (link || start.facts)
+      await updateTrip(id, {
+        outbound: {
+          ...(link ? { link } : {}),
+          ...(start.facts ? { mode: 'flight', hub: start.facts.from } : {}),
+        },
+        // A day is known, not a time: the day is the trip's, and no departure
+        // is made up for it.
+        ...(start.facts?.date ? { startDate: start.facts.date } : {}),
+      });
+    return id;
+  });
+}
+
 export async function updateTrip(id: string, patch: Partial<Trip>): Promise<void> {
   await db.trips.update(id, { ...patch, updatedAt: Date.now() });
 }
@@ -63,6 +101,9 @@ export async function deleteTrip(id: string): Promise<void> {
       await db.stops.where('tripId').equals(id).delete();
       await db.expenses.where('tripId').equals(id).delete();
       await deletePhotosWhere('tripId', id);
+      // A link whose document never arrived here has no row above to go with.
+      const links = await tripDocLinks(id);
+      if (links.length) await db.kv.bulkDelete(links.map(docLinkKey));
       await db.trips.delete(id);
     },
   );
@@ -74,10 +115,21 @@ export async function addCity(
   currency: string,
   extra: Partial<City> = {},
 ): Promise<string> {
-  const order = await db.cities.where('tripId').equals(tripId).count();
   const id = newId();
-  const city: City = { id, tripId, name, currency, order, sleep: 'none', ...extra };
-  await db.cities.add(city);
+  await db.transaction('rw', db.cities, db.expenses, async () => {
+    const legs = await db.cities.where('tripId').equals(tripId).toArray();
+    // A leg after the last one changes which flight is the flight home.
+    await anchorHomeTicket(tripId, legs);
+    await db.cities.add({
+      id,
+      tripId,
+      name,
+      currency,
+      order: legs.length,
+      sleep: 'none',
+      ...extra,
+    });
+  });
   await recomputeTripDerived(tripId);
   return id;
 }
@@ -127,8 +179,9 @@ export async function applyStopoverScenario(
   const pattern = scenarioPattern(scenario);
   const [first, second] =
     pattern.order === 'stopover-first' ? [stopover, destination] : [destination, stopover];
-  await db.transaction('rw', db.cities, db.trips, async () => {
+  await db.transaction('rw', db.cities, db.trips, db.expenses, async () => {
     const legs = await db.cities.where('tripId').equals(tripId).sortBy('order');
+    await anchorHomeTicket(tripId, legs);
     const find = (name: string) =>
       legs.find((c) => c.name.trim().toLowerCase() === name.trim().toLowerCase());
     const rows = [first, second].map((spec, i) => {
@@ -215,8 +268,9 @@ export async function moveCity(id: string, delta: number): Promise<void> {
   const i = legs.findIndex((c) => c.id === id);
   const j = i + delta;
   if (i < 0 || j < 0 || j >= legs.length) return;
-  [legs[i], legs[j]] = [legs[j], legs[i]];
-  await db.transaction('rw', db.cities, async () => {
+  await db.transaction('rw', db.cities, db.expenses, async () => {
+    await anchorHomeTicket(city.tripId, legs);
+    [legs[i], legs[j]] = [legs[j], legs[i]];
     await Promise.all(legs.map((c, idx) => db.cities.update(c.id, { order: idx })));
   });
   await recomputeTripDerived(city.tripId);

@@ -13,11 +13,16 @@
   const conflictsQ = liveQuery(conflictsQuery);
   const conflicts = $derived($conflictsQ ?? []);
   let busy = $state(false);
+  // A refusal belongs beside the conflict it is about.
+  let errors = $state<Record<string, string>>({});
 
   async function act(fn: (c: Conflict) => Promise<void>, c: Conflict) {
     busy = true;
+    delete errors[c.key];
     try {
-      await fn(c);
+      await fn($state.snapshot(c) as Conflict);
+    } catch (err) {
+      errors[c.key] = err instanceof Error ? err.message : String(err);
     } finally {
       busy = false;
     }
@@ -51,7 +56,8 @@
             <pre class="pack-preview">{showValue(v.kept)}</pre>
           </details>
         {/each}
-        <div class="cluster">
+        {#if errors[c.key]}<p class="hint hint--warn" role="alert">{errors[c.key]}</p>{/if}
+        <div class="cluster cluster--wrap">
           <button
             class="btn btn--ghost btn--sm"
             disabled={busy}

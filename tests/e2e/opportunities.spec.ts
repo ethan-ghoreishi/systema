@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect } from './fixtures';
 
 /**
@@ -845,4 +846,292 @@ test('manual fares use decimal commas and refuse ambiguous GBP equivalents', asy
     return (await db.opportunities.toArray())[0].options;
   });
   expect(options[0]).toMatchObject({ outFarePP: 12.5, backFareLocal: 1234.56, backFarePP: 300.5 });
+});
+
+// ---- Fares and estimates, side by side ----
+
+const FIXTURE = 'tests/fixtures/reliability/finder-results.csv';
+
+test('a bad table is recovered from with nothing left over, and rows are never imported twice', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00Z'));
+  await page.goto('/');
+  const good = readFileSync(FIXTURE);
+  const config = (travellers: number) =>
+    Buffer.from(JSON.stringify({ travellers, dest_transfer_pp: 14, hotel_per_night: 72 }));
+  const file = (name: string, buffer: Buffer) => ({
+    name,
+    mimeType: name.endsWith('.json') ? 'application/json' : 'text/csv',
+    buffer,
+  });
+  await page.getByRole('button', { name: 'Add a finder search' }).click();
+  const sheet = page.locator('dialog.modal[open]');
+  const pick = sheet.locator('input[type="file"]');
+
+  // Somebody else's settings, with a table that cannot be read.
+  await pick.setInputFiles([
+    file('other.csv', Buffer.from('Place,Price\nSomewhere,10')),
+    file('other.config.json', config(4)),
+  ]);
+  await expect(sheet.getByRole('alert')).toContainText('does not look like');
+  // The good table, on its own: priced by the usual allowances, not by those.
+  await pick.setInputFiles([file('trips.csv', good)]);
+  await expect(sheet.getByText('3 trips found')).toBeVisible();
+  await expect(sheet).toContainText('No settings file came with this');
+  await expect(sheet).toContainText('priced for 2');
+  await expect(sheet).not.toContainText('4 travellers');
+  await sheet.getByRole('button', { name: 'Start again' }).click();
+  // Settings that are not settings are said to be, and change nothing.
+  await pick.setInputFiles([
+    file('trips.csv', good),
+    file('trips.config.json', Buffer.from('not json')),
+  ]);
+  await expect(sheet).toContainText('could not be read');
+  await expect(sheet).toContainText('priced for 2');
+  await sheet.getByRole('button', { name: 'Start again' }).click();
+  await pick.setInputFiles([file('trips.csv', good), file('trips.config.json', config(3))]);
+  await expect(sheet).toContainText('Priced for 3 travellers');
+  await sheet.getByRole('button', { name: 'Start again' }).click();
+
+  // Pasted as it copies off a notebook: the header one cell short of its rows.
+  const [head, ...rows] = good.toString().split('\n').slice(0, 3);
+  const tabbed = [
+    head.replace(/,/g, '\t'),
+    ...rows.map((r, i) => `${i + 1}\t${r.replace(/"([^"]*)"|,/g, (_, q) => q ?? '\t')}`),
+  ].join('\n');
+  await sheet.locator('summary', { hasText: 'Or paste the table' }).click();
+  await sheet.getByLabel('Finder table').fill(tabbed);
+  await sheet.getByRole('button', { name: 'Read the table' }).click();
+  await expect(sheet.getByText('2 trips found')).toBeVisible();
+  await expect(sheet).toContainText('No settings file came with this');
+  const row = sheet.locator('.finder-row', { hasText: 'Testhaven' });
+  await expect(row).toContainText('fare £34 each');
+  await expect(row).toContainText('search estimate £96 each');
+  await expect(row).toContainText('19.2 h between 08:00 and 20:00');
+  await sheet.locator('.finder-row', { hasText: 'Examplia' }).locator('input').uncheck();
+  await sheet.getByRole('button', { name: 'Add 1' }).click();
+  await expect(page.getByText('Added 1 option across 1 destination')).toBeVisible();
+
+  // The same search again, from the file: said to be here, and refreshed.
+  await page.getByRole('button', { name: 'Add a finder search' }).click();
+  await pick.setInputFiles([file('trips.csv', good)]);
+  await expect(sheet.locator('.finder-row', { hasText: 'Testhaven' })).toContainText(
+    'Already listed',
+  );
+  await expect(sheet.locator('.finder-row', { hasText: 'Examplia' })).not.toContainText(
+    'Already listed',
+  );
+  await sheet.locator('.finder-row', { hasText: 'Port Sample' }).locator('input').uncheck();
+  await sheet.getByRole('button', { name: 'Add 2' }).click();
+  await expect(page.getByText(/1 with a fresher fare/)).toBeVisible();
+  const held = await page.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    return (await db.opportunities.toArray())
+      .map((o) => [o.city, o.options.length, o.options[0].finderFarePP])
+      .sort();
+  });
+  expect(held).toEqual([
+    ['Examplia', 1, 35.01],
+    ['Testhaven', 1, 34],
+  ]);
+});
+
+test('a typed option and an imported one change places between fare and estimate, each figure named', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00Z'));
+  await page.goto('/');
+  // The imported one: £52 of fares in a search estimate of £78, same day.
+  const head = readFileSync(FIXTURE, 'utf8').split('\n')[0];
+  await page.getByRole('button', { name: 'Add a finder search' }).click();
+  const sheet = page.locator('dialog.modal[open]');
+  await sheet.locator('summary', { hasText: 'Or paste the table' }).click();
+  await sheet
+    .getByLabel('Finder table')
+    .fill(
+      `${head}\nTesthaven,Portugal,2027-04-17,2027-04-17,Sat same day,7.72,78.0,52.0,OK,10.1,10h40,FAO 10h,Same day,0,STN→FAO 07:00→09:50,ZZ 11,22.0,FAO→STN 20:30→23:20,ZZ 12,30.0,https://example.test/o,https://example.test/b,2026-11-20 09:00,`,
+    );
+  await sheet.getByRole('button', { name: 'Read the table' }).click();
+  await sheet.getByRole('button', { name: 'Add 1' }).click();
+  await page.locator('.trip-card', { hasText: 'Testhaven' }).click();
+
+  // The typed one, from its link: £15.50 + £18.50, one hotel night.
+  const type = async (fares: [string, string], date: [string, string], nights = true) => {
+    await page.getByRole('button', { name: 'Add an option' }).click();
+    const [out, back] = [page.locator('#out-fare'), page.locator('#back-fare')];
+    // No date is suggested.
+    await expect(page.getByLabel('Out on')).toHaveValue('');
+    await page.getByLabel('Out on').fill(date[0]);
+    await page.getByLabel('Back on').fill(date[1]);
+    for (const [leg, a, b] of [
+      ['out', 'STN', 'FAO'],
+      ['back', 'FAO', 'STN'],
+    ]) {
+      await page.locator(`#${leg}-from`).fill(a);
+      await page.locator(`#${leg}-to`).fill(b);
+    }
+    await page.locator('#out-dep').fill('09:00');
+    await page.locator('#out-arr').fill('11:50');
+    await page.locator('#back-dep').fill('19:30');
+    await page.locator('#back-arr').fill('22:20');
+    await out.fill(fares[0]);
+    await back.fill(fares[1]);
+    if (nights) {
+      await page.getByLabel('Where you sleep').selectOption('hotel');
+      await page.getByLabel('Nights to pay for').fill('1');
+    }
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('dialog.modal[open]')).toHaveCount(0);
+  };
+  await type(['15,50', '18.50'], ['2027-04-09', '2027-04-10']);
+  // And one with a fare missing, which must never look cheapest.
+  await type(['9', ''], ['2027-04-23', '2027-04-24']);
+
+  const cards = page.locator('.opt');
+  const [typed, imported, partial] = [
+    page.locator('.opt', { hasText: 'Fri 9 – Sat 10 Apr' }),
+    page.locator('.opt', { hasText: 'Sat 17 Apr' }),
+    page.locator('.opt', { hasText: 'Fri 23 – Sat 24 Apr' }),
+  ];
+  // Fares first, as they open.
+  await expect(page.getByRole('button', { name: 'Lowest fare' })).toHaveClass(/chip--on/);
+  await expect(cards.nth(0)).toContainText('Fri 9 – Sat 10 Apr');
+  await expect(typed.locator('.opt-total')).toHaveText('£34 each, fare');
+  await expect(typed).toContainText('Fare: both legs as you entered them, checked today.');
+  await expect(typed).toContainText('Estimate about £97 each, added up from its parts');
+  await expect(typed.locator('.opt-diff--best')).toHaveText('Lowest fare here.');
+  await expect(imported.locator('.opt-total')).toHaveText('£52 each, fare');
+  await expect(imported).toContainText('Fare: as the search quoted it, checked 5 days ago.');
+  await expect(imported).toContainText("Estimate about £78 each, from the search's own total");
+  await expect(imported.locator('.opt-diff')).toContainText('Fare £18 more');
+  await expect(partial.locator('.opt-total')).toHaveText('— each, fare');
+  await expect(partial).toContainText('Fare incomplete: £9 each for one way');
+  await expect(partial).toContainText('Estimate not worked out');
+  await expect(cards.nth(2)).toContainText('Fri 23 – Sat 24 Apr');
+
+  // Estimates: the other way round, and why.
+  await page.getByRole('button', { name: 'Lowest estimate' }).click();
+  await expect(cards.nth(0)).toContainText('Sat 17 Apr');
+  await expect(imported.locator('.opt-diff--best')).toHaveText(
+    'Lowest estimate here, using these estimates.',
+  );
+  await expect(typed.locator('.opt-total')).toHaveText('£34 each, fare');
+  await expect(cards.nth(2)).toContainText('Fri 23 – Sat 24 Apr');
+  await page
+    .locator('summary', { hasText: "Why the lowest fare isn't the lowest estimate" })
+    .click();
+  await expect(page.locator('.opt-reversal')).toHaveText(
+    "Fri 9 – Sat 10 Apr has the lower fare (£34 against £52) and Sat 17 Apr the lower estimate (£78 against £96.50). Beyond the fare, the first adds £62.50 each (transfers £31, nights £30, allowances £1.50) and the second £26 (the search's own allowances £26).",
+  );
+  // What each pound of it rests on, and nothing in it presented as required.
+  await typed.locator('summary', { hasText: 'Where about £97 comes from' }).click();
+  await expect(typed.locator('.opt-adjust .status-row', { hasText: 'eSIM' })).toContainText(
+    'you may not need it',
+  );
+  await expect(typed.locator('.opt-tag').first()).toHaveText('allowance');
+  await expect(page.locator('.screen-body')).not.toContainText(/taxi|daylight/i);
+
+  // Editing the imported fares drops the search's own totals for them.
+  await imported.getByRole('button', { name: 'Edit' }).click();
+  await page.locator('#back-fare').fill('40');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(imported.locator('.opt-total')).toHaveText('£62 each, fare');
+  await expect(imported).toContainText('both legs as you entered them');
+  await expect(imported).not.toContainText("search's own total");
+
+  // Home says which figure is which, with each one's own dates.
+  await page.goto('/');
+  const home = page.locator('.trip-card', { hasText: 'Testhaven' });
+  await expect(home).toContainText('3 options');
+  await expect(home).toContainText('lowest fare £34 each, Fri 9 – Sat 10 Apr');
+  await expect(home).toContainText(/lowest estimate about £\d+ each/);
+
+  // Choosing carries every fact, the link included, and pays for nothing.
+  await home.click();
+  await page
+    .locator('.opt', { hasText: 'Sat 17 Apr' })
+    .getByRole('button', { name: 'Choose this' })
+    .click();
+  await expect(page.getByText(/Trip created/)).toBeVisible();
+  const trip = await page.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    const t = (await db.trips.toArray())[0];
+    const [leg] = await db.cities.toArray();
+    const rows = await db.expenses.toArray();
+    return {
+      outbound: t.outbound,
+      homeward: t.homeward,
+      leg: [leg.arrival, leg.departure, leg.exit],
+      paid: rows.reduce((a, e) => a + e.amountGBP, 0),
+      quotes: rows
+        .filter((e) => e.quote)
+        .map((e) => [e.need, e.quote!.amountGBP, e.quote!.note])
+        .sort(),
+    };
+  });
+  expect(trip).toEqual({
+    outbound: {
+      at: '2027-04-17T07:00',
+      tz: 'Europe/London',
+      mode: 'flight',
+      hub: 'STN',
+      number: 'ZZ 11',
+      link: 'https://example.test/o',
+    },
+    homeward: { hub: 'STN', at: '2027-04-17T23:20', tz: 'Europe/London' },
+    leg: [
+      '2027-04-17T09:50',
+      '2027-04-17T20:30',
+      { mode: 'flight', hub: 'FAO', number: 'ZZ 12', link: 'https://example.test/b' },
+    ],
+    paid: 0,
+    quotes: [
+      ['flight:inbound', 80, '£40 each × 2, as quoted'],
+      ['flight:outbound', 44, '£22 each × 2, as quoted'],
+    ],
+  });
+});
+
+test('an option can be a link alone, finished by hand whenever the rest is known', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-11-25T12:00:00Z'));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Add a destination' }).click();
+  await page.getByLabel('Where', { exact: true }).fill('Testhaven');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('button', { name: 'Add an option' }).click();
+  const sheet = page.locator('dialog.modal[open]');
+  const save = sheet.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeDisabled();
+  await sheet.locator('#out-link').fill('notalink');
+  await expect(sheet).toContainText("isn't an ordinary web address");
+  await sheet.locator('#out-link').fill('https://example.test/some-fare');
+  await save.click();
+  const card = page.locator('.opt');
+  await expect(card).toContainText('No date yet');
+  await expect(card).toContainText('No fare yet');
+  await expect(card.getByRole('link', { name: 'Re-check out' })).toHaveAttribute(
+    'href',
+    'https://example.test/some-fare',
+  );
+  // Still one of the options, not one whose dates have gone.
+  await expect(page.locator('summary', { hasText: 'dates have gone' })).toHaveCount(0);
+
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await sheet
+    .locator('#out-link')
+    .fill(
+      'https://www.google.com/travel/flights?q=Flights%20from%20STN%20to%20FAO%20on%202027-03-12%20one%20way',
+    );
+  await expect(sheet.locator('#out-from')).toHaveValue(''); // offered, not filled in
+  await sheet.getByRole('button', { name: 'Use STN → FAO, Fri 12 Mar' }).click();
+  await expect(sheet.locator('#out-from')).toHaveValue('STN');
+  await expect(sheet.getByLabel('Out on')).toHaveValue('2027-03-12');
+  await sheet.locator('#out-fare').fill('0');
+  await sheet.locator('#back-fare').fill('18.50');
+  await save.click();
+  await expect(card.locator('.opt-total')).toHaveText('£18.50 each, fare');
+  await expect(card).toContainText('Fri 12 Mar');
 });

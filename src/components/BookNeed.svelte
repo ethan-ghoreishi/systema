@@ -8,10 +8,14 @@
     bookNeed,
     bookingDetails,
     expenseForNeed,
+    needDocRef,
     tripNeeds,
     STATE_WORD,
     type Need,
   } from '../lib/needs';
+  import { recentOperators } from '../lib/expense-defaults';
+  import { safeLink } from '../lib/options';
+  import TripDocuments from './TripDocuments.svelte';
   import { priceEntry } from '../lib/expenses';
   import { ecbPublishes, getRate } from '../lib/fx';
   import { FARE_CURRENCIES } from '../lib/currencies';
@@ -49,12 +53,27 @@
     const cities = await db.cities.where('tripId').equals(trip.id).toArray();
     const stops = await db.stops.where('tripId').equals(trip.id).toArray();
     const expenses = await db.expenses.where('tripId').equals(trip.id).toArray();
-    const currentNeed = tripNeeds(current, cities, expenses, stops).find((n) => n.key === need.key);
+    const all = tripNeeds(current, cities, expenses, stops);
+    const currentNeed = all.find((n) => n.key === need.key);
     return currentNeed?.book
       ? {
           ...bookingDetails(current, currentNeed, cities, stops, expenses),
           row: expenseForNeed(expenses, currentNeed),
           partySize: current.partySize,
+          cities,
+          docRef: needDocRef(currentNeed),
+          // Any other ticket this one could be part of — not one that is
+          // itself part of this.
+          otherTickets: all.filter(
+            (n) => n.kind === 'flight' && n.key !== need.key && n.coveredBy !== need.key,
+          ),
+          operators: currentNeed.book.asksTransport
+            ? recentOperators(
+                await db.trips.toArray(),
+                await db.cities.toArray(),
+                currentNeed.kind === 'transfer-uk' ? 'uk' : 'abroad',
+              )
+            : [],
         }
       : null;
   });
@@ -73,6 +92,9 @@
   let payOnDay = $state(false);
   let place = $state('');
   let bothWays = $state(false);
+  let ticketBy = $state('');
+  let ticketOnDay = $state(false);
+  let link = $state('');
   let date = $state(todayIso());
   let error = $state('');
   let saving = $state(false);
@@ -91,7 +113,14 @@
   const usableQuote = $derived(
     quoteMatchesParty(openedRow?.quote, context?.partySize ?? trip.partySize),
   );
-  const recordingPayment = $derived(!quotedUnpaid || recordPayment);
+  const isTicket = $derived(need.kind === 'flight');
+  // On another ticket there is nothing of its own to pay for or be given a
+  // reference for, so those fields go — and what is off the screen decides
+  // nothing (see `money` and save).
+  // A reference of its own says it is not on another ticket, so while one is
+  // there the choice isn't: it has to be seen, and taken out, first.
+  const onOther = $derived(isTicket && !!ticketBy && !ref.trim());
+  const recordingPayment = $derived(!onOther && (!quotedUnpaid || recordPayment));
   function changeCurrency(e: Event) {
     currency = (e.currentTarget as HTMLSelectElement).value;
     // A quoted pound is not an amount in the newly selected currency.
@@ -120,6 +149,9 @@
     transferArr = plan.transferArr ?? '';
     payOnDay = plan.payOnDay ?? false;
     bothWays = context.bothWays;
+    ticketBy = context.ticketBy;
+    ticketOnDay = context.ticketOnDay;
+    link = context.link;
     if (row && !row.skeleton) {
       currency = row.currency || 'GBP';
       amount = String(currency === 'GBP' ? row.amountGBP : row.amountLocal);
@@ -224,11 +256,16 @@
         transferAt !== (context.plan.transferAt ?? '') ||
         transferArr !== (context.plan.transferArr ?? '') ||
         payOnDay !== (context.plan.payOnDay ?? false) ||
-        bothWays !== context.bothWays),
+        bothWays !== context.bothWays ||
+        ticketBy !== context.ticketBy ||
+        ticketOnDay !== context.ticketOnDay ||
+        link.trim() !== context.link),
   );
+  const badLink = $derived(!!link.trim() && !safeLink(link));
   // A free reservation has nothing to type: saving it *is* the record.
   const valid = $derived(
     prefilled &&
+      !badLink &&
       !invalidAmount &&
       !invalidPounds &&
       !mustTypePounds &&
@@ -259,6 +296,13 @@
         gbpManual: priced.keepRecorded && openedRow ? isManualGBP(openedRow) : priced.gbpManual,
         fxPending: priced.fxPending,
         ref: ref.trim(),
+        ...(isTicket
+          ? {
+              ticketBy: onOther ? ticketBy : '',
+              ticketOnDay: ticketOnDay && !onOther,
+              link: link.trim(),
+            }
+          : {}),
         transport: transport.trim(),
         journeyMin: journeyMin.trim() && Number.isFinite(mins) && mins >= 0 ? mins : null,
         transferAt: transferAt.trim(),
@@ -317,86 +361,117 @@
       {#if prefilled}
         {#if error}<p role="alert" class="hint hint--warn">{error}</p>{/if}
 
-        <div class="dep-grid">
-          <div>
-            <label class="label" for="book-amount">What it cost, for everyone</label>
+        {#if isTicket && context?.otherTickets.length && (!row || row.skeleton)}
+          <label class="label" for="book-ticket">This journey is on</label>
+          <select id="book-ticket" class="field" disabled={!!ref.trim()} bind:value={ticketBy}>
+            <option value="">A ticket of its own</option>
+            {#each context.otherTickets as t (t.key)}<option value={t.key}
+                >{t.label.replace(/^Ticket/, 'The ticket')}</option
+              >{/each}
+          </select>
+          {#if ref.trim()}
+            <p class="hint">
+              It has a booking reference of its own, below. Take that out to put this journey on
+              another ticket.
+            </p>
+          {:else if onOther}
+            <p class="hint">
+              Nothing to buy here. It counts as booked when that ticket is, and its documents open
+              from here too.
+            </p>
+          {/if}
+        {/if}
+        {#if context?.onDayPossible && !onOther}
+          <label class="switch">
+            <input type="checkbox" bind:checked={ticketOnDay} />
+            <span class="hint">I buy this ticket when I get there.</span>
+          </label>
+        {/if}
+
+        {#if !onOther}
+          <div class="dep-grid">
+            <div>
+              <label class="label" for="book-amount">What it cost, for everyone</label>
+              <input
+                id="book-amount"
+                class="field"
+                type="text"
+                inputmode="decimal"
+                bind:value={amount}
+                oninput={() => {
+                  quotedAmount = false;
+                  recordPayment = true;
+                }}
+              />
+            </div>
+            <div>
+              <label class="label" for="book-ccy">Paid in</label>
+              <select id="book-ccy" class="field" value={currency} onchange={changeCurrency}>
+                {#each [...new Set([...FARE_CURRENCIES, currency])] as c (c)}
+                  <option value={c}>{c}</option>
+                {/each}
+              </select>
+            </div>
+          </div>
+          {#if invalidAmount || invalidPounds}
+            <p class="hint hint--warn" role="alert">Enter a valid amount. {MONEY_HINT}</p>
+          {/if}
+          {#if showPounds}
+            <label class="label" for="book-gbp">Amount (GBP){rate != null ? ' override' : ''}</label
+            >
             <input
-              id="book-amount"
+              id="book-gbp"
               class="field"
               type="text"
               inputmode="decimal"
-              bind:value={amount}
-              oninput={() => {
-                quotedAmount = false;
-                recordPayment = true;
-              }}
+              bind:value={gbp}
+              oninput={() => (gbpTouched = true)}
             />
-          </div>
-          <div>
-            <label class="label" for="book-ccy">Paid in</label>
-            <select id="book-ccy" class="field" value={currency} onchange={changeCurrency}>
-              {#each [...new Set([...FARE_CURRENCIES, currency])] as c (c)}
-                <option value={c}>{c}</option>
-              {/each}
-            </select>
-          </div>
-        </div>
-        {#if invalidAmount || invalidPounds}
-          <p class="hint hint--warn" role="alert">Enter a valid amount. {MONEY_HINT}</p>
-        {/if}
-        {#if showPounds}
-          <label class="label" for="book-gbp">Amount (GBP){rate != null ? ' override' : ''}</label>
-          <input
-            id="book-gbp"
-            class="field"
-            type="text"
-            inputmode="decimal"
-            bind:value={gbp}
-            oninput={() => (gbpTouched = true)}
-          />
-          <p class="hint" class:hint--warn={mustTypePounds}>
-            {#if needsPounds}
-              {ecbPublishes(currency)
-                ? `No ${currency} rate to hand — it prices itself when you are next online, or put the £ in now.`
-                : `No ${currency} rate is available. Enter the GBP total from your statement.`}
-            {:else if num(gbp) > 0}
-              The £ was entered by hand and is kept; change it here if needed.
-            {:else}
-              {atRate}
-            {/if}
-          </p>
-        {:else if !isGBP && money > 0}
-          <p class="hint">{atRate}</p>
-        {/if}
-        {#if quotedUnpaid && usableQuote}
-          <label class="switch">
-            <input type="checkbox" bind:checked={recordPayment} />
-            <span>Record this amount as paid</span>
-          </label>
-        {/if}
-        {#if wouldReplace}
-          <p class="hint hint--warn" role="alert">
-            The payment changed elsewhere while this was open{row && !row.skeleton
-              ? ` (${arrived.toLowerCase()})`
-              : ''}. Close and reopen to review it before saving an amount.
-          </p>
-        {:else if paidElsewhere}
-          <p class="hint" role="status">
-            {arrived} was recorded for this elsewhere. Saving booking details alone leaves it as it is.
-          </p>
-        {:else}
-          <p class="hint">
-            {#if quotedUnpaid}
-              Historical quote: {formatGBP(quote!)}. {row?.quote?.note ||
-                'Original party size not recorded.'}
-              {usableQuote
-                ? 'Confirm it as paid, or enter the actual amount.'
-                : `This is not a quote for the current party of ${context?.partySize}. Enter the actual total paid.`}
-              Saving booking details alone keeps it unpaid.
-            {:else}
-              Enter what you paid. Leave the amount blank to save booking details only.
-            {/if}
-          </p>
+            <p class="hint" class:hint--warn={mustTypePounds}>
+              {#if needsPounds}
+                {ecbPublishes(currency)
+                  ? `No ${currency} rate to hand — it prices itself when you are next online, or put the £ in now.`
+                  : `No ${currency} rate is available. Enter the GBP total from your statement.`}
+              {:else if num(gbp) > 0}
+                The £ was entered by hand and is kept; change it here if needed.
+              {:else}
+                {atRate}
+              {/if}
+            </p>
+          {:else if !isGBP && money > 0}
+            <p class="hint">{atRate}</p>
+          {/if}
+          {#if quotedUnpaid && usableQuote}
+            <label class="switch">
+              <input type="checkbox" bind:checked={recordPayment} />
+              <span>Record this amount as paid</span>
+            </label>
+          {/if}
+          {#if wouldReplace}
+            <p class="hint hint--warn" role="alert">
+              The payment changed elsewhere while this was open{row && !row.skeleton
+                ? ` (${arrived.toLowerCase()})`
+                : ''}. Close and reopen to review it before saving an amount.
+            </p>
+          {:else if paidElsewhere}
+            <p class="hint" role="status">
+              {arrived} was recorded for this elsewhere. Saving booking details alone leaves it as it
+              is.
+            </p>
+          {:else}
+            <p class="hint">
+              {#if quotedUnpaid}
+                Historical quote: {formatGBP(quote!)}. {row?.quote?.note ||
+                  'Original party size not recorded.'}
+                {usableQuote
+                  ? 'Confirm it as paid, or enter the actual amount.'
+                  : `This is not a quote for the current party of ${context?.partySize}. Enter the actual total paid.`}
+                Saving booking details alone keeps it unpaid.
+              {:else}
+                Enter what you paid. Leave the amount blank to save booking details only.
+              {/if}
+            </p>
+          {/if}
         {/if}
 
         {#if spec?.asksPlace}
@@ -416,6 +491,19 @@
             placeholder="National Express"
             bind:value={transport}
           />
+          {#if context?.operators.length}
+            <div class="chips" role="group" aria-label="Used before">
+              {#each context.operators as o (o)}
+                <button
+                  type="button"
+                  class="chip chip--sm"
+                  class:chip--on={transport === o}
+                  aria-pressed={transport === o}
+                  onclick={() => (transport = o)}>{o}</button
+                >
+              {/each}
+            </div>
+          {/if}
           <div class="dep-grid">
             <div>
               <label class="label" for="book-tat">It leaves at</label>
@@ -453,8 +541,10 @@
           </label>
         {/if}
 
-        <label class="label" for="book-ref">Booking reference</label>
-        <input id="book-ref" class="field" type="text" bind:value={ref} />
+        {#if !onOther}
+          <label class="label" for="book-ref">Booking reference</label>
+          <input id="book-ref" class="field" type="text" bind:value={ref} />
+        {/if}
         {#if need.kind === 'book'}
           <p class="hint">Saving this records the reservation, whether or not it cost anything.</p>
         {:else if spec?.asksTransport}
@@ -464,8 +554,37 @@
           </p>
         {/if}
 
-        <label class="label" for="book-date">Paid on</label>
-        <input id="book-date" class="field" type="date" bind:value={date} />
+        {#if isTicket}
+          <label class="label" for="book-link">Link to the flight or ticket</label>
+          <input
+            id="book-link"
+            class="field"
+            type="url"
+            inputmode="url"
+            autocapitalize="off"
+            autocomplete="off"
+            placeholder="https:// — optional"
+            bind:value={link}
+          />
+          {#if badLink}<p class="hint hint--warn" role="alert">
+              That isn't an ordinary web address (https://…).
+            </p>{/if}
+        {/if}
+
+        {#if !onOther}
+          <label class="label" for="book-date">Paid on</label>
+          <input id="book-date" class="field" type="date" bind:value={date} />
+        {/if}
+
+        {#if context && context.docRef !== 'flight:inbound'}
+          <span class="label">Tickets and receipts</span>
+          <TripDocuments
+            {trip}
+            cities={context.cities}
+            target={{ kind: 'need', ref: context.docRef }}
+            disabled={saving}
+          />
+        {/if}
       {/if}
     </div>
   </div>

@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { outstanding, tripIsOver, tripNeeds } from '../../src/lib/needs';
+import {
+  departureDocRefs,
+  expenseForNeed,
+  needDocRef,
+  needWords,
+  outstanding,
+  tripIsOver,
+  tripNeeds,
+  type Need,
+} from '../../src/lib/needs';
 import type { City, Expense, Stop, Trip } from '../../src/lib/db';
 
 const NOW = Date.parse('2026-12-01T09:00:00Z');
@@ -549,4 +558,262 @@ it('does not infer a booking from an explicitly detached payment’s old descrip
   expect(
     tripNeeds(trip(), [leg()], [legacy], [], NOW).find((n) => n.key === 'flight:outbound')!.state,
   ).toBe('paid');
+});
+
+// London → Verona → Tirana → London, from fixed records. The point of every
+// case is which journeys need a ticket, whose ticket each one is, and that a
+// payment stays with the flight it bought.
+it('derives separate middle ticket needs and recognises through coverage', () => {
+  const verona = (over: Partial<City> = {}) =>
+    leg({ id: 'ver', name: 'Verona', order: 0, sleep: 'none', exit: { hub: 'VRN' }, ...over });
+  const tirana = (over: Partial<City> = {}) =>
+    leg({
+      id: 'tia',
+      name: 'Tirana',
+      currency: 'ALL',
+      order: 1,
+      sleep: 'none',
+      exit: { hub: 'TIA' },
+      ...over,
+    });
+  const athens = (over: Partial<City> = {}) =>
+    leg({ id: 'ath', name: 'Athens', order: 2, sleep: 'none', exit: { hub: 'ATH' }, ...over });
+  const all = (cities: City[], rows: Expense[] = [], t = trip()) =>
+    tripNeeds(t, cities, rows, [], NOW);
+  const ticketStates = (needs: Need[]) =>
+    Object.fromEntries(needs.filter((n) => n.kind === 'flight').map((n) => [n.key, n.state]));
+  const of = (needs: Need[], key: string) => needs.find((n) => n.key === key)!;
+  const todo = (needs: Need[]) =>
+    outstanding(needs)
+      .filter((n) => n.kind === 'flight')
+      .map((n) => n.key);
+
+  // Direct: there and back, nothing in between.
+  expect(ticketStates(all([verona()]))).toEqual({
+    'flight:outbound': 'open',
+    'flight:inbound': 'open',
+  });
+  // Two stays in the same place are not a journey between two places.
+  expect(Object.keys(ticketStates(all([verona(), tirana({ name: ' verona ' })])))).toEqual([
+    'flight:outbound',
+    'flight:inbound',
+  ]);
+
+  // Open jaw: in to one place and home from another, with the bit between a
+  // train of its own — in the ledger as a train, not as a flight.
+  const jaw = all([verona({ exit: { mode: 'train', hub: 'Verona Porta Nuova' } }), tirana()]);
+  expect(todo(jaw)).toEqual(['flight:outbound', 'flight:ver', 'flight:inbound']);
+  expect(of(jaw, 'flight:ver')).toMatchObject({
+    label: 'Ticket Verona → Tirana',
+    book: {
+      category: 'Transportation',
+      subcategory: 'Regional Train (Abroad)',
+      description: 'Train — Verona to Tirana',
+      shared: true,
+    },
+  });
+
+  // Three tickets bought apart: one paid, one reserved, one not sorted — and a
+  // coach to the airport is no part of any of them.
+  const middle = expense({
+    id: 'mid',
+    need: 'flight:ver',
+    description: 'Flight — Verona to Tirana',
+    amountGBP: 41.5,
+  });
+  const apart = all(
+    [
+      verona({ exit: { hub: 'VRN', transferRef: 'BUS-1', transport: 'Bus', journeyMin: 20 } }),
+      tirana({ exit: { hub: 'TIA', ref: 'HOME9' } }),
+    ],
+    [middle],
+  );
+  expect(ticketStates(apart)).toEqual({
+    'flight:outbound': 'open',
+    'flight:ver': 'paid',
+    'flight:inbound': 'booked',
+  });
+  expect(of(apart, 'flight:ver').evidence).toBe('£41.50');
+  expect(todo(apart)).toEqual(['flight:outbound']);
+  expect(ticketStates(all([verona({ exit: { ref: 'MID7' } }), tirana()]))['flight:ver']).toBe(
+    'booked',
+  );
+  // Waiting for its rate is still paid for; a seeded or detached row is not.
+  const states = (row: Partial<Expense>) =>
+    ticketStates(all([verona(), tirana()], [{ ...middle, ...row }]))['flight:ver'];
+  expect(states({ amountGBP: 0, amountLocal: 48, currency: 'EUR', fxPending: true })).toBe('paid');
+  expect(states({ skeleton: true, amountGBP: 0 })).toBe('open');
+  expect(states({ need: '' })).toBe('open');
+
+  // The middle ticket never fills the rows seeded for the other two.
+  const seeded = [
+    expense({ id: 'out', need: 'flight:outbound', skeleton: true, amountGBP: 0 }),
+    expense({
+      id: 'in',
+      need: 'flight:inbound',
+      description: 'Inbound flight',
+      skeleton: true,
+      amountGBP: 0,
+    }),
+  ];
+  const withSeeds = all([verona(), tirana()], seeded);
+  expect(expenseForNeed(seeded, of(withSeeds, 'flight:ver'))).toBeUndefined();
+  expect(expenseForNeed(seeded, of(withSeeds, 'flight:outbound'))?.id).toBe('out');
+  expect(expenseForNeed(seeded, of(withSeeds, 'flight:inbound'))?.id).toBe('in');
+
+  // A connection on another ticket is that ticket's business: nothing to buy,
+  // held only once the ticket is, and said on the ticket that covers it.
+  for (const exit of [
+    { hub: 'VRN', throughTicket: 'outbound' as const },
+    { hub: 'VRN', ticketBy: 'flight:outbound' },
+  ]) {
+    const through = [verona({ exit }), tirana()];
+    const before = all(through);
+    expect(todo(before)).toEqual(['flight:outbound', 'flight:inbound']);
+    expect(of(before, 'flight:ver')).toMatchObject({
+      state: 'open',
+      done: false,
+      coveredBy: 'flight:outbound',
+    });
+    expect(of(before, 'flight:outbound').detail).toContain('also covers Verona → Tirana');
+    const bought = all(through, [expense({ need: 'flight:outbound' })]);
+    expect(of(bought, 'flight:ver')).toMatchObject({
+      state: 'booked',
+      done: true,
+      evidence: 'On the ticket out',
+    });
+    expect(todo(bought)).toEqual(['flight:inbound']);
+    const reserved = all(through, [], trip({ outbound: { ...trip().outbound, ref: 'THRU1' } }));
+    expect(of(reserved, 'flight:ver').state).toBe('booked');
+    // Bought on its own after all: its own purchase answers, not the other's.
+    const own = all(through, [middle]);
+    expect(of(own, 'flight:ver')).toMatchObject({ state: 'paid', done: true });
+    expect(of(own, 'flight:ver').coveredBy).toBeUndefined();
+  }
+  // On the way home, over two hops on one middle ticket, and both ways on one
+  // return: each follows the purchase that holds it.
+  const back = all(
+    [verona({ exit: { throughTicket: 'return' } }), tirana()],
+    [expense({ need: 'flight:inbound', description: 'Inbound flight' })],
+  );
+  expect(of(back, 'flight:ver')).toMatchObject({
+    state: 'booked',
+    coveredBy: 'flight:inbound',
+    evidence: 'On the ticket home',
+  });
+  const hops = all([verona(), tirana({ exit: { ticketBy: 'flight:ver' } }), athens()], [middle]);
+  expect(of(hops, 'flight:tia')).toMatchObject({ state: 'booked', coveredBy: 'flight:ver' });
+  expect(todo(hops)).toEqual(['flight:outbound', 'flight:inbound']);
+  const returned = all(
+    [verona({ exit: { ticketBy: 'flight:outbound' } })],
+    [expense({ need: 'flight:outbound' })],
+  );
+  expect(todo(returned)).toEqual([]);
+  expect(of(returned, 'flight:inbound')).toMatchObject({
+    state: 'booked',
+    evidence: 'On the ticket out',
+  });
+  // Coverage that points nowhere, at itself or round in a circle covers nothing.
+  for (const [a, b] of [
+    ['flight:gone', undefined],
+    ['flight:ver', undefined],
+    ['flight:inbound', 'flight:ver'],
+  ]) {
+    const odd = all([verona({ exit: { ticketBy: a } }), tirana({ exit: { ticketBy: b } })]);
+    expect(of(odd, 'flight:ver').coveredBy).toBeUndefined();
+    expect(todo(odd)).toContain('flight:ver');
+  }
+
+  // A train you buy at the machine is sorted once you say so. A flight is not,
+  // and a reservation beats both.
+  const onDay = (exit: City['exit']) => of(all([verona({ exit }), tirana()]), 'flight:ver');
+  expect(onDay({ mode: 'train', ticketOnDay: true })).toMatchObject({
+    state: 'planned',
+    done: true,
+    evidence: 'Bought when you get there',
+  });
+  expect(onDay({ mode: 'flight', ticketOnDay: true })).toMatchObject({
+    state: 'open',
+    done: false,
+  });
+  expect(onDay({ mode: 'train' }).done).toBe(false);
+  expect(onDay({ mode: 'train', ticketOnDay: true, ref: 'SEAT4' }).state).toBe('booked');
+  // Paying on the day for the ride to the station says nothing about the train.
+  expect(onDay({ mode: 'train', payOnDay: true, transport: 'Bus', journeyMin: 10 }).state).toBe(
+    'open',
+  );
+
+  // ---- A payment stays with its flight ----
+  // Bought while Tirana was the last place: it is the flight from Tirana.
+  const home = expense({
+    id: 'home',
+    need: 'flight:inbound',
+    needLeg: 'tia',
+    description: 'Inbound flight',
+    amountGBP: 60,
+  });
+  const two = [verona(), tirana()];
+  expect(ticketStates(all(two, [home]))['flight:inbound']).toBe('paid');
+  // Athens after it: that flight home is a new one, and Tirana's keeps its own.
+  const three = all([...two, athens()], [home]);
+  expect(ticketStates(three)).toEqual({
+    'flight:outbound': 'open',
+    'flight:ver': 'open',
+    'flight:tia': 'paid',
+    'flight:inbound': 'open',
+  });
+  expect(expenseForNeed([home], of(three, 'flight:tia'))?.id).toBe('home');
+  expect(expenseForNeed([home], of(three, 'flight:inbound'))).toBeUndefined();
+  // Put back where it was, it is the flight home again.
+  expect(
+    ticketStates(all([tirana({ order: 5 }), athens({ order: 1 }), verona()], [home]))[
+      'flight:inbound'
+    ],
+  ).toBe('paid');
+  // And a middle leg moved to the end takes its own ticket with it.
+  const swapped = all([tirana({ order: 0 }), verona({ order: 1 })], [home, middle]);
+  expect(ticketStates(swapped)).toMatchObject({ 'flight:tia': 'paid', 'flight:inbound': 'paid' });
+  expect(expenseForNeed([home, middle], of(swapped, 'flight:inbound'))?.id).toBe('mid');
+  expect(expenseForNeed([home, middle], of(swapped, 'flight:tia'))?.id).toBe('home');
+  // Documents are filed by the departure too, so they move with it.
+  expect(needDocRef(of(all(two), 'flight:inbound'))).toBe('flight:tia');
+  expect(needDocRef(of(three, 'flight:tia'))).toBe('flight:tia');
+  expect(departureDocRefs(three, 'tia')).toEqual(['flight:tia', 'transfer-out:tia']);
+
+  // An older row says which flight only through the reference in its note.
+  const noted = { ...home, needLeg: undefined, notes: 'Booking HOME9' };
+  const refs = [verona(), tirana({ exit: { hub: 'TIA', ref: 'HOME9' } }), athens()];
+  expect(ticketStates(all(refs, [noted]))).toMatchObject({
+    'flight:tia': 'paid',
+    'flight:inbound': 'open',
+  });
+  // One reference typed on both flights is one booking for both of them.
+  const onePnr = [verona({ exit: { ref: 'HOME9' } }), tirana({ exit: { ref: 'HOME9' } })];
+  expect(ticketStates(all(onePnr, [noted]))).toMatchObject({
+    'flight:ver': 'booked',
+    'flight:inbound': 'paid',
+  });
+  // With nothing to go on it is the flight home, as it always was — stamped,
+  // or from before stamps, by the words the preset wrote.
+  for (const row of [
+    { ...home, needLeg: undefined },
+    { ...home, needLeg: 'deleted-leg' },
+    { ...home, needLeg: undefined, need: undefined },
+  ])
+    expect(ticketStates(all(two, [row]))).toMatchObject({
+      'flight:ver': 'open',
+      'flight:inbound': 'paid',
+    });
+  expect(
+    ticketStates(all(two, [expense({ need: undefined, description: 'Outbound flight' })])),
+  ).toMatchObject({ 'flight:outbound': 'paid', 'flight:ver': 'open', 'flight:inbound': 'open' });
+
+  // The two-city stopover keeps meaning what it meant.
+  const stopover = all(
+    [verona({ exit: { hub: 'VRN', throughTicket: 'outbound' } }), tirana()],
+    [expense({ need: 'flight:outbound' })],
+    trip({ preset: 'two-city' }),
+  );
+  expect(todo(stopover)).toEqual(['flight:inbound']);
+  expect(needWords('flight:ver')).toBe('a ticket between two places');
 });

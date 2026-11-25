@@ -11,6 +11,10 @@
   import BeforeYouGo from '../BeforeYouGo.svelte';
   import PlanRevision from '../PlanRevision.svelte';
   import PersonalPrep from '../PersonalPrep.svelte';
+  import TripDocuments from '../TripDocuments.svelte';
+  import { safeLink } from '../../lib/options';
+  import { tripDepartures } from '../../lib/readiness';
+  import { wallLabel } from '../../lib/tz';
 
   let { trip }: { trip: Trip } = $props();
 
@@ -24,6 +28,17 @@
     trip.opportunityId ? ((await db.opportunities.get(trip.opportunityId)) ?? null) : null,
   );
   const research = $derived($researchQ ?? null);
+
+  // A trip with no time on it yet: what is known so far, and the way to add more.
+  const isDraft = $derived(
+    trip.status === 'planning' && !!$citiesQ && tripDepartures(trip, cities).length === 0,
+  );
+  const places = $derived(
+    cities
+      .map((c) => c.name.trim())
+      .filter(Boolean)
+      .join(' → '),
+  );
 
   type Field = 'planText' | 'journalText';
   let editing = $state<Field | null>(null);
@@ -136,11 +151,53 @@
   }
 </script>
 
+{#snippet documents()}
+  <section class="card" aria-labelledby="docs-title">
+    <div class="card-head">
+      <h2 class="section-title" id="docs-title">Tickets and documents</h2>
+    </div>
+    <p class="hint">
+      Screenshots and PDFs, saved now and matched to a booking or payment whenever you like.
+      Private: never in the journal, covers or anything you export or share.
+    </p>
+    <TripDocuments {trip} {cities} />
+  </section>
+{/snippet}
+
 <div class="plan">
+  {#if isDraft}
+    <section class="card" aria-label="What you know so far">
+      <span class="section-title">So far</span>
+      <p>
+        {[
+          places || 'No place yet',
+          trip.outbound?.hub ? `from ${trip.outbound.hub}` : '',
+          trip.startDate ? wallLabel(trip.startDate) : 'no dates yet',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </p>
+      <div class="cluster cluster--wrap">
+        <a class="btn btn--primary btn--sm" href={`#/trip/${trip.id}/edit`}
+          >Add a place, dates or a flight</a
+        >
+        {#if safeLink(trip.outbound?.link)}
+          <a
+            class="btn btn--ghost btn--sm"
+            href={safeLink(trip.outbound?.link)}
+            target="_blank"
+            rel="noreferrer">Open the flight link</a
+          >
+        {/if}
+      </div>
+    </section>
+  {/if}
+
   {#if trip.status !== 'done'}
     <NextDeparture {trip} {cities} />
     <BeforeYouGo {trip} {cities} />
     <PersonalPrep {trip} {cities} />
+    {@render documents()}
   {/if}
 
   {#if research}
@@ -280,6 +337,10 @@
         </div>
       </div>
     {/if}
+  {/if}
+  {#if trip.status === 'done'}
+    <!-- The original is what a refund or an insurer asks for afterwards. -->
+    {@render documents()}
   {/if}
 </div>
 

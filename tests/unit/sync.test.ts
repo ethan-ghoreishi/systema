@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { Stop, Trip } from '../../src/lib/db';
+import type { Expense, Moment, Stop, Trip } from '../../src/lib/db';
 import {
   countDifferences,
+  docLink,
+  docLinkKey,
   mergeRecords,
   same,
   type PhotoMeta,
@@ -301,5 +303,318 @@ describe('mergeRecords — combining two devices against their common base', () 
     expect(countDifferences(recs(), remote)).toBe(1);
     expect(countDifferences(recs(), remote, true)).toBe(0);
     expect(countDifferences(recs({ photosMeta: [photo('p2')] }), remote, true)).toBe(1);
+  });
+});
+
+// ---- Values that only mean something together ----
+
+function payment(over: Partial<Expense> = {}): Expense {
+  return {
+    id: 'e1',
+    tripId: 't1',
+    cityId: 'c1',
+    date: '2027-01-10',
+    destination: 'Verona',
+    category: 'Food',
+    subcategory: 'Café',
+    description: 'Coffee',
+    paymentMethod: 'Card Payment',
+    amountGBP: 8.6,
+    amountLocal: 10,
+    notes: 'with Mina · FX: 1 EUR = £0.86',
+    currency: 'EUR',
+    fxRate: 0.86,
+    fxDate: '2027-01-08',
+    fxPending: false,
+    gbpManual: false,
+    skeleton: false,
+    order: 0,
+    createdAt: 1,
+    updatedAt: 100,
+    ...over,
+  };
+}
+
+it('keeps coupled financial values from a coherent edit during merge', () => {
+  const money = (e: Expense) => ({
+    amountGBP: e.amountGBP,
+    amountLocal: e.amountLocal,
+    currency: e.currency,
+    fxRate: e.fxRate,
+    fxDate: e.fxDate,
+    fxPending: e.fxPending,
+    gbpManual: e.gbpManual,
+    date: e.date,
+  });
+  const both = (b: Expense, x: Expense, y: Expense, descends = true) => {
+    const one = mergeRecords(
+      recs({ trips: [trip()], expenses: [b] }),
+      recs({ trips: [trip()], expenses: [x] }),
+      recs({ trips: [trip()], expenses: [y] }),
+      descends,
+    );
+    const other = mergeRecords(
+      recs({ trips: [trip()], expenses: [b] }),
+      recs({ trips: [trip()], expenses: [y] }),
+      recs({ trips: [trip()], expenses: [x] }),
+      descends,
+    );
+    return { one, other, a: one.merged.expenses[0], b: other.merged.expenses[0] };
+  };
+  const was = payment();
+  // This device: the receipt said 12 zloty, at the zloty's own rate.
+  const zloty = payment({
+    amountLocal: 12,
+    amountGBP: 2.4,
+    currency: 'PLN',
+    fxRate: 0.2,
+    fxDate: '2027-01-09',
+    notes: 'with Mina · FX: 1 PLN = £0.2',
+    updatedAt: 200,
+  });
+  // That device: the same euros, but the bank charged £9.15.
+  const manual = payment({
+    amountGBP: 9.15,
+    fxRate: null,
+    fxDate: undefined,
+    gbpManual: true,
+    notes: 'with Mina',
+    updatedAt: 300,
+  });
+
+  // Both moved the money: one device's whole answer, never half of each — and
+  // the other's whole answer kept to choose from, whichever device merges.
+  const m = both(was, zloty, manual);
+  expect(money(m.a)).toEqual(money(manual));
+  expect(money(m.b)).toEqual(money(manual));
+  expect(m.a.notes).toBe('with Mina');
+  expect(m.one.conflicts).toHaveLength(1);
+  const chosen = { ...m.a } as Record<string, unknown>;
+  for (const [f, v] of Object.entries(m.one.conflicts[0].fields)) chosen[f] = v.other;
+  expect(money(chosen as unknown as Expense)).toEqual(money(zloty));
+  expect(chosen.notes).toBe('with Mina · FX: 1 PLN = £0.2');
+
+  // The same instant on both clocks: still one coherent answer, the same one
+  // on both devices, with the other recoverable from either.
+  const tie = both(was, { ...zloty, updatedAt: 300 }, manual);
+  expect(money(tie.a)).toEqual(money(tie.b));
+  expect([money(zloty), money(manual)]).toContainEqual(money(tie.a));
+  expect([tie.one.conflicts.length, tie.other.conflicts.length]).toEqual([1, 1]);
+  expect(tie.one.conflicts[0].fields).toEqual(tie.other.conflicts[0].fields);
+
+  // Notes written on one device and money on the other are different edits:
+  // both are taken, with the rate's line following the money.
+  const noted = payment({ notes: 'with Mina, second cup · FX: 1 EUR = £0.86', updatedAt: 400 });
+  for (const row of [both(was, zloty, noted).a, both(was, zloty, noted).b]) {
+    expect(money(row)).toEqual(money(zloty));
+    expect(row.notes).toBe('with Mina, second cup · FX: 1 PLN = £0.2');
+  }
+  expect(both(was, zloty, noted).one.conflicts).toEqual([]);
+
+  // A payment waiting for its rate, priced on one device while the other
+  // corrects the amount: never the old price on the new amount.
+  const pending = payment({
+    amountGBP: 0,
+    fxRate: null,
+    fxDate: undefined,
+    fxPending: true,
+    notes: '',
+  });
+  const priced = payment({ notes: 'FX: 1 EUR = £0.86', updatedAt: 200 });
+  const corrected = { ...pending, amountLocal: 25, updatedAt: 300 };
+  const p = both(pending, priced, corrected);
+  for (const row of [p.a, p.b]) expect(money(row)).toEqual(money(corrected));
+  expect(p.one.conflicts[0].fields.amountGBP).toEqual({ kept: 0, other: 8.6 });
+
+  // The date chooses the rate, so it moves with a foreign amount…
+  const redated = payment({
+    date: '2027-01-03',
+    fxRate: 0.9,
+    fxDate: '2027-01-02',
+    amountGBP: 9,
+    notes: 'with Mina · FX: 1 EUR = £0.9',
+    updatedAt: 250,
+  });
+  const d = both(was, redated, manual);
+  expect(money(d.a)).toEqual(money(manual));
+  expect(d.one.conflicts[0].fields.date).toEqual({ kept: '2027-01-10', other: '2027-01-03' });
+  // …and not with pounds, where the two corrections are independent.
+  const gbp = payment({
+    currency: 'GBP',
+    amountLocal: 0,
+    amountGBP: 4,
+    fxRate: null,
+    fxDate: undefined,
+    notes: '',
+  });
+  const g = both(
+    gbp,
+    { ...gbp, date: '2027-01-09', updatedAt: 200 },
+    { ...gbp, amountGBP: 4.5, updatedAt: 300 },
+  );
+  expect([g.a.date, g.a.amountGBP, g.one.conflicts.length]).toEqual(['2027-01-09', 4.5, 0]);
+
+  // Where it was spent, and what on: each a pair that has to agree.
+  const shared = payment({
+    cityId: null,
+    shared: true,
+    destination: 'Verona/Tirana',
+    updatedAt: 200,
+  });
+  const moved = payment({ cityId: 'c2', destination: 'Tirana', updatedAt: 300 });
+  const scope = both(was, shared, moved);
+  expect([scope.a.cityId, scope.a.shared, scope.a.destination]).toEqual([
+    'c2',
+    undefined,
+    'Tirana',
+  ]);
+  expect(scope.one.conflicts[0].fields.shared).toEqual({ kept: undefined, other: true });
+  const museum = payment({ category: 'Experiences', subcategory: 'Museum', updatedAt: 300 });
+  const snack = payment({ subcategory: 'Snacks', updatedAt: 200 });
+  const what = both(was, museum, snack);
+  expect([what.a.category, what.a.subcategory]).toEqual(['Experiences', 'Museum']);
+
+  // The other records whose fields are one fact: a pin, a visit, a moment's
+  // time and place. Never one device's latitude with the other's longitude.
+  const b = stop({ lat: 45.4, lng: 11, visited: true, visitedAt: 10, updatedAt: 100 });
+  const north = stop({ ...b, lat: 45.5, updatedAt: 200 });
+  const far = stop({ ...b, lat: 41.3, lng: 19.8, updatedAt: 150 });
+  const unticked = stop({ ...b, visited: false, visitedAt: undefined, updatedAt: 150 });
+  const retimed = stop({ ...b, visitedAt: 20, updatedAt: 200 });
+  const stops = (l: Stop, r: Stop) =>
+    mergeRecords(
+      recs({ trips: [trip()], stops: [b] }),
+      recs({ trips: [trip()], stops: [l] }),
+      recs({ trips: [trip()], stops: [r] }),
+      true,
+    );
+  for (const [l, r] of [
+    [north, far],
+    [far, north],
+  ]) {
+    const s = stops(l, r).merged.stops[0];
+    expect([s.lat, s.lng]).toEqual([45.5, 11]);
+  }
+  expect(stops(far, north).conflicts[0].fields.lng).toEqual({ kept: 11, other: 19.8 });
+  const visit = stops(unticked, retimed).merged.stops[0];
+  expect([visit.visited, visit.visitedAt]).toEqual([true, 20]);
+  const moment = (over: Partial<Moment>): Moment => ({
+    id: 'm1',
+    tripId: 't1',
+    cityId: 'c1',
+    title: 'Music',
+    note: '',
+    at: 1000,
+    stopId: null,
+    lat: 45.4,
+    lng: 11,
+    createdAt: 1,
+    updatedAt: 100,
+    ...over,
+  });
+  const linked = moment({ stopId: 's1', cityId: 'c2', updatedAt: 200 });
+  delete linked.lat;
+  delete linked.lng;
+  const pinned = moment({ lat: 45.6, lng: 11.2, updatedAt: 300 });
+  const mm = mergeRecords(
+    recs({ trips: [trip()], moments: [moment({})] }),
+    recs({ trips: [trip()], moments: [linked] }),
+    recs({ trips: [trip()], moments: [pinned] }),
+    true,
+  ).merged.moments![0];
+  expect([mm.stopId, mm.cityId, mm.lat, mm.lng]).toEqual([null, 'c1', 45.6, 11.2]);
+
+  // With no shared past, a row that merely lacks an older version's fields is
+  // completed rather than argued over; a real difference stays whole.
+  const older = payment({ gbpManual: undefined, fxDate: undefined, updatedAt: 50 });
+  const union = mergeRecords(null, recs({ expenses: [older] }), recs({ expenses: [was] }), false);
+  expect(union.conflicts).toEqual([]);
+  expect(money(union.merged.expenses[0])).toEqual(money(was));
+  const apart = mergeRecords(
+    null,
+    recs({ expenses: [zloty] }),
+    recs({ expenses: [manual] }),
+    false,
+  );
+  expect(money(apart.merged.expenses[0])).toEqual(money(manual));
+  expect(apart.conflicts).toHaveLength(1);
+});
+
+describe('documents and what they are for', () => {
+  const doc = (id: string): PhotoMeta => ({ ...photo(id), kind: 'receipt' });
+  const link = (docId: string, kind: 'need' | 'expense', ref: string) => {
+    const value = { docId, tripId: 't1', kind, ref, at: 1 };
+    return { key: docLinkKey(value), value };
+  };
+  const start = recs({
+    trips: [trip()],
+    expenses: [payment()],
+    kv: [link('doc-00001', 'need', 'flight:outbound'), link('doc-00001', 'expense', 'e1')],
+    photosMeta: [doc('doc-00001')],
+  });
+
+  it('merges a move on one device with an unlink on another, in either order', () => {
+    const moved = recs({
+      ...start,
+      kv: [link('doc-00001', 'need', 'flight:c1'), link('doc-00001', 'expense', 'e1')],
+    });
+    const unlinked = recs({ ...start, kv: [link('doc-00001', 'need', 'flight:outbound')] });
+    for (const [l, r] of [
+      [moved, unlinked],
+      [unlinked, moved],
+    ])
+      expect(mergeRecords(start, l, r, true).merged.kv.map((k) => k.key)).toEqual([
+        'doc-link:doc-00001:need:flight:c1',
+      ]);
+  });
+
+  it('keeps an original deleted on one device and given a new use on another', () => {
+    const tomb = { key: 'deleted-photo:doc-00001', value: 5 };
+    const deleted = recs({ ...start, kv: [tomb], photosMeta: [] });
+    const reused = recs({ ...start, kv: [...start.kv, link('doc-00001', 'need', 'hotel:c1')] });
+    for (const [l, r] of [
+      [deleted, reused],
+      [reused, deleted],
+    ]) {
+      const m = mergeRecords(start, l, r, true).merged;
+      expect(m.photosMeta.map((p) => p.id)).toEqual(['doc-00001']);
+      expect(m.kv.map((k) => k.key)).toEqual(['doc-link:doc-00001:need:hotel:c1']);
+    }
+    // Deleted with nothing else using it: gone, on both.
+    for (const [l, r] of [
+      [deleted, start],
+      [start, deleted],
+    ]) {
+      const m = mergeRecords(start, l, r, true).merged;
+      expect([m.photosMeta, m.kv]).toEqual([[], [tomb]]);
+    }
+  });
+
+  it('a link to something gone never brings a document, or its trip, back', () => {
+    // An older version deletes the trip and tombstones its originals, but
+    // knows nothing of the links.
+    const tomb = { key: 'deleted-photo:doc-00001', value: 5 };
+    const gone = recs({ kv: [...start.kv, tomb] });
+    for (const [l, r] of [
+      [start, gone],
+      [gone, start],
+    ]) {
+      const m = mergeRecords(start, l, r, true).merged;
+      expect([m.trips, m.photosMeta]).toEqual([[], []]);
+    }
+  });
+
+  it('reads only a well-formed link as one', () => {
+    const good = link('doc-00001', 'need', 'flight:outbound');
+    expect(docLink(good)).toEqual(good.value);
+    expect(docLink({ key: 'doc-link:other:need:flight:outbound', value: good.value })).toBeNull();
+    for (const value of [
+      null,
+      'x',
+      {},
+      { ...good.value, kind: 'trip' },
+      { ...good.value, at: 'now' },
+    ])
+      expect(docLink({ key: good.key, value })).toBeNull();
   });
 });

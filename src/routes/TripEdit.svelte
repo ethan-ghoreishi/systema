@@ -56,7 +56,9 @@
   const cities = $derived($citiesQ ?? []);
 
   let newCityName = $state('');
-  let newCityCurrency = $state('EUR');
+  // Nothing is assumed about money: a place is added without a currency until
+  // someone picks one.
+  let newCityCurrency = $state('');
 
   const sleepOptions: { v: SleepKind; label: string }[] = [
     { v: 'none', label: 'No overnight' },
@@ -116,10 +118,9 @@
   async function addCityNow() {
     const name = newCityName.trim();
     if (!name) return;
-    const currency = (newCityCurrency.trim() || 'EUR').toUpperCase();
-    await addCity(id, name, currency);
+    await addCity(id, name, newCityCurrency.trim().toUpperCase());
     newCityName = '';
-    newCityCurrency = 'EUR';
+    newCityCurrency = '';
     flashSaved();
   }
 
@@ -180,7 +181,7 @@
     if (key === 'outbound') {
       await updateTrip(id, { outbound: { ...plan, at: wall || undefined } });
     } else if (key === 'homeward') {
-      await updateTrip(id, { homeward: plan });
+      await updateTrip(id, { homeward: { ...plan, at: wall || undefined } });
     } else {
       await updateCity(key, { departure: wall || undefined, exit: plan });
       delete legErrors[key];
@@ -210,9 +211,9 @@
     const s = byName(stopover?.stopover) ?? cities[0];
     const d = byName(stopover?.destination) ?? cities.find((c) => c.id !== s?.id);
     stopName = s?.name ?? '';
-    stopCcy = s?.currency ?? 'EUR';
+    stopCcy = s?.currency || 'EUR';
     destName = d?.name ?? '';
-    destCcy = d?.currency ?? 'EUR';
+    destCcy = d?.currency || 'EUR';
   });
 
   async function applyScenario() {
@@ -220,8 +221,8 @@
     await applyStopoverScenario(
       id,
       scenario,
-      { name: stopName, currency: stopCcy.toUpperCase() || 'EUR' },
-      { name: destName, currency: destCcy.toUpperCase() || 'EUR' },
+      { name: stopName, currency: stopCcy.toUpperCase() },
+      { name: destName, currency: destCcy.toUpperCase() },
     );
     flashSaved();
   }
@@ -390,7 +391,9 @@
               : ''}</span
           >
           <span class="hint"
-            >{trip.homeward?.transport || trip.homeward?.transferRef ? 'change' : 'add'}</span
+            >{trip.homeward?.at || trip.homeward?.transport || trip.homeward?.transferRef
+              ? 'change'
+              : 'add'}</span
           >
         </button>
       </div>
@@ -592,7 +595,15 @@
         {/each}
 
         <div class="leg-add">
-          <input class="field" placeholder="Add a city" bind:value={newCityName} />
+          <input
+            class="field"
+            placeholder="Add a city"
+            aria-label="Add a city"
+            bind:value={newCityName}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') void addCityNow();
+            }}
+          />
           <CurrencyField
             label="Currency"
             value={newCityCurrency}

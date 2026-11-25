@@ -200,3 +200,89 @@ describe('CSV round trip', () => {
     expect(parsed[3]).toEqual(['', '', '', '', '', '', '', '', '', '', '92.5']);
   });
 });
+
+it('exports editable expense text as literal cells while preserving numeric values', () => {
+  // Harmless strings with the shapes a spreadsheet would run.
+  const risky = [
+    '=1+1',
+    '+44 20 7946 0000',
+    '-2 for the cloakroom',
+    '@here',
+    '  =1+1',
+    '\t=1+1',
+    '\r\n=1+1',
+    ' =1+1',
+    '​=1+1',
+    '\u0000=1+1',
+    '＝1+1',
+    '\ttabbed',
+  ];
+  const safe = ["'already quoted", 'Café 1+1', 'a=b', 'Ticket no. -5', '10% off', '', 'Müller'];
+  for (const text of [...risky, ...safe]) {
+    const rows = [
+      exp({
+        tripId: 't1',
+        destination: text || 'Vienna',
+        category: text || 'Food',
+        subcategory: text || 'Snacks',
+        description: text,
+        paymentMethod: text || 'Card Payment',
+        notes: text,
+        date: text || '2024-10-08',
+        amountGBP: -12.5,
+        amountLocal: -240,
+        currency: 'CZK',
+      }),
+      exp({ tripId: 't1', amountGBP: 20, amountLocal: 0, currency: 'GBP' }),
+      exp({ tripId: 't1', amountGBP: 99, skeleton: true }),
+      exp({ tripId: 't1', amountGBP: 0, amountLocal: 9, fxPending: true }),
+    ];
+    const stored = JSON.stringify(rows);
+    const want = risky.includes(text) ? `'${text}` : text;
+    // Both ways out of the app write the same cells.
+    for (const csv of [buildTripCsv(rows), buildAllTripsCsv([trip({})], rows)]) {
+      const cells = parseCsv(csv);
+      expect(cells[0]).toEqual([
+        'Date',
+        'Transaction#',
+        'Destination',
+        'Category',
+        'Subcategory',
+        'Description',
+        'Payment Method',
+        'Amount (GBP)',
+        'Amount (Local)',
+        'Notes',
+        'Subtotal',
+      ]);
+      expect(cells[1]).toEqual([
+        text ? want : '08/10/2024',
+        '1',
+        want || 'Vienna',
+        want || 'Food',
+        want || 'Snacks',
+        want,
+        want || 'Card Payment',
+        // A refund is a number the sheet can add up, never text.
+        '-12.5',
+        '-240 CZK',
+        want,
+        '',
+      ]);
+      // Header, two payments and one subtotal: placeholders and payments still
+      // waiting for a rate stay out, and the total is a number too.
+      expect(cells).toHaveLength(4);
+      expect(cells[3]).toEqual(['', '', '', '', '', '', '', '', '', '', '7.5']);
+    }
+    expect(JSON.stringify(rows)).toBe(stored);
+  }
+  // A trip that is all refund totals below zero, as a number.
+  expect(parseCsv(buildTripCsv([exp({ amountGBP: -3 })]))[2][10]).toBe('-3');
+  // The local column is the app's own amount; a currency code that is not one
+  // is somebody's text.
+  const odd = parseCsv(buildTripCsv([exp({ amountLocal: -5, currency: '=A1' })]))[1][8];
+  expect(odd).toBe("'-5 =A1");
+  // Commas, quotes and line breaks survive beside the guard, a bare CR included.
+  const messy = '="x", said\rno\none';
+  expect(parseCsv(buildTripCsv([exp({ description: messy })]))[1][5]).toBe(`'${messy}`);
+});

@@ -14,6 +14,7 @@ export type FailureKind =
   | 'server' // 5xx: the receiver couldn't write
   | 'bad-response' // an answer, but not the receiver's (a login page, a redirect)
   | 'verify' // stored, but the size or SHA-256 didn't match
+  | 'stale' // another device pushed first, twice running: nothing was written
   | 'unreadable' // this device can't read the photo's bytes from its own storage
   | 'other';
 

@@ -8,7 +8,9 @@
   import { realExpenses, tripTotalGBP } from '../lib/expenses';
   import { formatGBP } from '../lib/money';
   import { formatDateRange } from '../lib/format';
+  import { focusOpener } from '../lib/ui-memory';
   import { tripDisplayName, tripShape } from '../lib/trip-shape';
+  import AttachmentViewer from './AttachmentViewer.svelte';
   import StopsMap from './StopsMap.svelte';
 
   /**
@@ -62,6 +64,10 @@
     });
   }
 
+  // The photograph being looked at closely. Closing returns the focus to the
+  // one it was opened from, so the journal is where it was.
+  let opened = $state<Photo | null>(null);
+
   function captionFor(p: Photo): string {
     if (p.momentId && momentTitleById[p.momentId]) return momentTitleById[p.momentId];
     return p.stopId ? (stopNameById[p.stopId] ?? '') : '';
@@ -81,7 +87,16 @@
       >Save the original</button
     >
   {:else}
-    <img src={urls[p.id]} alt={captionFor(p)} loading="lazy" onerror={() => failed(p)} />
+    <button
+      class="journal-open"
+      aria-label={`Enlarge photo${captionFor(p) ? ` of ${captionFor(p)}` : ''}`}
+      onclick={(e) => {
+        focusOpener(e);
+        opened = p;
+      }}
+    >
+      <img src={urls[p.id]} alt={captionFor(p)} loading="lazy" onerror={() => failed(p)} />
+    </button>
   {/if}
 {/snippet}
 
@@ -141,3 +156,22 @@
     </div>
   {/if}
 </div>
+
+{#if opened}
+  <AttachmentViewer
+    photo={opened}
+    label={captionFor(opened) || 'Photograph'}
+    onClose={() => (opened = null)}
+  />
+{/if}
+
+<style>
+  .journal-open {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
+  }
+</style>

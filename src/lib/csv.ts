@@ -7,9 +7,22 @@ import { assignTransactionNumbers, realExpenses, tripTotalGBP } from './expenses
  * sheet gets updated now that the app is the ledger: download, open, paste.
  */
 
+// What a spreadsheet takes as the start of a formula, behind any spaces or
+// control characters it would skip over — the full-width signs included. A
+// cell that *starts* with a tab or a line break is one on its own account.
+const FORMULA = /^(?:[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠]|[\t\r\n])/u;
+// The Amount (Local) column is written by the app, and a refund is negative:
+// '-240 CZK' is an amount, not a formula, and stays exactly as the sheet has it.
+const LOCAL_AMOUNT = /^-?\d+(?:\.\d+)? [A-Z]{3}$/;
+
+/**
+ * A number is written as a number, sign and all. Text is the traveller's (or a
+ * restored backup's) own, so anything a spreadsheet would run is marked as
+ * text with an apostrophe. Only the exported cell: what is stored is untouched.
+ */
 function csvCell(v: string | number): string {
-  const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const s = typeof v === 'string' && FORMULA.test(v) && !LOCAL_AMOUNT.test(v) ? `'${v}` : String(v);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 function csvLine(row: SheetRow): string {

@@ -21,8 +21,18 @@ import {
   safeLink,
   sortPriced,
   viewOpportunity,
+  explainReversal,
   type Facts,
+  type PricedOption,
 } from '../../src/lib/options';
+import {
+  destTransferByCity,
+  hotelNightCost,
+  transitRows,
+  ukTransferByAirport,
+} from '../../src/lib/insights';
+import type { City, Expense, Trip } from '../../src/lib/db';
+import { readFileSync } from 'node:fs';
 import type { Opportunity, TripOption } from '../../src/lib/db';
 
 // Real Cheap-Trip Finder output (outputs/trips_*.csv), header and all.
@@ -238,12 +248,12 @@ describe('what it really costs you', () => {
     );
     expect(r.adjustments.every((a) => a.deltaPP > 0)).toBe(true);
     // A paid night means a room to leave a bag in.
-    expect(r.adjustments.map((a) => a.label)).not.toContain('bag storage');
+    expect(r.adjustments.map((a) => a.label)).not.toContain('somewhere for a bag');
   });
 
   // The two figures have to be the same arithmetic, or the list cannot be
   // ranked: both now carry the finder's party allowances.
-  it('carries the bag and the taxi a dawn day trip really costs', () => {
+  it('allows for a bag and an early start without calling either required', () => {
     const r = priceOption(
       option({
         source: 'manual',
@@ -257,8 +267,13 @@ describe('what it really costs you', () => {
       'Faro',
     );
     const labels = r.adjustments.map((a) => a.label);
-    expect(labels).toContain('bag storage');
+    expect(labels).toContain('somewhere for a bag');
     expect(labels).toContain('early start');
+    for (const a of r.adjustments.filter((x) => x.kind === 'allowances')) {
+      expect(a.source).toBe('allowance');
+      expect(a.basis).toContain('allowed for');
+      expect(a.basis).not.toMatch(/taxi|nothing runs/i);
+    }
     expect(labels).toContain('eSIM');
     expect(r.adjustments.find((a) => a.label === 'early start')?.deltaPP).toBe(
       FINDER_EARLY_DEP_PENALTY / 2,
@@ -279,7 +294,7 @@ describe('what it really costs you', () => {
       'Faro',
     );
     expect(r.adjustments.find((a) => a.label === 'eSIM')?.deltaPP).toBe(9);
-    expect(r.adjustments.map((a) => a.label)).not.toContain('bag storage');
+    expect(r.adjustments.map((a) => a.label)).not.toContain('somewhere for a bag');
   });
 
   it('still cannot price a hand-written option with no fares', () => {
@@ -304,7 +319,8 @@ describe('what it really costs you', () => {
       facts(),
       'Faro',
     );
-    expect(r.farePP).toBe(20);
+    expect(r.farePP).toBeNull();
+    expect(r.partFarePP).toBe(20);
     expect(r.totalPP).toBeNull();
   });
 
@@ -400,7 +416,9 @@ describe('ordering and plain words', () => {
       'Faro',
     );
     const line = describeDifference(other, best);
-    expect(line).toBe('£8 more, 3 h more daylight and you leave home at 06:55 rather than 03:30.');
+    expect(line).toBe(
+      'Estimate £8 more, 3 h more daytime and you leave home at 06:55 rather than 03:30.',
+    );
     expect(describeDifference(best, best)).toBe('');
   });
 
@@ -636,4 +654,588 @@ it('reads quoted decimal-comma fares without multiplying them by one hundred', (
   expect(() => parseFinderCsv(`${HEAD}\n${FARO.replace(',19.0,', ',"1,234",')}`)).toThrow(
     /Out £pp is invalid or ambiguous/,
   );
+});
+
+// ---- The same search, as a file and as a copied table ----
+
+it('reads equivalent Finder file and clipboard rows without shifting columns', () => {
+  const file = readFileSync('tests/fixtures/reliability/finder-results.csv', 'utf8');
+  const g = (a: string, b: string, d: string) =>
+    `https://www.google.com/travel/flights?q=Flights%20from%20${a}%20to%20${b}%20on%20${d}%20one%20way&hl=en-GB&gl=GB&curr=GBP`;
+  // Written out by hand from the fixture, column by column.
+  const cells = [
+    [
+      'Testhaven',
+      'Portugal',
+      '2027-03-12',
+      '2027-03-13',
+      'Fri→Sat · 1 night',
+      '4.99',
+      '96.0',
+      '34.0',
+      'OK',
+      '19.2',
+      '31h15',
+      'FAO 19h',
+      'Hotel ×1',
+      '1',
+      'LTN→FAO 09:25→12:15',
+      'Example Air 5767',
+      '15.5',
+      'FAO→LTN 19:30→22:20',
+      'Sample Jet 2412',
+      '18.5',
+      g('LTN', 'FAO', '2027-03-12'),
+      g('FAO', 'LTN', '2027-03-13'),
+      '2026-11-18 00:46',
+      '',
+    ],
+    [
+      'Examplia',
+      'Italy',
+      '2027-03-12',
+      '2027-03-13',
+      'Fri→Sat · 1 night',
+      '6.96',
+      '69.0',
+      '35.01',
+      'OVER +£3',
+      '9.9',
+      '17h45',
+      'MXP 10h',
+      'Airport sleep (~5h50)',
+      '0',
+      'LGW→MXP 21:15→00:10+1',
+      'Sample Jet 8305',
+      '22.0',
+      'MXP→STN 17:55→19:00',
+      'Example Air 8317',
+      '13.0',
+      g('LGW', 'MXP', '2027-03-12'),
+      g('MXP', 'STN', '2027-03-13'),
+      '2026-11-18 00:46',
+      'lands MXP, returns from MXP',
+    ],
+    [
+      'Port Sample',
+      'Morocco',
+      '2027-03-12',
+      '2027-03-13',
+      'Fri→Sat · 2 cities',
+      '8.7',
+      '1164.5',
+      '78.0',
+      'OK',
+      '18.9',
+      '22h00',
+      'TNG 10h + BCN* 8h',
+      '4 · back via BCN, night at the destination',
+      '1',
+      'STN→TNG 06:25→09:30',
+      'Sample Region 1377',
+      '26.0',
+      'TNG→BCN→LHR 07:30→20:05 (via BCN 8h25)',
+      'Vueling 8515 + Vueling 7642',
+      '52.0',
+      g('STN', 'TNG', '2027-03-12'),
+      g('TNG', 'LHR', '2027-03-13'),
+      '2026-11-17 04:54',
+      '* = stopover city on a "long" layover,\none ticket, connection protected',
+    ],
+  ];
+  const head = file.split('\n')[0].split(',');
+  expect(head).toHaveLength(24);
+  const expected = [
+    {
+      city: 'Testhaven',
+      country: 'Portugal',
+      status: 'OK',
+      notes: undefined,
+      outDate: '2027-03-12',
+      backDate: '2027-03-13',
+      outRoute: ['LTN', 'FAO'],
+      backRoute: ['FAO', 'LTN'],
+      outDep: '09:25',
+      outArr: '12:15',
+      backDep: '19:30',
+      backArr: '22:20',
+      outArrDay: undefined,
+      outFlights: 'Example Air 5767',
+      backFlights: 'Sample Jet 2412',
+      outFarePP: 15.5,
+      backFarePP: 18.5,
+      finderFarePP: 34,
+      finderPP: 96,
+      usableH: 19.2,
+      groundH: 31.25,
+      cities: 'FAO 19h',
+      overnight: 'Hotel ×1',
+      paidNights: 1,
+      scenario: undefined,
+      checked: '2026-11-18 00:46',
+      outLink: cells[0][20],
+      backLink: cells[0][21],
+    },
+    {
+      city: 'Examplia',
+      country: 'Italy',
+      status: 'OVER +£3',
+      notes: 'lands MXP, returns from MXP',
+      outDate: '2027-03-12',
+      backDate: '2027-03-13',
+      outRoute: ['LGW', 'MXP'],
+      backRoute: ['MXP', 'STN'],
+      outDep: '21:15',
+      outArr: '00:10',
+      backDep: '17:55',
+      backArr: '19:00',
+      outArrDay: 1,
+      outFlights: 'Sample Jet 8305',
+      backFlights: 'Example Air 8317',
+      outFarePP: 22,
+      backFarePP: 13,
+      finderFarePP: 35.01,
+      finderPP: 69,
+      usableH: 9.9,
+      groundH: 17.75,
+      cities: 'MXP 10h',
+      overnight: 'Airport sleep (~5h50)',
+      paidNights: 0,
+      scenario: undefined,
+      checked: '2026-11-18 00:46',
+      outLink: cells[1][20],
+      backLink: cells[1][21],
+    },
+    {
+      city: 'Port Sample',
+      country: 'Morocco',
+      status: 'OK',
+      notes: cells[2][23],
+      outDate: '2027-03-12',
+      backDate: '2027-03-13',
+      outRoute: ['STN', 'TNG'],
+      backRoute: ['TNG', 'BCN', 'LHR'],
+      outDep: '06:25',
+      outArr: '09:30',
+      backDep: '07:30',
+      backArr: '20:05',
+      outArrDay: undefined,
+      outFlights: 'Sample Region 1377',
+      backFlights: 'Vueling 8515 + Vueling 7642',
+      outFarePP: 26,
+      backFarePP: 52,
+      finderFarePP: 78,
+      finderPP: 1164.5,
+      usableH: 18.9,
+      groundH: 22,
+      cities: 'TNG 10h + BCN* 8h',
+      overnight: '4 · back via BCN, night at the destination',
+      paidNights: 1,
+      scenario: 4,
+      checked: '2026-11-17 04:54',
+      outLink: cells[2][20],
+      backLink: cells[2][21],
+    },
+  ];
+  const fields = (text: string) =>
+    parseFinderCsv(text).rows.map(
+      ({ city, country, status, notes, option: { id: _id, ...o } }) => ({
+        scenario: undefined,
+        outArrDay: undefined,
+        ...o,
+        city,
+        country,
+        status,
+        notes,
+      }),
+    );
+
+  // The saved file, as it is and as Windows and Excel re-save it.
+  expect(fields(file)).toEqual(expected);
+  expect(fields(`\ufeff${file.replace(/\n/g, '\r\n')}`)).toEqual(
+    // A line break inside a cell is the one thing a CRLF save can't keep apart.
+    expected,
+  );
+
+  // Copied out of a notebook with pandas (to_clipboard): tabs, quoted where it
+  // has to be, a row number under a blank heading.
+  const q = (c: string) => (/["\t\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
+  const tsv = (rows: string[][]) => rows.map((r) => r.map(q).join('\t')).join('\n');
+  const numbered = cells.map((r, i) => [String(i + 1), ...r]);
+  expect(fields(tsv([['', ...head], ...numbered]))).toEqual(expected);
+  // Selected and copied on screen: the browser drops the blank heading and
+  // quotes nothing, so every row is one cell wider than the header, a note may
+  // start with or contain a quotation mark, and nothing shows as NaN.
+  const onScreen = cells.map((r, i) => [
+    String(i + 1),
+    ...r.map((c) => c.replace('\n', '\\n') || 'NaN'),
+  ]);
+  const copied = `\n${[head, ...onScreen].map((r) => r.join('\t')).join('\n')}\n3 rows × 24 columns`;
+  expect(fields(copied)).toEqual(
+    expected.map((e) => ({ ...e, notes: e.notes?.replace('\n', '\\n') })),
+  );
+  // Copied from a spreadsheet: no row number, trailing blank cells trimmed.
+  expect(fields(tsv([head, ...cells.map((r) => (r[23] ? r : r.slice(0, 23)))]))).toEqual(expected);
+
+  // ---- Refused rather than guessed at ----
+  const refuse = (text: string, why: RegExp) => {
+    expect(() => parseFinderCsv(text)).toThrow(OptionParseError);
+    expect(() => parseFinderCsv(text)).toThrow(why);
+  };
+  // No header; the finder's on-screen summary; columns the notebook hid.
+  refuse(tsv(cells), /does not look like/);
+  refuse(
+    '#\tDestination\tWhen\t£/h\tTrue £pp\tFare £pp\n1\tTesthaven\tFri\t5\t96\t34',
+    /does not look like/,
+  );
+  const hidden = (r: string[], gap: string) => [...r.slice(0, 10), gap, ...r.slice(14)];
+  refuse(tsv([hidden(head, '...'), ...cells.map((r) => hidden(r, '...'))]), /left columns out/);
+  // Two columns of one name; rows that do not line up; a quote left open.
+  refuse(
+    tsv([head.map((h) => (h === 'Back £pp' ? 'Out £pp' : h)), ...cells]),
+    /two columns called “Out £pp”/,
+  );
+  refuse(tsv([head, cells[0], [...cells[1], 'extra']]), /not all as wide/);
+  refuse(tsv([head, numbered[0], cells[1]]), /not all as wide/);
+  refuse(tsv([head, [...cells[0], 'x', 'y']]), /not line up|not all as wide/);
+  // A row number, with the tail of the row cut off: as wide as the header, but shifted.
+  refuse(tsv([head, numbered[0].slice(0, 24)]), /does not line up/);
+  refuse(`${head.join(',')}\n"${cells[0][0]},${cells[0].slice(1).join(',')}`, /never closed/);
+  // The other tables a search saves, pasted the same way.
+  refuse(
+    'City\tCountry\tOut date\tBack date\tTrip\tFrom £pp\tTrip £pp\tFits\tDetails\nTesthaven\tPortugal\t2027-03-12\t2027-03-13\tFri\t50.0\t50.0\tTrue\tfound',
+    /price map/,
+  );
+  refuse(
+    tsv([head.filter((h) => h !== 'Back'), ...cells.map((r) => r.filter((_, i) => i !== 17))]),
+    /no “Back” column/,
+  );
+  // A date a spreadsheet rewrote, and money that could be two amounts.
+  const edit = (i: number, v: string) => tsv([head, cells[0].map((c, n) => (n === i ? v : c))]);
+  refuse(edit(2, '12/03/2027'), /not a date this can read/);
+  refuse(edit(16, '1,234'), /Out £pp is invalid or ambiguous/);
+  refuse(edit(7, '3 4'), /Fare £pp is invalid or ambiguous/);
+  refuse(edit(19, '-18.5'), /Back £pp is invalid or ambiguous/);
+  // …and money a spreadsheet only dressed up.
+  expect(parseFinderCsv(edit(16, '£15,50')).rows[0].option.outFarePP).toBe(15.5);
+  expect(parseFinderCsv(edit(6, '1,164.50')).rows[0].option.finderPP).toBe(1164.5);
+  // Hours with a decimal comma are never read by throwing the comma away.
+  expect(parseFinderCsv(edit(9, '19,2')).rows[0].option.usableH).toBe(19.2);
+  // Blank is unknown, and nothing is nothing.
+  expect(parseFinderCsv(edit(16, '')).rows[0].option.outFarePP).toBeUndefined();
+  expect(parseFinderCsv(edit(16, '0')).rows[0].option.outFarePP).toBe(0);
+});
+
+// ---- A fare is a quote; an estimate is arithmetic on top of one ----
+
+it('ranks complete quoted fares independently of accommodation and transfers', () => {
+  const NOW = Date.parse('2027-01-20T12:00:00Z');
+  const opt = (id: string, over: Partial<TripOption> = {}): TripOption => ({
+    id,
+    outDate: '2027-03-12',
+    backDate: '2027-03-13',
+    outRoute: ['STN', 'FAO'],
+    backRoute: ['FAO', 'STN'],
+    outDep: '09:00',
+    ...over,
+  });
+  const price = (o: TripOption, f = facts()) => priceOption(o, f, 'Faro', NOW);
+  const manual = (id: string, over: Partial<TripOption> = {}) =>
+    opt(id, { source: 'manual', ...over });
+
+  // Where you sleep is undecided, so there is no estimate. The fare is £34.
+  const undecided = price(manual('u', { outFarePP: 15.5, backFarePP: 18.5 }));
+  expect([undecided.farePP, undecided.partFarePP, undecided.totalPP]).toEqual([34, null, null]);
+  expect(undecided.unknown).toHaveLength(1);
+
+  // A leg nobody has priced is unknown; a leg priced at £0 is free.
+  const lone = price(manual('l', { outFarePP: 15.5, paidNights: 0, overnight: 'Airport sleep' }));
+  expect([lone.farePP, lone.partFarePP, lone.totalPP]).toEqual([null, 15.5, null]);
+  const free = price(
+    manual('f', { outFarePP: 0, backFarePP: 18.5, paidNights: 0, overnight: 'Airport sleep' }),
+  );
+  expect([free.farePP, free.partFarePP]).toEqual([18.5, null]);
+  // 18.50 + STN £9.50 twice + £12 in Faro + £3 eSIM and £6 for a bag between two.
+  expect(free.totalPP).toBe(54);
+  expect(price(manual('n')).farePP).toBeNull();
+
+  // The search totalled its fare before rounding its legs: its figure stands,
+  // until the flights or the prices are no longer the ones it found.
+  const found = opt('r', { outFarePP: 22, backFarePP: 13, finderFarePP: 35.01, finderPP: 69 });
+  expect(price(found).farePP).toBe(35.01);
+  for (const change of [{ backFarePP: 14 }, { outDep: '10:00' }, { outDate: '2027-03-11' }])
+    expect(invalidateOptionEstimates({ ...found, ...change }, found).finderFarePP).toBeUndefined();
+  expect(invalidateOptionEstimates({ ...found, note: 'aisle' }, found).finderFarePP).toBe(35.01);
+  expect(price({ ...found, outFarePP: undefined }).farePP).toBe(35.01);
+
+  // Hand-worked, for two people: A is £34 of fares, and £19 of Stansted, £12 in
+  // Faro, £30 of hotel and £1.50 of eSIM on top: £96.50. B is £52 of fares in a
+  // search total of £78. The cheaper fare is the dearer trip.
+  const a = manual('a', { outFarePP: 15.5, backFarePP: 18.5, paidNights: 1 });
+  const b = opt('b', {
+    outDate: '2027-03-13',
+    backDate: '2027-03-13',
+    outFarePP: 22,
+    backFarePP: 30,
+    finderFarePP: 52,
+    finderPP: 78,
+    usableH: 10,
+  });
+  const pair = [price(b), price(a)];
+  expect(pair.map((r) => [r.option.id, r.farePP, r.totalPP, r.basis])).toEqual([
+    ['b', 52, 78, 'finder'],
+    ['a', 34, 96.5, 'parts'],
+  ]);
+  expect(sortPriced(pair, 'fare').map((r) => r.option.id)).toEqual(['a', 'b']);
+  expect(sortPriced(pair, 'cost').map((r) => r.option.id)).toEqual(['b', 'a']);
+  expect(explainReversal(pair)).toBe(
+    "Fri 12 – Sat 13 Mar has the lower fare (£34 against £52) and Sat 13 Mar the lower estimate (£78 against £96.50). Beyond the fare, the first adds £62.50 each (transfers £31, nights £30, allowances £1.50) and the second £26 (the search's own allowances £26).",
+  );
+  expect(explainReversal([price(a)])).toBe('');
+  // A second pair the other way about: cheaper on both counts needs no words.
+  expect(
+    explainReversal([price({ ...b, outFarePP: 10, backFarePP: 10, finderFarePP: 20 }), price(a)]),
+  ).toBe('');
+  // Your own history moves the estimate and never the fare.
+  const history = facts({
+    ukTransfer: { STN: { perPerson: 20, samples: 3, low: 18, high: 22, latest: '2026-10-04' } },
+    hotelNight: { perPerson: 90, samples: 2, low: 80, high: 100 },
+  });
+  const dear = price(a, history);
+  expect([dear.farePP, dear.totalPP]).toEqual([34, 132.5]); // 34 + 40 + 12 + 45 + 1.50
+  expect(dear.adjustments.find((x) => x.label === 'STN transfer out')).toMatchObject({
+    source: 'history',
+    basis: '£20 each, the middle of 3 past journeys (£18–£22), latest Oct 2026',
+  });
+
+  // In the list: incomplete and blocked never lead, ties are ties, old quotes
+  // keep their figure and their age, and dates that have gone are set aside.
+  const view = (options: TripOption[], by: 'fare' | 'cost' | 'daylight', f = facts()) =>
+    viewOpportunity({ id: 'o', city: 'Faro', options, createdAt: 1 }, f, by, NOW);
+  const list = view(
+    [
+      a,
+      b,
+      manual('lone', { outFarePP: 1 }),
+      manual('blocked', { outFarePP: 1, backFarePP: 1, groundH: 0, paidNights: 0 }),
+      manual('tie', {
+        outDate: '2027-03-19',
+        backDate: '2027-03-20',
+        outFarePP: 16,
+        backFarePP: 18,
+        checked: '2027-01-01 09:00',
+      }),
+      manual('undated', { outDate: '', backDate: '', outFarePP: 20, backFarePP: 20 }),
+      manual('gone', {
+        outDate: '2027-01-08',
+        backDate: '2027-01-09',
+        outFarePP: 2,
+        backFarePP: 3,
+      }),
+    ],
+    'fare',
+  );
+  expect(list.rows.map((r) => r.option.id)).toEqual([
+    'a',
+    'tie',
+    'undated',
+    'b',
+    'lone',
+    'blocked',
+  ]);
+  expect([list.best?.option.id, list.leaders]).toEqual(['a', ['a', 'tie']]);
+  expect(list.rows[1].fareAgeDays).toBe(19);
+  expect(list.past.map((r) => [r.option.id, r.farePP])).toEqual([['gone', 5]]);
+  expect(view([manual('undated', { outDate: '', backDate: '' })], 'fare').rows).toHaveLength(1);
+
+  // Figures for different parties are not ranked against each other at all…
+  const three = { ...b, finderAssumptions: { travellers: 3 } };
+  for (const by of ['fare', 'cost'] as const) {
+    const mixed = view([a, three], by);
+    expect([mixed.best, mixed.leaders, mixed.reversal]).toEqual([null, [], '']);
+    expect(mixed.rows.map((r) => r.party).sort()).toEqual([2, 3]);
+  }
+  expect(view([a, three], 'daylight').best?.option.id).toBe('b');
+  // …and what two paid for a room is not what three would.
+  const threeNights = manual('t', {
+    outFarePP: 10,
+    backFarePP: 10,
+    paidNights: 1,
+    finderAssumptions: { travellers: 3 },
+  });
+  expect(price(threeNights, history).adjustments.find((x) => x.kind === 'nights')).toMatchObject({
+    source: 'allowance',
+    deltaPP: 20,
+  });
+
+  // ---- What the history is made of: like with like, and only what was priced ----
+  const trip = (id: string, over: Partial<Trip> = {}): Trip => ({
+    id,
+    name: '',
+    type: 'weekend',
+    startDate: '',
+    endDate: '',
+    partySize: 2,
+    returnFlightAt: '',
+    accommodation: true,
+    status: 'done',
+    planText: '',
+    order: 0,
+    createdAt: 1,
+    updatedAt: 1,
+    outbound: { hub: 'STN' },
+    homeward: { hub: 'LGW' },
+    ...over,
+  });
+  const city = (tripId: string, over: Partial<City> = {}): City => ({
+    id: `${tripId}-c`,
+    tripId,
+    name: 'Valencia',
+    currency: 'EUR',
+    order: 0,
+    arrival: '2026-05-01T10:00',
+    departure: '2026-05-02T18:00',
+    sleep: 'hotel',
+    ...over,
+  });
+  let n = 0;
+  const paid = (tripId: string, over: Partial<Expense> = {}): Expense => ({
+    id: `x${(n += 1)}`,
+    tripId,
+    cityId: `${tripId}-c`,
+    date: '2026-05-01',
+    destination: 'Valencia',
+    category: 'Transportation',
+    subcategory: 'Airport Transfer (Abroad)',
+    description: 'Airport bus',
+    paymentMethod: 'Card Payment',
+    amountGBP: 10,
+    amountLocal: 0,
+    notes: '',
+    currency: 'GBP',
+    fxRate: null,
+    skeleton: false,
+    order: n,
+    createdAt: n,
+    ...over,
+  });
+  const uk = (tripId: string, over: Partial<Expense> = {}) =>
+    paid(tripId, {
+      cityId: null,
+      subcategory: 'Airport Transfer (UK)',
+      description: 'Airport transfer (UK) — outbound',
+      need: 'transfer-uk:out',
+      amountGBP: 20,
+      ...over,
+    });
+  const pending = { fxPending: true, amountGBP: 0, amountLocal: 30, currency: 'EUR' };
+  const ukFacts = ukTransferByAirport(
+    [trip('t1'), trip('t2', { partySize: 1 })],
+    [
+      uk('t1'), // £10 each to Stansted
+      uk('t1', {
+        description: 'Airport transfer (UK) (Return)',
+        amountGBP: 48,
+        date: '2026-09-09',
+      }), // £12 each way
+      uk('t1', {
+        description: 'Airport transfer (UK) — return',
+        need: 'transfer-uk:back',
+        amountGBP: 30,
+      }), // home, from Gatwick
+      uk('t2', { amountGBP: 14 }), // one person: £14
+      uk('t1', pending),
+      uk('t1', { skeleton: true, amountGBP: 500 }),
+    ],
+  );
+  expect(ukFacts.STN).toEqual({
+    perPerson: 12,
+    samples: 3,
+    low: 10,
+    high: 14,
+    latest: '2026-09-09',
+  });
+  expect(ukFacts.LGW).toEqual({
+    perPerson: 15,
+    samples: 1,
+    low: 15,
+    high: 15,
+    latest: '2026-05-01',
+  });
+
+  const hotel = (tripId: string, over: Partial<Expense> = {}) =>
+    paid(tripId, { category: 'Accommodation', subcategory: 'Hotel', amountGBP: 60, ...over });
+  const nightTrips = [trip('h1'), trip('h2'), trip('h3', { partySize: 1 }), trip('h4')];
+  const nightLegs = [
+    city('h1'),
+    city('h2', { departure: '2026-05-03T18:00' }),
+    city('h3'),
+    city('h4', { departure: '2026-05-03T18:00' }),
+  ];
+  const nightRows = [
+    hotel('h1'), // £60 for the one night
+    hotel('h2', { amountGBP: 100 }), // two nights: £50
+    hotel('h3', { amountGBP: 35 }), // one person's room
+    hotel('h4', { amountGBP: 40 }),
+    hotel('h4', pending), // its other night has no price yet
+    hotel('h1', { skeleton: true, amountGBP: 999 }),
+  ];
+  expect(hotelNightCost(nightTrips, nightLegs, nightRows, 2)).toMatchObject({
+    perPerson: 55,
+    samples: 2,
+    low: 50,
+    high: 60,
+  });
+  expect(hotelNightCost(nightTrips, nightLegs, nightRows, 1)).toMatchObject({
+    perPerson: 35,
+    samples: 1,
+  });
+
+  // Both directions of a visit, or not a sample; a stamped single is one way.
+  const visit = (id: string, rows: Expense[], leg: Partial<City> = {}) =>
+    destTransferByCity([trip(id)], [city(id, leg)], rows, [])['valencia|EUR'];
+  expect(visit('v1', [paid('v1'), paid('v1', { amountGBP: 6 })])).toMatchObject({
+    perPerson: 8,
+    samples: 1,
+  });
+  expect(visit('v2', [paid('v2'), paid('v2', pending)])).toBeUndefined();
+  expect(visit('v3', [paid('v3', { need: 'transfer-in:v3-c' })])).toBeUndefined();
+  expect(
+    visit('v3', [paid('v3', { need: 'transfer-in:v3-c' })], {
+      exit: { coveredBy: 'transfer-in:v3-c' },
+    }),
+  ).toMatchObject({ perPerson: 5 });
+  expect(visit('v4', [paid('v4', { skeleton: true })])).toBeUndefined();
+  expect(
+    transitRows([trip('v2')], [city('v2')], [paid('v2'), paid('v2', pending)])[0].costPP,
+  ).toBeNull();
+
+  // One name, two places: which was meant takes the country, and without it
+  // neither is used.
+  const both = destTransferByCity(
+    [trip('s1'), trip('s2')],
+    [city('s1'), city('s2', { currency: 'USD' })],
+    [paid('s1'), paid('s2', { amountGBP: 40 })],
+    [],
+  );
+  expect(Object.keys(both).sort()).toEqual(['valencia|EUR', 'valencia|USD']);
+  const valencia = (country?: string): PricedOption =>
+    priceOption(
+      manual('v', {
+        outRoute: [],
+        backRoute: [],
+        outFarePP: 1,
+        backFarePP: 1,
+        paidNights: 0,
+        overnight: 'Airport sleep',
+      }),
+      facts({ destTransfer: both }),
+      'Valencia',
+      NOW,
+      country,
+    );
+  const inCity = (r: PricedOption) =>
+    r.adjustments.find((x) => x.label === 'transfer in Valencia')!;
+  expect(inCity(valencia('Spain'))).toMatchObject({ source: 'history', deltaPP: 5 });
+  expect(inCity(valencia()).source).toBe('allowance');
 });

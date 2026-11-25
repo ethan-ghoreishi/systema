@@ -1,6 +1,6 @@
 import { db } from './db';
 import type { ConflictRecord } from './nas.svelte';
-import { CONFLICT } from './sync';
+import { CONFLICT, same } from './sync';
 import { recomputeTripDerived } from './trips';
 
 /**
@@ -38,6 +38,14 @@ const FIELD_LABELS: Record<string, string> = {
   currency: 'Currency',
   amountGBP: 'Amount (£)',
   amountLocal: 'Amount (local)',
+  fxRate: 'Exchange rate',
+  fxDate: 'Rate date',
+  fxPending: 'Awaiting a rate',
+  gbpManual: '£ typed by hand',
+  cityId: 'City',
+  lat: 'Latitude',
+  lng: 'Longitude',
+  visitedAt: 'Visit time',
   description: 'Description',
   category: 'Category',
   subcategory: 'Subcategory',
@@ -77,11 +85,40 @@ export function showValue(v: unknown): string {
   return String(v);
 }
 
-/** Put the other device's values back in place, then drop the conflict. */
+/** The record moved on after this was recorded, so neither version can simply be put in place. */
+export class StaleConflictError extends Error {}
+
+/**
+ * Put the other device's values back in place, then drop the conflict.
+ *
+ * Only over the values this conflict says are there. A list like this can sit
+ * unread for a week: an edit made since is newer than either version, and a
+ * record deleted since is not one to bring half of back. Both are refused with
+ * the conflict kept, so nothing is lost by tapping twice or too late.
+ */
 export async function useOtherVersion(c: Conflict): Promise<void> {
-  const patch = Object.fromEntries(Object.entries(c.fields).map(([f, v]) => [f, v.other]));
   await db.transaction('rw', [db.table(c.table), db.kv], async () => {
-    if (c.table !== 'kv') await db.table(c.table).update(c.recordId, patch);
+    // Already resolved here, or by another device's sync.
+    if (!(await db.kv.get(c.key))) return;
+    if (c.table !== 'kv') {
+      const row = (await db.table(c.table).get(c.recordId)) as Record<string, unknown> | undefined;
+      if (!row)
+        throw new StaleConflictError(
+          'This was deleted after the two versions were recorded, so there is nothing to put the other one into. Copy what you want from it, then keep things as they are.',
+        );
+      const moved = Object.entries(c.fields).filter(([f, v]) => !same(row[f], v.kept));
+      // Put back already, by a tap whose answer never arrived: nothing to do but close it.
+      if (moved.length && !Object.entries(c.fields).every(([f, v]) => same(row[f], v.other)))
+        throw new StaleConflictError(
+          `${moved.map(([f]) => fieldLabel(f)).join(', ')} changed again after the two versions were recorded. What is there now is newer than either, so it stays: copy what you want from the other version, then keep the one in place.`,
+        );
+      await db
+        .table(c.table)
+        .update(
+          c.recordId,
+          Object.fromEntries(Object.entries(c.fields).map(([f, v]) => [f, v.other])),
+        );
+    }
     await db.kv.delete(c.key);
   });
   if (c.table === 'cities' && c.tripId) await recomputeTripDerived(c.tripId);

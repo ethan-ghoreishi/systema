@@ -180,6 +180,13 @@
       {cities}
       expense={captureExpense}
       onClose={() => (captureOpen = false)}
+      onBooking={(key) => {
+        const all = tripNeeds(trip, cities, expenses, $stopsQ ?? []);
+        const need =
+          all.find((n) => n.paymentId === captureExpense?.id) ?? all.find((n) => n.key === key);
+        captureOpen = false;
+        if (need?.book) booking = need;
+      }}
     />
   {/key}
 {/if}

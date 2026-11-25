@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { liveQuery } from 'dexie';
+  import { db } from '../lib/db';
   import {
     FINDER_DEST_TRANSFER_PP,
     FINDER_HOTEL_PER_NIGHT,
@@ -12,12 +14,13 @@
     type FinderAssumptions,
     type ParsedRow,
   } from '../lib/options';
-  import { addFinderRows } from '../lib/opportunities';
+  import { addFinderRows, listedOption } from '../lib/opportunities';
   import { DEFAULT_PARTY_SIZE } from '../lib/trips';
 
   /**
    * Taking a search straight from the Cheap-Trip Finder: pick the files the
-   * search saved, or paste the table. Nothing is retyped, and nothing is
+   * search saved, or paste the table (from the file, the notebook or a
+   * spreadsheet: which it is never has to be said). Nothing is retyped, and nothing is
    * imported without being chosen — a whole search is a hundred rows, and a
    * hundred destinations under consideration is a backlog, not a decision.
    *
@@ -37,10 +40,24 @@
   let skipped = $state(0);
   let assumptions = $state<FinderAssumptions | null>(null);
   let picked = $state<string[]>([]);
+  /** The settings file came, and could not be read. */
+  let badConfig = $state(false);
+  const oppsQ = liveQuery(() => db.opportunities.toArray());
   onMount(() => dialogEl.showModal());
 
   // Small searches are all worth a look; a big one starts with nothing ticked.
   const AUTO_PICK_MAX = 8;
+
+  // Every attempt starts clean: settings from a search tried a moment ago must
+  // never price the next one.
+  function reset() {
+    error = '';
+    parsed = null;
+    skipped = 0;
+    picked = [];
+    assumptions = null;
+    badConfig = false;
+  }
 
   function read(source: string) {
     error = '';
@@ -58,8 +75,10 @@
   async function pickFiles(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const files = [...(input.files ?? [])];
-    const config = files.find((f) => /\.json$/i.test(f.name));
-    if (config) assumptions = parseFinderConfig(await config.text());
+    input.value = '';
+    if (!files.length) return;
+    reset();
+    const configs = files.filter((f) => /\.json$/i.test(f.name));
     // A search saves its results, its price map and its settings side by side,
     // and picking all three is the obvious thing to do. The results are
     // whichever table reads as trips, so each is tried rather than trusting the
@@ -70,14 +89,34 @@
         (a, b) =>
           Number(/_price_map\.csv$/i.test(a.name)) - Number(/_price_map\.csv$/i.test(b.name)),
       );
-    error = '';
+    let from = '';
     for (const f of tables) {
-      text = await f.text();
-      read(text);
+      const source = await f.text();
+      read(source);
+      from = f.name;
       if (parsed) break;
     }
+    // The settings beside this table, by name; a single one picked with it
+    // otherwise. Two searches' settings are not mixed.
+    const stem = from.replace(/\.csv$/i, '').toLowerCase();
+    const config =
+      configs.find((f) => f.name.toLowerCase() === `${stem}.config.json`) ??
+      (configs.length === 1 &&
+      tables.length < 2 + Number(tables.some((t) => /_price_map\.csv$/i.test(t.name)))
+        ? configs[0]
+        : undefined);
+    if (config && parsed) {
+      assumptions = parseFinderConfig(await config.text());
+      badConfig = !assumptions;
+    }
     if (!tables.length) error = 'That is the search’s settings on its own. Pick its .csv as well.';
-    input.value = '';
+  }
+
+  function readPasted() {
+    const source = text;
+    reset();
+    text = source;
+    read(source);
   }
 
   function toggle(id: string) {
@@ -88,6 +127,15 @@
   const cityCount = $derived(
     new Set(chosen.map((r) => `${r.city.toLowerCase()}|${r.country?.toLowerCase() ?? ''}`)).size,
   );
+
+  const fareOf = (o: ParsedRow['option']) => {
+    const fare =
+      o.finderFarePP ??
+      (o.outFarePP != null && o.backFarePP != null
+        ? Math.round((o.outFarePP + o.backFarePP) * 100) / 100
+        : null);
+    return fare == null ? 'fare incomplete' : `fare ${pounds(fare)} each`;
+  };
 
   const priced = $derived({
     travellers: assumptions?.travellers ?? DEFAULT_PARTY_SIZE,
@@ -162,16 +210,16 @@
         <details class="opt-work">
           <summary class="section-title">Or paste the table</summary>
           <p class="hint">
-            Header row and all — the line starting <code>City,Country,Out date…</code>. A pasted
-            table brings no settings with it, so the usual allowances are used.
+            Header row and all, from the saved file, the notebook or a spreadsheet. A pasted table
+            brings no settings with it, so the usual allowances are used.
           </p>
           <textarea
             class="field plan-textarea"
             aria-label="Finder table"
-            placeholder="City,Country,Out date,Back date,…"
+            placeholder="City, Country, Out date, Back date, …"
             bind:value={text}
             oninput={() => (error = '')}></textarea>
-          <button class="btn btn--ghost" onclick={() => read(text)} disabled={!text.trim()}
+          <button class="btn btn--ghost" onclick={readPasted} disabled={!text.trim()}
             >Read the table</button
           >
         </details>
@@ -193,7 +241,9 @@
               priced.hotel,
             )} a hotel night — the search's own settings.
           {:else}
-            No settings file came with this, so these read as priced for {priced.travellers}
+            {badConfig
+              ? 'The settings file picked with this could not be read'
+              : 'No settings file came with this'}, so these read as priced for {priced.travellers}
             travellers, {pounds(priced.dest)} a transfer and {pounds(priced.hotel)} a hotel night. Pick
             the search's <code>.config.json</code> too if its run differed.
           {/if}
@@ -211,26 +261,28 @@
               <span class="finder-main">
                 <span class="finder-city"
                   >{row.city}{#if row.country}<small>, {row.country}</small>{/if}
-                  <span class="finder-price"
-                    >{#if o.finderPP != null}{pounds(Math.round(o.finderPP))} each{:else}fare only{/if}</span
-                  ></span
+                  <span class="finder-price">{fareOf(o)}</span></span
                 >
                 <span class="finder-meta">{optionDates(o)}</span>
                 <span class="finder-meta">Out {optionLeg(o, 'out')}</span>
                 <span class="finder-meta">Back {optionLeg(o, 'back')}</span>
                 <span class="finder-meta">
-                  {#if o.usableH != null}{o.usableH} h daylight{/if}
+                  {#if o.finderPP != null}search estimate {pounds(Math.round(o.finderPP))} each ·
+                  {/if}
+                  {#if o.usableH != null}{o.usableH} h between 08:00 and 20:00{/if}
                   {#if o.groundH != null}· {o.groundH} h on the ground{/if}
                   {#if o.overnight}· {o.overnight}{/if}
                   {#if row.status && row.status !== 'OK'}· {row.status}{/if}
                 </span>
+                {#if listedOption($oppsQ ?? [], row)}
+                  <span class="finder-meta">Already listed: adding it refreshes that one.</span>
+                {/if}
               </span>
             </label>
           {/each}
         </div>
         <div class="cluster">
-          <button class="btn btn--ghost btn--sm" onclick={() => (parsed = null)}>Start again</button
-          >
+          <button class="btn btn--ghost btn--sm" onclick={reset}>Start again</button>
         </div>
       {/if}
     </div>
