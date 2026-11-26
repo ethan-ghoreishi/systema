@@ -354,7 +354,7 @@ if ($kind === 'data') {
     $release();
     reply(200, [
       'ok' => false,
-      'error' => 'this push leaves out ' . $dropped . ' original(s) the NAS lists. Update systema on this device, then sync again',
+      'error' => 'nothing was stored: this push leaves out ' . $dropped . ' original(s) the NAS lists. If this device runs an older systema, update it, then sync again',
     ]);
   }
   // Microseconds keep two devices pushing in the same second from overwriting

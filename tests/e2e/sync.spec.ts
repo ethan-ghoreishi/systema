@@ -1165,6 +1165,31 @@ test('sync status says what reached the NAS, and never “Backed up” with an o
   await expect(mac.locator('.home-notice')).toContainText('1 original not on this device');
 });
 
+test('a push the receiver refuses in its own words is a refusal, not a "may or may not"', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const { trip } = await seedTrip(phone);
+  await sync(phone);
+  await app(phone, (m, id) => m.updateTrip(id, { planText: 'Refused, still here' }), trip);
+  for (const refusal of [
+    { status: 200, error: 'nothing was stored: this push leaves out 1 original(s) the NAS lists' },
+    { status: 500, error: 'write failed' },
+  ]) {
+    nas.refuseData = refusal;
+    const out = await sync(phone);
+    expect(out.ok).toBe(false);
+    expect(out.message).not.toContain('may or may not');
+    expect(out.message).toContain('Nothing on the NAS was replaced');
+    await phone.evaluate(() => (location.hash = '/settings'));
+    await expect(phone.locator('.backup-state')).not.toContainText('Not confirmed');
+  }
+  nas.refuseData = null;
+  expect((await sync(phone)).message).toContain('your changes sent');
+  expect(nas.latest().trips[0].planText).toBe('Refused, still here');
+});
+
 // ---- Choosing between two versions, late or twice ----
 
 test('choosing the other version of a pin checks the whole pin, even on an older record', async ({

@@ -1,12 +1,6 @@
 import type { City, Expense, Moment, Stop, Trip } from './db';
 import { realExpenses, tripTotalGBP, categorySummary, type CategoryTotal } from './expenses';
-import {
-  knownStayNights,
-  tripDays,
-  tripDisplayName,
-  tripLegs,
-  tripStartIso,
-} from './trip-shape';
+import { knownStayNights, tripDays, tripDisplayName, tripLegs, tripStartIso } from './trip-shape';
 import { expenseCityId, isShared } from './expense-defaults';
 import { tripDepartures } from './readiness';
 

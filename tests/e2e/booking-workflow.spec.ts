@@ -1611,3 +1611,41 @@ test('the ride home stays on screen after landing until you are home, and a long
   await expect(page.getByRole('region', { name: 'Tickets and documents' })).toBeVisible();
   await expect(way).toHaveCount(0);
 });
+
+test('an expense chosen to pay for the flight home is refused if that flight changes before it is saved', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const { trip } = await page.evaluate(async () => {
+    const { createTrip, addCity } = await import('/src/lib/trips.ts');
+    const trip = await createTrip('custom');
+    await addCity(trip, 'Verona', 'EUR', { exit: { hub: 'VRN' } });
+    await addCity(trip, 'Tirana', 'ALL', { exit: { hub: 'TIA' } });
+    return { trip };
+  });
+  const paidFor = () =>
+    page.evaluate(async (trip) => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.expenses.where('tripId').equals(trip).toArray())
+        .filter((e) => e.amountGBP > 0)
+        .map((e) => [e.need, e.needLeg]);
+    }, trip);
+  await page.goto(`/#/trip/${trip}/expenses`);
+  const sheet = page.locator('dialog.modal[open]');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await sheet.getByRole('button', { name: 'GBP', exact: true }).click();
+  await sheet.getByLabel('Amount (GBP)').fill('60');
+  await sheet.getByRole('button', { name: 'Flight', exact: true }).first().click();
+  await sheet.locator('.more-details summary').click();
+  // Chosen while Tirana's is the flight home…
+  await sheet.getByLabel('Pays for').selectOption({ label: 'Ticket home' });
+  // …and Athens added after it, elsewhere, before this is saved.
+  await page.evaluate(async (trip) => {
+    const { addCity } = await import('/src/lib/trips.ts');
+    await addCity(trip, 'Athens', 'EUR', { exit: { hub: 'ATH' } });
+  }, trip);
+  await save(page);
+  await expect(sheet.getByRole('alert')).toContainText('That journey changed since it was chosen');
+  await expect(sheet.getByLabel('Amount (GBP)')).toHaveValue('60');
+  expect(await paidFor()).toEqual([]);
+});

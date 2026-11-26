@@ -89,6 +89,8 @@ function snapshot(): Backup {
           ticketBy: 'flight:outbound',
           ticketOnDay: false,
           link: 'https://example.test/hop',
+          // A day known before its clock time: new, carried unread there.
+          day: '2026-10-16',
         },
       },
     ],
@@ -225,6 +227,11 @@ function snapshot(): Backup {
         key: 'doc-link:d1-0000000:expense:e1',
         value: { docId: 'd1-0000000', tripId: 't1', kind: 'expense', ref: 'e1', at: 4 },
       },
+      // An older receipt taken off its own expense: a row the old build carries unread.
+      {
+        key: 'doc-link:r1-0000000:expense:e1',
+        value: { docId: 'r1-0000000', tripId: 't1', kind: 'expense', ref: 'e1', at: 5, off: true },
+      },
     ],
     photos: [],
     photosMeta: [
@@ -294,6 +301,7 @@ describe('mixed-version sync', () => {
       approachMin: 12,
       ticketBy: 'flight:outbound',
       link: 'https://example.test/hop',
+      day: '2026-10-16',
     });
     // …and the snapshot it would push is one this version accepts whole.
     expect(() =>

@@ -23,6 +23,8 @@ export class NasError extends Error {
     message: string,
     readonly kind: FailureKind,
     readonly status?: number,
+    /** The receiver itself said no, in its own words: nothing of the request was stored. */
+    readonly refused = false,
   ) {
     super(message);
   }

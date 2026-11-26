@@ -50,6 +50,8 @@ export class FakeNas {
   loseDataReply = false;
   /** Refuse every push as stale, however fresh it is. */
   alwaysStale = false;
+  /** Refuse data pushes in the receiver's own words, writing nothing (HTTP status, error). */
+  refuseData: { status: number; error: string } | null = null;
 
   handle = async (route: Route) => {
     if (this.unreachable) return route.abort('failed');
@@ -141,6 +143,8 @@ export class FakeNas {
       // is no longer the newest snapshot here is refused, so the newest one is
       // never missing another device's work.
       const parent = url.searchParams.get('parent') ?? '';
+      if (this.refuseData)
+        return json(this.refuseData.status, { ok: false, error: this.refuseData.error });
       if (this.alwaysStale) {
         this.staleRefusals += 1;
         return json(200, { ok: false, stale: true, error: 'a newer snapshot is already here' });
@@ -174,7 +178,7 @@ export class FakeNas {
         if (dropped.length)
           return json(200, {
             ok: false,
-            error: `this push leaves out ${dropped.length} original(s) the NAS lists. Update systema on this device, then sync again`,
+            error: `nothing was stored: this push leaves out ${dropped.length} original(s) the NAS lists. If this device runs an older systema, update it, then sync again`,
           });
       }
       if (this.advance) this.second += 1;

@@ -139,6 +139,9 @@
   );
   // Null while it is as it was: a save then leaves the stored link alone.
   let paysFor = $state<string | null>(null);
+  // The departure that choice was about: the same key can come to mean
+  // another flight (a city added after the last) before this is saved.
+  let paysForDeparture = $state<string | undefined>(undefined);
   const paysForNow = $derived(
     paysFor ??
       // The row itself says which ticket first: one key can be another departure's by now.
@@ -356,7 +359,7 @@
           ? {}
           : {
               need: paysFor,
-              needLeg: paysFor === 'flight:inbound' ? cities.at(-1)?.id : undefined,
+              needLeg: paysFor === 'flight:inbound' ? paysForDeparture : undefined,
             };
       const tables = [db.expenses, db.photos, db.kv, db.trips, db.cities, db.stops];
       await db.transaction('rw', tables, async () => {
@@ -364,7 +367,13 @@
         // One row per purchase: what it now pays for may already have one —
         // the row waiting for it (filled, never joined by a second), or a
         // payment entered meanwhile (refused: it is that one to edit).
-        const settled = paysFor ? await rowFor(paysFor) : undefined;
+        const chosen = paysFor ? await needNow(paysFor) : undefined;
+        if (paysFor && !chosen) throw new Error('That booking is no longer part of the trip');
+        if (paysFor && chosen?.need.departureKey !== paysForDeparture)
+          throw new Error(
+            'That journey changed since it was chosen. Choose what this pays for again',
+          );
+        const settled = chosen?.row;
         if (settled && settled.id !== expense?.id && isPayment(settled))
           throw new Error(
             `${needWords(paysFor!) || 'that booking'} already has a payment in Expenses — open that one to change it`,
@@ -410,16 +419,16 @@
     }
   }
 
-  /** The payment or waiting row a booking already has, read inside the save. */
-  async function rowFor(key: string): Promise<Expense | undefined> {
+  /** A booking as it stands, with the payment or waiting row it has; read inside the save. */
+  async function needNow(key: string) {
     const [t, legs, rows, stops] = await Promise.all([
       db.trips.get(trip.id),
       db.cities.where('tripId').equals(trip.id).toArray(),
       db.expenses.where('tripId').equals(trip.id).toArray(),
       db.stops.where('tripId').equals(trip.id).toArray(),
     ]);
-    const n = t && tripNeeds(t, legs, rows, stops).find((x) => x.key === key && x.book);
-    return n ? expenseForNeed(rows, n) : undefined;
+    const need = t && tripNeeds(t, legs, rows, stops).find((x) => x.key === key && x.book);
+    return need ? { need, row: expenseForNeed(rows, need) } : undefined;
   }
 
   // Anything on this sheet that is not what was opened: leaving for the
@@ -758,7 +767,10 @@
               id="pays-for"
               class="field"
               value={paysForNow}
-              onchange={(e) => (paysFor = (e.currentTarget as HTMLSelectElement).value)}
+              onchange={(e) => {
+                paysFor = (e.currentTarget as HTMLSelectElement).value;
+                paysForDeparture = payable.find((n) => n.key === paysFor)?.departureKey;
+              }}
             >
               <option value="">Nothing on Before you go</option>
               {#each payable as n (n.key)}<option value={n.key}>{n.label}</option>{/each}

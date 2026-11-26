@@ -593,6 +593,9 @@ class NasBackup {
         explain(failure, json?.error ?? `HTTP ${res.status}`, sent),
         failure,
         res.status,
+        // The receiver's own refusal: it checks before it writes. A page from
+        // a proxy in front of it says nothing about what reached it.
+        json?.ok === false,
       );
     return json;
   }
@@ -1175,7 +1178,9 @@ class NasBackup {
       // NAS may hold the snapshot. The next sync reads what is there and
       // carries on from it, so say what is known rather than either guess.
       unconfirmed =
-        sending && ['unreachable', 'offline', 'server', 'bad-response', 'other'].includes(kind);
+        sending &&
+        !(err instanceof NasError && err.refused) &&
+        ['unreachable', 'offline', 'server', 'bad-response', 'other'].includes(kind);
       this.lastError = msg;
       // Only what is known: what the NAS took before this, and that the
       // failure came after it.
