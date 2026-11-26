@@ -10,7 +10,7 @@ baseline:
   branch: main
 branch: change/20261125-make-trip-planning-tickets-and-travel-re-5f26
 worktree: /Users/Ehsan/workspace/active/systema-lanes/20261125-make-trip-planning-tickets-and-travel-re-5f26
-builder: claude
+builder: codex
 planHash: 2e4925dc63f81fbd8f2767cb6f2ffd1b3ac7292ed110d677ec72abffa1df1afa
 allowedPaths:
   - src/app.css
