@@ -24,6 +24,8 @@ import {
   explainReversal,
   flightLinkFacts,
   finderConfigTable,
+  finderConfigFor,
+  accommodationUndecided,
   type Facts,
   type PricedOption,
 } from '../../src/lib/options';
@@ -1338,5 +1340,107 @@ describe('Finder inputs that cannot be read two ways', () => {
     });
     expect(priceOption(o(0), facts(), 'Faro').party).toBe(facts().partySize);
     expect(priceOption(o(3), facts(), 'Faro').party).toBe(3);
+  });
+});
+
+describe('a partial option keeps each day it knows, and which way it goes', () => {
+  const back = (over: Partial<TripOption> = {}): TripOption => ({
+    id: 'r',
+    source: 'manual',
+    outDate: '',
+    backDate: '2027-03-14',
+    outRoute: [],
+    backRoute: ['VRN', 'STN'],
+    backDep: '19:00',
+    ...over,
+  });
+  const opp = (o: TripOption): Opportunity => ({
+    id: 'o',
+    city: 'Verona',
+    options: [o],
+    createdAt: 0,
+  });
+
+  it('shows a return-only option by its day, and lets it go past once that day has', () => {
+    expect(optionDates(back())).toBe('Back Sun 14 Mar, way out not set');
+    expect(optionDates(back({ backDate: '' }))).toBe('No date yet');
+    const before = Date.UTC(2027, 2, 13, 12);
+    const after = Date.UTC(2027, 2, 15, 12);
+    expect(isPast(opp(back()), false, before)).toBe(false);
+    expect(isPast(opp(back()), false, after)).toBe(true);
+    expect(viewOpportunity(opp(back()), facts(), 'fare', after).pastCount).toBe(1);
+    // Undated still waits for its dates.
+    expect(isPast(opp(back({ backDate: '' })), false, after)).toBe(false);
+  });
+
+  it('never reads a lone day as a stay that spans a night', () => {
+    expect(accommodationUndecided(back())).toBe(false);
+    expect(accommodationUndecided(back({ outDate: '2027-03-12' }))).toBe(true);
+    expect(accommodationUndecided(back({ outDate: '2027-03-14' }))).toBe(false);
+  });
+});
+
+describe('connected journeys are compared on one clock, and dates are dates', () => {
+  const jaw = (over: Partial<TripOption> = {}): TripOption => ({
+    id: 'j',
+    outDate: '2027-03-03',
+    backDate: '2027-03-03',
+    outRoute: ['STN', 'CDG'],
+    backRoute: ['ATH', 'STN'],
+    outArr: '10:00',
+    backDep: '10:30',
+    ...over,
+  });
+
+  it('never calls a landing and a departure from two airports in order by their local clocks', () => {
+    // 10:00 in Paris is 09:00 UTC; 10:30 in Athens is 08:30 UTC: it leaves first.
+    expect(blockers(jaw()).join(' ')).toContain('You land at CDG and leave from ATH');
+    // Far enough apart that no difference of zones can reverse them.
+    expect(blockers(jaw({ backDep: '19:00' }))).toEqual([]);
+    expect(blockers(jaw({ backDate: '2027-03-04' }))).toEqual([]);
+    // One airport is one clock: compared as it stands.
+    const same = jaw({ backRoute: ['CDG', 'STN'] });
+    expect(blockers(same)).toEqual([]);
+    expect(blockers({ ...same, backDep: '09:30' })).toEqual(['You would leave before you land.']);
+  });
+
+  it('takes a date that is no day as unknown, and says so, instead of failing', () => {
+    const odd = jaw({ outDate: '2027-13-01', backDate: '2027-02-30', backRoute: ['CDG', 'STN'] });
+    expect(blockers(odd)).toEqual(['A date here is not a real day. Check it in Edit.']);
+    expect(() => priceOption(odd, facts(), 'Paris')).not.toThrow();
+    expect(() =>
+      viewOpportunity({ id: 'o', city: 'Paris', options: [odd], createdAt: 0 }, facts()),
+    ).not.toThrow();
+    expect(optionDates(odd)).toBe('2027-13-01');
+  });
+});
+
+describe('a search’s settings belong to one table, and are read whole or not at all', () => {
+  const cfg = (name: string, body: object) => ({ name, text: JSON.stringify(body) });
+
+  it('matches by the table a file says it wrote, else by name, and never two', () => {
+    const own = cfg('trips.config.json', { csv_path: 'out/trips.csv', travellers: 2 });
+    expect(finderConfigFor('trips.csv', [own])).toEqual({ text: own.text });
+    // Named for this table, saying it wrote another: that other one's.
+    const contradicts = cfg('trips.config.json', { csv_path: 'out/different.csv' });
+    expect(finderConfigFor('trips.csv', [contradicts])).toBeNull();
+    // Saying nothing of its table: the name decides.
+    const plain = cfg('Trips.config.json', { travellers: 2 });
+    expect(finderConfigFor('trips.csv', [plain])).toEqual({ text: plain.text });
+    expect(finderConfigFor('other.csv', [plain])).toBeNull();
+    // Two that claim it: which run priced it is not known.
+    const second = cfg('copy.config.json', { csv_path: 'trips.csv' });
+    expect(finderConfigFor('trips.csv', [own, second])).toBe('ambiguous');
+    expect(finderConfigFor('trips.csv', [plain, second])).toBe('ambiguous');
+  });
+
+  it('refuses a file with a figure that cannot be a price, and leaves out what it does not say', () => {
+    expect(parseFinderConfig(JSON.stringify({ travellers: 2, hotel_per_night: -60 }))).toBeNull();
+    expect(parseFinderConfig(JSON.stringify({ travellers: 2, esim_per_trip: '3' }))).toBeNull();
+    expect(parseFinderConfig(JSON.stringify([1, 2]))).toBeNull();
+    expect(parseFinderConfig(JSON.stringify({ travellers: 2, hotel_per_night: 0 }))).toEqual({
+      travellers: 2,
+      hotelPerNight: 0,
+    });
   });
 });

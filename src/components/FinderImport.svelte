@@ -6,7 +6,7 @@
     FINDER_DEST_TRANSFER_PP,
     FINDER_HOTEL_PER_NIGHT,
     OptionParseError,
-    finderConfigTable,
+    finderConfigFor,
     optionDates,
     optionLeg,
     parseFinderConfig,
@@ -43,6 +43,7 @@
   let picked = $state<string[]>([]);
   /** The settings file came, and could not be read. */
   let badConfig = $state(false);
+  let ambiguousConfig = $state(false);
   /** Settings files that came with the table and are another search's, by name. */
   let otherConfig = $state('');
   /** A settings file is still being read: nothing is priced until it is. */
@@ -66,6 +67,7 @@
     picked = [];
     assumptions = null;
     badConfig = false;
+    ambiguousConfig = false;
     otherConfig = '';
     configPending = false;
   }
@@ -111,18 +113,18 @@
       from = f.name;
       if (parsed) break;
     }
-    // The settings this table was written with: beside it by name, or saying
-    // it wrote this file. Another search's settings never price it.
-    const stem = from.replace(/\.csv$/i, '').toLowerCase();
+    // The settings this table was written with: the one saying it wrote this
+    // file, or beside it by name and saying nothing of another. Another
+    // search's settings never price it, and two claiming it price it neither way.
     const texts = await Promise.all(configs.map((f) => f.text()));
     if (!current()) return;
-    const at = configs.findIndex(
-      (f, i) =>
-        f.name.toLowerCase() === `${stem}.config.json` ||
-        finderConfigTable(texts[i]) === from.toLowerCase(),
+    const own = finderConfigFor(
+      from,
+      configs.map((f, i) => ({ name: f.name, text: texts[i] })),
     );
-    if (parsed && at >= 0) {
-      assumptions = parseFinderConfig(texts[at]);
+    if (parsed && own === 'ambiguous') ambiguousConfig = true;
+    else if (parsed && own && own !== 'ambiguous') {
+      assumptions = parseFinderConfig(own.text);
       badConfig = !assumptions;
     } else if (parsed && configs.length) otherConfig = configs.map((f) => f.name).join(', ');
     configPending = false;
@@ -283,9 +285,11 @@
           {:else}
             {badConfig
               ? 'The settings file picked with this could not be read'
-              : otherConfig
-                ? `The settings file picked with this (${otherConfig}) is another search's`
-                : 'No settings file came with this'}, so these read as priced for {priced.travellers}
+              : ambiguousConfig
+                ? 'More than one settings file picked with this says it is this search’s'
+                : otherConfig
+                  ? `The settings file picked with this (${otherConfig}) is another search's`
+                  : 'No settings file came with this'}, so these read as priced for {priced.travellers}
             travellers, {pounds(priced.dest)} a transfer and {pounds(priced.hotel)} a hotel night — the
             usual allowances. Pick the search's <code>.config.json</code> too if its run differed.
           {/if}

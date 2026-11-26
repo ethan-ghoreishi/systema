@@ -234,6 +234,11 @@ it('validates the journey and option fields this version adds', () => {
     { ticketBy: 1 },
     { ticketOnDay: 'yes' },
     { link: {} },
+    // A departure's day is read on its own, so it has to be a day.
+    { day: '2027-13-01' },
+    { day: '2027-02-30' },
+    { day: '12/03/2027' },
   ])
     expect(() => validateBackup(city(exit))).toThrow('cities row 1');
+  expect(() => validateBackup(city({ day: '2027-03-12' }))).not.toThrow();
 });

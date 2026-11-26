@@ -18,7 +18,10 @@ import {
   journeyRhythm,
   shortDateSpan,
   isMultiCity,
+  knownStayNights,
 } from '../../src/lib/trip-shape';
+import { rebaseEdit } from '../../src/lib/trips';
+import { isIsoDay, wallParts, wallToInstant } from '../../src/lib/tz';
 
 function trip(over: Partial<Trip> = {}): Trip {
   return {
@@ -256,11 +259,13 @@ describe('derivedTripFields — stored trip dates mirror the legs', () => {
       '2027-03-12',
       '2027-03-14',
     ]);
-    // Only the flight home known, the way back: that day is the trip's.
-    expect(derivedTripFields(trip(), [verona])).toMatchObject({
-      startDate: '2027-03-14',
-      endDate: '2027-03-14',
-    });
+    // Only the flight home known, the way back: that day ends the trip, and
+    // when it starts is not known yet — never the same day.
+    expect(derivedTripFields(trip(), [verona])).toEqual({ endDate: '2027-03-14' });
+    expect([tripStartIso(trip(), [verona]), tripEndIso(trip(), [verona])]).toEqual([
+      '',
+      '2027-03-14',
+    ]);
     // A landing time known, the flight home's clock not: the return day still ends it.
     const landed = city({ ...verona, arrival: '2027-03-12T09:30' });
     expect(derivedTripFields(out, [landed])).toMatchObject({
@@ -274,9 +279,10 @@ describe('derivedTripFields — stored trip dates mirror the legs', () => {
     ).toMatchObject({
       endDate: '2027-03-13',
     });
+    // Leaving London is the trip's first day, as landing back is its last.
     expect(
       tripStartIso(trip({ outbound: { at: '2027-03-12T06:00', day: '2027-03-01' } }), [timed]),
-    ).toBe('2027-03-13');
+    ).toBe('2027-03-12');
   });
 
   it('clears stale dates and the countdown when the last leg date is removed', () => {
@@ -292,11 +298,13 @@ describe('derivedTripFields — stored trip dates mirror the legs', () => {
     });
   });
 
-  it('ends on the last arrival when no departure is set yet', () => {
-    expect(derivedTripFields(trip(), [city({ arrival: '2026-10-02T09:00' })])).toMatchObject({
+  it('starts on a lone arrival and leaves the end unknown until a departure says', () => {
+    const legs = [city({ arrival: '2026-10-02T09:00' })];
+    expect(derivedTripFields(trip({ endDate: '2026-10-02' }), legs)).toEqual({
       startDate: '2026-10-02',
-      endDate: '2026-10-02',
+      endDate: '',
     });
+    expect(tripDays(trip(), legs)).toBe(0);
   });
 
   it('is the same in every time zone (string order, not parsed instants)', () => {
@@ -438,5 +446,75 @@ describe('journey card', () => {
     expect(shortDateSpan(trip(), cs)).toBe('16–17 Oct');
     expect(isMultiCity(cs)).toBe(true);
     expect(isMultiCity([cs[0], { ...cs[0], id: 'x' }])).toBe(false);
+  });
+});
+
+describe('each known travel day, with the end it speaks for', () => {
+  it('spans from leaving London to landing back, not only the days in the city', () => {
+    // Out on the 1st, in Verona from the small hours of the 2nd to late on the
+    // 3rd, back in London after midnight on the 4th.
+    const t = trip({
+      outbound: { at: '2027-03-01T23:30', tz: 'Europe/London' },
+      homeward: { at: '2027-03-04T00:40', tz: 'Europe/London' },
+    });
+    const legs = [
+      city({ tz: 'Europe/Rome', arrival: '2027-03-02T02:30', departure: '2027-03-03T23:00' }),
+    ];
+    expect(derivedTripFields(t, legs)).toMatchObject({
+      startDate: '2027-03-01',
+      endDate: '2027-03-04',
+    });
+    expect(tripDays(t, legs)).toBe(4);
+  });
+
+  it('writes a lone day to its own end only, and never calls it a one-day trip', () => {
+    const out = trip({ outbound: { day: '2027-03-12' } });
+    expect([tripStartIso(out, []), tripEndIso(out, [])]).toEqual(['2027-03-12', '']);
+    expect(derivedTripFields(out, [])).toEqual({ startDate: '2027-03-12' });
+    const home = trip({ homeward: { at: '2027-03-14T22:00' } });
+    expect([tripStartIso(home, []), tripEndIso(home, [])]).toEqual(['', '2027-03-14']);
+    for (const t of [out, home]) {
+      expect(tripDays(t, [])).toBe(0);
+      expect(tripShape(t, []).key).not.toBe('same-day');
+    }
+    expect(shortDateSpan(out, [])).toBe('from 12 Mar');
+    expect(shortDateSpan(home, [])).toBe('until 14 Mar');
+    expect(tripDateLabel(home, [])).toBe('Mar 2027');
+  });
+
+  it('reads no date that is not a real one, wherever it is read', () => {
+    for (const bad of ['2027-13-01', '2027-02-30', '2027-04-31T10:00', '2027-03-01T24:00'])
+      expect([
+        isIsoDay(bad.slice(0, 10)) && bad.length === 10,
+        wallToInstant(bad, 'Europe/Rome'),
+        wallParts(bad),
+      ]).toEqual([false, undefined, undefined]);
+    expect(isIsoDay('2028-02-29')).toBe(true);
+    const t = trip({ outbound: { day: '2027-13-01' }, homeward: { at: '2027-02-30T10:00' } });
+    expect([tripStartIso(t, []), tripEndIso(t, [])]).toEqual(['', '']);
+  });
+
+  it('counts no night for a stay that leaves before it arrives', () => {
+    const c = { tz: 'Europe/Rome', arrival: '2027-03-12T18:00' };
+    expect(knownStayNights({ ...c, departure: '2027-03-11T10:00' })).toBeUndefined();
+    expect(knownStayNights({ ...c, departure: '2027-03-14T10:00' })).toBe(2);
+    expect(knownStayNights({ ...c, departure: '2027-03-12T23:00' })).toBe(1);
+  });
+});
+
+describe('an editor saves what it changed, onto the record as it is now', () => {
+  const opened = { ref: 'OLD', hub: 'STN', notes: 'gate 4' };
+
+  it('keeps what changed elsewhere since it opened, and applies its own edits and clears', () => {
+    const now = { ...opened, ref: 'NEW', checkedIn: true };
+    const edited = { ...opened, hub: 'LTN', notes: undefined };
+    expect(rebaseEdit(opened, edited, now)).toEqual({ ref: 'NEW', hub: 'LTN', checkedIn: true });
+  });
+
+  it('refuses a field changed both here and there, naming it', () => {
+    const now = { ...opened, ref: 'NEW' };
+    expect(() => rebaseEdit(opened, { ...opened, ref: 'MINE' }, now)).toThrow('(ref)');
+    // The same change made in both places is no clash.
+    expect(rebaseEdit(opened, { ...opened, ref: 'NEW' }, now)).toEqual(now);
   });
 });

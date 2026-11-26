@@ -24,7 +24,7 @@
   } from '../lib/expense-defaults';
   import { categories, subcategories, paymentMethods } from '../lib/vocab';
   import { formatAmount, formatGBP, perPersonNote, parseMoney, MONEY_HINT } from '../lib/money';
-  import { expenseForNeed, isPayment, needWords, tripNeeds } from '../lib/needs';
+  import { expenseForNeed, isPayment, needForRow, needWords, tripNeeds } from '../lib/needs';
   import { quoteMatchesParty } from '../lib/quotes';
   import { todayIso } from '../lib/sheet';
   import { activeLegId } from '../lib/trip-shape';
@@ -129,29 +129,18 @@
   // ticket entered here isn't asked for again, and never entered twice.
   const stopsQ = liveQuery(() => db.stops.where('tripId').equals(trip.id).toArray());
   const mine = $derived(all.filter((e) => e.tripId === trip.id));
+  const needsNow = $derived(tripNeeds(trip, cities, mine, $stopsQ ?? []));
+  // What this row pays or waits for, found by the row itself (see needForRow).
+  const own = $derived(expense ? needForRow(needsNow, expense) : undefined);
   const payable = $derived(
-    tripNeeds(trip, cities, mine, $stopsQ ?? []).filter(
-      (n) =>
-        n.book &&
-        !n.coveredBy &&
-        (n.state !== 'paid' || n.key === expense?.need || n.paymentId === expense?.id),
-    ),
+    needsNow.filter((n) => n.book && !n.coveredBy && (n.state !== 'paid' || n === own)),
   );
   // Null while it is as it was: a save then leaves the stored link alone.
   let paysFor = $state<string | null>(null);
   // The departure that choice was about: the same key can come to mean
   // another flight (a city added after the last) before this is saved.
   let paysForDeparture = $state<string | undefined>(undefined);
-  const paysForNow = $derived(
-    paysFor ??
-      // The row itself says which ticket first: one key can be another departure's by now.
-      (
-        payable.find(
-          (n) => expense && (n.paymentId === expense.id || n.waitingId === expense.id),
-        ) ?? payable.find((n) => n.key === expense?.need)
-      )?.key ??
-      '',
-  );
+  const paysForNow = $derived(paysFor ?? (own && payable.includes(own) ? own.key : ''));
 
   // What was bought under this heading before. Tapping one copies its words —
   // and changing the heading takes them back out, since the box that shows
@@ -793,13 +782,15 @@
         />
       </div>
 
-      {#if expense?.need && needWords(expense.need)}
+      <!-- Only for a booking the row still answers for: a ticket for a journey
+           that has gone opens no other ticket in its place. -->
+      {#if expense?.need && own && needWords(expense.need)}
         <p class="hint">
           This row answers for {needWords(expense.need)} on Before you go. Change the amount here and
           that line follows; delete it and the trip asks for it again — the booking reference stays on
           the flight or the journey it belongs to.
         </p>
-        {#if onBooking}
+        {#if onBooking && own.book}
           <button class="btn btn--ghost btn--sm" type="button" onclick={openBooking}
             >Reference and journey details</button
           >

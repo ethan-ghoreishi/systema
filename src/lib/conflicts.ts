@@ -1,7 +1,8 @@
-import { db } from './db';
+import { db, type City } from './db';
 import type { ConflictRecord } from './nas.svelte';
 import { CONFLICT, coupledGroups, same } from './sync';
 import { recomputeTripDerived } from './trips';
+import { legOrderProblem } from './trip-shape';
 
 /**
  * Edits made to the same field on two devices. Sync keeps the newer value and
@@ -124,12 +125,14 @@ export async function useOtherVersion(c: Conflict): Promise<void> {
         throw new StaleConflictError(
           `${moved.map(([f]) => fieldLabel(f)).join(', ')} changed again after the two versions were recorded. What is there now is newer than either, so it stays: copy what you want from the other version, then keep the one in place.`,
         );
-      await db
-        .table(c.table)
-        .update(
-          c.recordId,
-          Object.fromEntries(Object.entries(c.fields).map(([f, v]) => [f, v.other])),
+      const patch = Object.fromEntries(Object.entries(c.fields).map(([f, v]) => [f, v.other]));
+      // Part of a leg's times beside the rest as they are now: never a leg
+      // that leaves before it arrives, whichever way the record came.
+      if (c.table === 'cities' && legOrderProblem({ ...(row as unknown as City), ...patch }))
+        throw new StaleConflictError(
+          'With the times in place now, the other version would leave this leg before it arrives. Copy what you want from it, then keep the one in place.',
         );
+      await db.table(c.table).update(c.recordId, patch);
     }
     await db.kv.delete(c.key);
   });

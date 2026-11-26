@@ -44,6 +44,8 @@ export class FakeNas {
    */
   cutOffAbove = Infinity;
   latestOverride: { status: number; body: string } | null = null;
+  /** A stored photo's size and digest can't be had just now (HTTP 503). */
+  metaDown = false;
   /** The bytes to answer a photo download with, in place of the stored ones. */
   serve = new Map<string, Buffer>();
   /** Store the next data push, then go out of reach instead of replying. */
@@ -118,7 +120,9 @@ export class FakeNas {
         });
       const photo = this.serve.get(id) ?? this.photos.get(id);
       if (kind === 'photo' && photo && url.searchParams.get('meta') === '1' && this.version >= 2)
-        return json(200, { ok: true, bytes: photo.length, sha256: sha(photo) });
+        return this.metaDown
+          ? json(503, { ok: false, error: 'busy' })
+          : json(200, { ok: true, bytes: photo.length, sha256: sha(photo) });
       if (kind === 'photo' && photo)
         return route.fulfill({ headers: cors, contentType: 'image/png', body: photo });
       return json(404, { ok: false, error: 'not found' });

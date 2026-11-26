@@ -1,5 +1,6 @@
 import type { Backup } from './export';
 import { DOC_LINK, docLink } from './sync';
+import { isIsoDay } from './tz';
 
 /**
  * Reject malformed data before any write. Optional legacy fields stay optional,
@@ -53,6 +54,8 @@ export function validateBackup(value: unknown): asserts value is Backup {
       ) &&
       optionalNumbers(v, 'journeyMin approachMin bufferMin contingencyMin prepareMin') &&
       optional(v, 'checkedIn payOnDay ticketOnDay', 'boolean') &&
+      // A day read on its own, so it has to be one (see isIsoDay).
+      (v.day === undefined || isIsoDay(v.day)) &&
       (v.throughTicket === undefined || ['outbound', 'return'].includes(v.throughTicket)));
   // Version 2 is version 1 holding document links, which a reader before
   // them would drop (see buildZipBackup): only that reader refuses it.
@@ -198,6 +201,9 @@ export function validateBackup(value: unknown): asserts value is Backup {
       object(v) &&
       typeof v.id === 'string' &&
       !!v.id.trim() &&
+      // Not refused for not being a real day: a version that read dates more
+      // loosely may hold one, and refusing would stop its every sync. Every
+      // reader takes such a date as unknown, and the option says so (blockers).
       strings(v, 'outDate backDate') &&
       ['outRoute', 'backRoute'].every(
         (k) => Array.isArray(v[k]) && v[k].every((a: unknown) => typeof a === 'string'),

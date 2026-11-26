@@ -169,6 +169,10 @@ const COUPLED: Partial<Record<SyncTable, string[][]>> = {
     ['coverMode', 'coverPhotoId'],
     ['opportunityId', 'optionId'],
   ],
+  // A leg's times are wall clocks read in its zone, and its departure follows
+  // its arrival: one device's arrival beside the other's departure can be a
+  // leg that leaves before it arrives.
+  cities: [['arrival', 'departure', 'tz']],
   stops: [
     ['lat', 'lng'],
     ['visited', 'visitedAt'],
@@ -245,8 +249,12 @@ function mergeFields(
   remoteRow: Row,
   descends: boolean,
 ): { row: Row; conflict: FieldConflict | null } {
-  const lt = Number(localRow.updatedAt ?? 0);
-  const rt = Number(remoteRow.updatedAt ?? 0);
+  // A document link carries when it was made or taken off: the later
+  // decision is the newer one.
+  const stamp = (row: Row) =>
+    Number(row.updatedAt ?? (table === 'kv' && docLink(row as unknown as KeyValue)?.at) ?? 0);
+  const lt = stamp(localRow);
+  const rt = stamp(remoteRow);
   // Edits stamped the same instant are settled by their content, so both
   // devices choose the same one whichever of them merges first.
   const localWins = lt === rt ? canonical(localRow) >= canonical(remoteRow) : lt > rt;
@@ -311,7 +319,7 @@ function mergeFields(
     row.notes = joinNotes(row.notes, row[FX_NOTE]);
     delete row[FX_NOTE];
   }
-  const t = Math.max(lt, rt);
+  const t = Math.max(Number(localRow.updatedAt ?? 0), Number(remoteRow.updatedAt ?? 0));
   if (t) row.updatedAt = t;
   const conflict =
     Object.keys(fields).length && table !== 'kv'

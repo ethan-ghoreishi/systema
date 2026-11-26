@@ -1203,9 +1203,10 @@ test('an option can be a link alone, finished by hand whenever the rest is known
       homeDay: legs[0]?.exit?.day,
     };
   });
+  // The day out starts it; when it ends is not known, and is not the same day.
   expect(trip).toEqual({
     startDate: '2027-03-12',
-    endDate: '2027-03-12',
+    endDate: '',
     outbound: { at: undefined, day: '2027-03-12' },
     departure: undefined,
     homeDay: undefined,

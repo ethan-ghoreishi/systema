@@ -694,7 +694,7 @@ test('photo batch failures preserve committed records and retry without duplicat
       const links = await m.db.kv.where('key').startsWith('doc-link:').toArray();
       return links
         .map((r: any) => r.value)
-        .filter((l: any) => l.kind === 'expense' && l.ref === id)
+        .filter((l: any) => l.kind === 'expense' && l.ref === id && !l.off)
         .map((l: any) => l.docId);
     },
     expense.id,

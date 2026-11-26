@@ -1,6 +1,8 @@
 import type { BrowserContext, Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { test, expect } from './fixtures';
+import { validateBackup } from '../../src/lib/backup-validation';
+import { validateBackup as oldValidate } from '../unit/fixtures/old-backup-validation';
 
 // Backup files: build on one device, check and restore on another, through
 // the Settings UI. Synthetic data only.
@@ -488,4 +490,217 @@ test('a restore that stops part-way says what it kept, and finishes when repeate
   await expect(status).toContainText('1 photo(s)');
   expect(await counts(page)).toMatchObject({ photos: 3, plan: 'Edited before finishing' });
   expect(await outstanding(page)).toEqual([]);
+});
+
+// ---- What a copy lists, what it holds, and whose it is ----
+
+test('a copy listing an original it cannot supply is version 2, which the previous reader refuses', async ({
+  page,
+}) => {
+  await load(page);
+  const r = await page.evaluate(async () => {
+    const m = (window as any).m;
+    const trip = await m.createTrip('custom');
+    const fileOf = async () =>
+      (await m.readBackupFile(new Blob([await (await m.buildZipBackup()).arrayBuffer()]))).backup;
+    const before = [(await m.buildDataBackup()).version, (await fileOf()).version];
+    // An unassigned PDF this device was told of and never got: linked to nothing yet.
+    const away = {
+      id: 'away-pdf-0001',
+      tripId: trip,
+      stopId: null,
+      expenseId: null,
+      kind: 'receipt',
+      name: 'ticket.pdf',
+      mime: 'application/pdf',
+      bytes: 4,
+      sha256: 'ab'.repeat(32),
+      createdAt: 5,
+    };
+    await m.db.kv.put({ key: 'local:outstandingPhotos', value: { [away.id]: away } });
+    return { before, data: await m.buildDataBackup(), file: await fileOf() };
+  });
+  expect(r.before).toEqual([1, 1]);
+  for (const copy of [r.data, r.file]) {
+    expect(copy.version).toBe(2);
+    expect(copy.photosMeta.map((p: { id: string }) => p.id)).toEqual(['away-pdf-0001']);
+    // The previous release refuses it before writing; this one reads it.
+    expect(() => oldValidate(copy)).toThrow('not a version 1 systema backup');
+    expect(() => validateBackup(copy)).not.toThrow();
+  }
+});
+
+test('only an original’s own proven bytes undo its deletion; another file leaves it deleted', async ({
+  page,
+}) => {
+  await load(page);
+  const t = await page.evaluate(async () => {
+    const m = (window as any).m;
+    const trip = await m.createTrip('custom');
+    const id = await m.addPhoto(new Blob(['GOOD'], { type: 'image/jpeg' }), {
+      tripId: trip,
+      kind: 'receipt',
+    });
+    const link = { docId: id, tripId: trip, kind: 'need', ref: 'flight:outbound', at: 1 };
+    await m.db.kv.put({ key: `doc-link:${id}:need:flight:outbound`, value: link });
+    const zip = Array.from(new Uint8Array(await (await m.buildZipBackup()).arrayBuffer()));
+    const data = await m.buildDataBackup();
+    await m.deletePhoto(id);
+    return { id, zip, data };
+  });
+  const bad = await repack(page, Buffer.from(t.zip), { [t.id]: [...Buffer.from('BAD!')] });
+  const state = () =>
+    page.evaluate(async (id) => {
+      const { db } = (window as any).m;
+      return {
+        held: !!(await db.photos.get(id)),
+        deleted: !!(await db.kv.get(`deleted-photo:${id}`)),
+        waiting: Object.keys((await db.kv.get('local:outstandingPhotos'))?.value ?? {}),
+        links: (await db.kv.where('key').startsWith('doc-link:').toArray()).length,
+      };
+    }, t.id);
+  const restoreZip = (bytes: Buffer) =>
+    page.evaluate(async (bytes) => {
+      const m = (window as any).m;
+      const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
+      const r = await m.importBackup(read.backup, read.files);
+      return { photos: r.photos, damaged: r.damagedPhotos, links: r.links };
+    }, Array.from(bytes));
+  const gone = { held: false, deleted: true, waiting: [], links: 0 };
+  expect(await state()).toEqual(gone);
+  // A ZIP holding other bytes under its name, with a container checksum that
+  // passes: nothing stored, still deleted, not looked for, no link back.
+  expect(await restoreZip(bad)).toEqual({ photos: 0, damaged: 1, links: 0 });
+  expect(await state()).toEqual(gone);
+  // An older JSON backup embedding damaged bytes: the same.
+  const legacy = await page.evaluate(
+    async ([data, id]) => {
+      const m = (window as any).m;
+      const meta = data.photosMeta.find((p: any) => p.id === id);
+      const backup = {
+        ...data,
+        photosMeta: undefined,
+        photos: [{ meta, dataUrl: `data:image/jpeg;base64,${btoa('BAD!')}` }],
+      };
+      const r = await m.importBackup(backup);
+      return { photos: r.photos, damaged: r.damagedPhotos };
+    },
+    [t.data, t.id] as const,
+  );
+  expect(legacy).toEqual({ photos: 0, damaged: 1 });
+  expect(await state()).toEqual(gone);
+  // Its own file brings it back, with what it was for.
+  expect(await restoreZip(Buffer.from(t.zip))).toEqual({ photos: 1, damaged: 0, links: 1 });
+  expect(await state()).toEqual({ held: true, deleted: false, waiting: [], links: 1 });
+});
+
+test('a restore naming a document another trip holds here is refused before anything is written', async ({
+  page,
+}) => {
+  await load(page);
+  const r = await page.evaluate(async () => {
+    const m = (window as any).m;
+    const b = await m.createTrip('custom');
+    const p = await m.addPhoto(new Blob(['PDF!'], { type: 'image/jpeg' }), {
+      tripId: b,
+      kind: 'receipt',
+    });
+    const meta = { ...(await m.db.photos.get(p)), blob: undefined };
+    delete meta.blob;
+    // A metadata-only backup for another trip, A, saying p is A's and linked there.
+    const a = { ...(await m.db.trips.get(b)), id: 'trip-a-0001', planText: 'A' };
+    const link = { docId: p, tripId: a.id, kind: 'need', ref: 'flight:outbound', at: 1 };
+    const backup = {
+      app: 'systema',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      trips: [a],
+      cities: [],
+      stops: [],
+      expenses: [],
+      fxRates: [],
+      settings: [{ key: `doc-link:${p}:need:flight:outbound`, value: link }],
+      photos: [],
+      photosMeta: [{ ...meta, tripId: a.id }],
+    };
+    m.validateBackup?.(backup);
+    const attempt = async () => {
+      try {
+        await m.importBackup(backup);
+        return 'imported';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    };
+    const held = await attempt();
+    // The same when p is not held here but still to come for trip B.
+    await m.db.photos.delete(p);
+    await m.db.kv.put({ key: 'local:outstandingPhotos', value: { [p]: meta } });
+    const waiting = await attempt();
+    const snapshot = await m.buildDataBackup();
+    return {
+      held,
+      waiting,
+      trips: await m.db.trips.count(),
+      links: await m.db.kv.where('key').startsWith('doc-link:').count(),
+      snapshot,
+    };
+  });
+  expect(r.held).toContain('Backup IDs belong to different trips on this device');
+  expect(r.waiting).toContain('Backup IDs belong to different trips on this device');
+  expect([r.trips, r.links]).toEqual([1, 0]);
+  // This device's own next copy is still one every device accepts.
+  expect(() => validateBackup(r.snapshot)).not.toThrow();
+});
+
+test('a full backup holds the bytes its own record describes, even if the row changes while it is written', async ({
+  page,
+  makeContext,
+}) => {
+  await load(page);
+  const r = await page.evaluate(async () => {
+    const m = (window as any).m;
+    const trip = await m.createTrip('custom');
+    const id = await m.addPhoto(new Blob(['GOOD'], { type: 'image/jpeg' }), {
+      tripId: trip,
+      kind: 'cover',
+    });
+    const good = await m.db.photos.get(id);
+    const bad = new Blob(['BAD!'], { type: 'image/jpeg' });
+    const digest = await crypto.subtle.digest('SHA-256', await bad.arrayBuffer());
+    const sha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const damaged: string[] = [];
+    let swapped = false;
+    // Once the snapshot is taken and before this photo's turn, a row with the
+    // same id and other bytes (and a digest of its own) takes its place.
+    const blob = await m.buildZipBackup(
+      () => {
+        if (swapped) return;
+        swapped = true;
+        void m.db.photos.put({ ...good, blob: bad, sha256 });
+      },
+      (x: any) => damaged.push(x.id),
+    );
+    return {
+      id,
+      damaged,
+      goodSha: good.sha256,
+      bytes: Array.from(new Uint8Array(await blob.arrayBuffer())),
+    };
+  });
+  const file = Buffer.from(r.bytes);
+  expect(r.damaged).toEqual([r.id]);
+  expect(file.includes('BAD!')).toBe(false);
+  expect(file.includes(`photos/${r.id}`)).toBe(false);
+  // The record stays, as the snapshot had it, in a file the previous reader refuses.
+  const fresh = await freshDevice(makeContext);
+  const read = await fresh.evaluate(async (bytes) => {
+    const m = (window as any).m;
+    const { backup } = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
+    const res = await m.importBackup(backup, new Map());
+    return { version: backup.version, metas: backup.photosMeta, photos: res.photos };
+  }, r.bytes);
+  expect(read.version).toBe(2);
+  expect(read.metas.map((p: any) => [p.id, p.sha256])).toEqual([[r.id, r.goodSha]]);
+  expect(read.photos).toBe(0);
 });

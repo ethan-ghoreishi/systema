@@ -115,11 +115,13 @@
     const months = [
       ...new Set(
         view.rows.map((r) => {
-          const p = wallParts(r.option.outDate);
-          return p ? `${p.month} ${p.y}` : r.option.outDate;
+          // Whichever way is dated says the month.
+          const day = r.option.outDate || r.option.backDate;
+          const p = wallParts(day);
+          return p ? `${p.month} ${p.y}` : day;
         }),
       ),
-    ];
+    ].filter(Boolean);
     const copied = copyText(
       buildOpportunityPrompt(opp.city, opp.country, airports, months, visited),
       `${opp.city} research prompt`,

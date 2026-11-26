@@ -38,6 +38,7 @@ import {
   isLocalKey,
   same,
   splitNotes,
+  type DocLink,
   type PhotoMeta,
   type SyncRecords,
   type SyncTable,
@@ -469,29 +470,19 @@ Restoring only adds what the device doesn't already have.
 `;
 
 /**
- * One stored original's bytes, fetched when its turn comes (see ZipEntry.data)
- * and checked against what was recorded when it was saved: a backup that
- * carried a damaged copy would restore it as if it were the photo.
+ * One stored original's bytes, read when its turn comes (see ZipEntry.data),
+ * with the Blob they were read from. WebKit fails a stored Blob's read now and
+ * then, and then allows it, so a failed read is retried on a fresh copy of
+ * the record. Null once the record has gone.
  */
-async function storedPhoto(id: string): Promise<Blob> {
-  const photo = await db.photos.get(id);
-  // Deleted between listing the photos and reaching this one. Refusing is the
-  // only honest answer: an empty file in the archive would look like a photo.
-  if (!photo)
-    throw new Error(
-      `Photo ${photoRef(id)} was deleted while the backup was being prepared. Try again.`,
-    );
-  return photo.blob;
-}
-
-/** A stored original's bytes; WebKit fails a stored Blob's read now and then, and then allows it. */
-async function readStored(blob: Blob, id: string): Promise<ArrayBuffer> {
+async function readOriginal(id: string): Promise<{ blob: Blob; buf: ArrayBuffer } | null> {
   for (let attempt = 0; ; attempt += 1) {
+    const photo = await db.photos.get(id);
+    if (!photo) return null;
     try {
-      return await blob.arrayBuffer();
+      return { blob: photo.blob, buf: await photo.blob.arrayBuffer() };
     } catch (err) {
       if (attempt >= 2) throw err;
-      blob = (await db.photos.get(id))?.blob ?? blob;
     }
   }
 }
@@ -502,15 +493,23 @@ async function readStored(blob: Blob, id: string): Promise<ArrayBuffer> {
  * are read only when its turn comes, so a library of thousands costs about
  * one photo's worth of memory, and a transient read failure retries instead
  * of losing the whole backup.
+ *
+ * What goes in for an original is checked against that snapshot's own record
+ * of it as it goes in — not against the row as it stood a moment earlier — so
+ * the file and the record beside it describe the same bytes. A copy that is
+ * not (damaged here, or replaced since the snapshot) is left out and named,
+ * and its record still goes in, so a restore says it is missing instead of
+ * presenting other bytes as the photo. The data file is written last, once
+ * that is known.
  */
 export async function buildZipBackup(
   onProgress?: (done: number, total: number) => void,
-  /** Told of each original left out because its stored bytes are no longer what was saved. */
+  /** Told of each original left out because its stored bytes are not the ones recorded. */
   onDamaged?: (meta: PhotoMeta) => void,
   /** Told of each original the backup lists that this device does not hold. */
   onAbsent?: (meta: PhotoMeta) => void,
 ): Promise<Blob> {
-  const names: { id: string; ext: string }[] = [];
+  const names: { id: string; type: string }[] = [];
   const data = await db.transaction(
     'r',
     [
@@ -526,44 +525,55 @@ export async function buildZipBackup(
     ],
     async () => {
       const data = await buildDataBackup();
-      await db.photos.each((p) =>
-        names.push({ id: p.id, ext: photoFormat(new Uint8Array(), p.blob.type).ext }),
-      );
+      await db.photos.each((p) => names.push({ id: p.id, type: p.blob.type }));
       return data;
     },
   );
-  // A version that predates document links would restore the documents and
-  // drop what each is for, and its own next backup could never bring that
-  // back. It refuses anything but version 1 before writing a thing.
-  if (data.settings.some((r) => r.key.startsWith(DOC_LINK))) data.version = 2;
+  const recorded = new Map((data.photosMeta ?? []).map((m) => [m.id, m]));
   // Listed, and not here to put in: said, never presented as complete.
   const held = new Set(names.map((n) => n.id));
-  for (const m of data.photosMeta ?? []) if (!held.has(m.id)) onAbsent?.(m);
+  for (const m of recorded.values()) if (!held.has(m.id)) onAbsent?.(m);
   // Named for what the bytes are, not what an older copy called them (a HEIC
   // synced or restored before this version is typed JPEG). Read after the
   // snapshot: waiting on a Blob inside it could let its transaction commit.
-  // A copy that is no longer the original is left out and named: its record
-  // still goes in, so a restore says the photo is missing instead of
-  // presenting damage as the photo.
-  const intact: typeof names = [];
+  const files: { id: string; ext: string }[] = [];
   for (const n of names) {
     const p = await db.photos.get(n.id);
-    if (!p) {
-      intact.push(n); // deleted meanwhile: storedPhoto says so
-      continue;
-    }
-    n.ext = (await blobFormat(p.blob)).ext;
-    if (damagedCopy(await checkOriginal(await readStored(p.blob, n.id), p))) onDamaged?.(p);
-    else intact.push(n);
+    files.push({
+      id: n.id,
+      ext: (p ? await blobFormat(p.blob) : photoFormat(new Uint8Array(), n.type)).ext,
+    });
   }
+  let leftOut = 0;
+  const original = async (id: string): Promise<Blob | null> => {
+    const read = await readOriginal(id);
+    // Deleted between the snapshot and reaching this one. Refusing is the only
+    // honest answer: an empty file in the archive would look like a photo.
+    if (!read)
+      throw new Error(
+        `Photo ${photoRef(id)} was deleted while the backup was being prepared. Try again.`,
+      );
+    const meta = recorded.get(id)!;
+    if (!damagedCopy(await checkOriginal(read.buf, meta))) return read.blob;
+    leftOut += 1;
+    onDamaged?.(meta);
+    return null;
+  };
   return zip(
     [
-      { name: BACKUP_JSON, data: new Blob([JSON.stringify(data)], { type: 'application/json' }) },
       { name: 'README.txt', data: new Blob([README]) },
-      ...intact.map(({ id, ext }) => ({
-        name: `photos/${id}.${ext}`,
-        data: () => storedPhoto(id),
-      })),
+      ...files.map(({ id, ext }) => ({ name: `photos/${id}.${ext}`, data: () => original(id) })),
+      {
+        name: BACKUP_JSON,
+        data: async () => {
+          // A version that predates document links would restore the
+          // documents and drop what each is for, and one that predates
+          // outstanding originals would drop a record whose file is not here.
+          // It refuses anything but version 1 before writing a thing.
+          if (leftOut || data.settings.some((r) => r.key.startsWith(DOC_LINK))) data.version = 2;
+          return new Blob([JSON.stringify(data)], { type: 'application/json' });
+        },
+      },
     ],
     { onProgress },
   );
@@ -622,6 +632,7 @@ export async function buildDataBackup(): Promise<Backup> {
   // Photo rows are streamed, not collected: a device holds gigabytes of them
   // and only the metadata is wanted, so one blob is alive at a time.
   const photosMeta: Omit<Photo, 'blob'>[] = [];
+  let unheld = false;
   const [trips, cities, stops, expenses, moments, opportunities, fxRates, settings] =
     await db.transaction(
       'r',
@@ -654,14 +665,21 @@ export async function buildDataBackup(): Promise<Backup> {
         });
         // Listed elsewhere and not here yet: still listed, never dropped.
         for (const meta of Object.values(await outstandingPhotos()))
-          if (!held.has(meta.id)) photosMeta.push(meta);
+          if (!held.has(meta.id)) {
+            photosMeta.push(meta);
+            unheld = true;
+          }
         return rows;
       },
     );
 
   return {
     app: 'systema',
-    version: 1,
+    // A version from before outstanding originals keeps only the ones it can
+    // fetch, and its next copy — a file, or a push to any receiver before
+    // version 4 — would forget the rest and what each is for. It refuses
+    // anything but version 1 before writing a thing, so such a copy says 2.
+    version: unheld ? 2 : 1,
     exportedAt: new Date().toISOString(),
     trips,
     cities,
@@ -748,9 +766,11 @@ export function blankFieldPatch<T extends object>(
 ): Partial<T> {
   const have = existing as Record<string, unknown>;
   const from = incoming as Record<string, unknown>;
-  // A group (an amount with its currency and rate, a pin's two halves) is
-  // filled only where every part of it is blank here, and then whole from the
-  // backup: never one part of the backup's beside another part of this one's.
+  // A group (an amount with its currency and rate, a pin's two halves, a
+  // leg's arrival, departure and zone) is filled only where every part of it
+  // here is blank or already the backup's, and then whole from the backup: the
+  // result is the backup's own group, never one part of the backup's beside
+  // another part of this one's.
   const groups = table ? coupledGroups(table, [have, from]) : [];
   const groupOf = new Map(groups.flatMap((g) => g.map((k) => [k, g] as const)));
   const patch: Record<string, unknown> = {};
@@ -760,8 +780,9 @@ export function blankFieldPatch<T extends object>(
     if (seen.has(key)) continue;
     const g = groupOf.get(key) ?? [key];
     for (const k of g) seen.add(k);
-    if (!g.every((k) => blank(have[k]))) continue;
-    for (const k of g) if (!blank(from[k])) patch[k] = from[k];
+    if (!g.every((k) => blank(have[k]) || same(have[k], from[k]))) continue;
+    // Only what is blank here is written: the rest is already the backup's.
+    for (const k of g) if (blank(have[k]) && !blank(from[k])) patch[k] = from[k];
   }
   // The rate line in an expense's notes belongs to the backup's money, which
   // this record does not take: only the words beside it come.
@@ -817,7 +838,13 @@ export async function importBackup(
   const described = new Map<string, PhotoMeta>();
   for (const p of data.photos) described.set(p.meta.id, p.meta);
   for (const m of metas) if (!described.has(m.id)) described.set(m.id, m);
-  const filed = (id: string) => files.has(id) || data.photos.some((p) => p.meta.id === id);
+  // Originals deleted here on purpose, found when the restore begins: only
+  // their own bytes, proven to be the original, undo that (or the trip they
+  // belong to being restored around them). Each id keeps the tombstone it had,
+  // so a deletion made while the restore runs is told apart and stands.
+  const revive = new Map<string, unknown>();
+  // What each of those was for, written with it once its bytes are stored.
+  const reviveLinks: { key: string; value: DocLink }[] = [];
   let zipToAdd: Photo[] = [];
   const result: ImportResult = {
     trips: 0,
@@ -834,6 +861,9 @@ export async function importBackup(
     links: 0,
     outstanding: [],
   };
+  const ownedElsewhere = () => {
+    throw new Error('Backup IDs belong to different trips on this device. No data imported.');
+  };
   await db.transaction(
     dryRun ? 'r' : 'rw',
     [
@@ -848,6 +878,60 @@ export async function importBackup(
       db.photos,
     ],
     async () => {
+      // What the backup's records point at must be of their own trip here
+      // too: the backup is checked on its own, but an id it names may already
+      // be another trip's on this device — held, or still to come — and the
+      // result would be a copy of the data that every device refuses.
+      const links = data.settings.map(docLink).filter((l): l is DocLink => !!l);
+      const waiting = await outstandingPhotos();
+      const owners: [Table<{ id: string; tripId: string }, string>, [unknown, string][]][] = [
+        [
+          db.cities,
+          [...data.stops, ...data.expenses, ...(data.moments ?? [])].map((r) => [
+            r.cityId,
+            r.tripId,
+          ]),
+        ],
+        [
+          db.stops,
+          [
+            ...(data.moments ?? []).map((m) => [m.stopId, m.tripId] as [unknown, string]),
+            ...[...described.values()].map((m) => [m.stopId, m.tripId] as [unknown, string]),
+          ],
+        ],
+        [
+          db.expenses,
+          [
+            ...[...described.values()].map((m) => [m.expenseId, m.tripId] as [unknown, string]),
+            ...links
+              .filter((l) => l.kind === 'expense')
+              .map((l) => [l.ref, l.tripId] as [unknown, string]),
+          ],
+        ],
+        [db.moments, [...described.values()].map((m) => [m.momentId, m.tripId])],
+        [
+          db.photos,
+          [
+            ...[...described.values()].map((m) => [m.id, m.tripId] as [unknown, string]),
+            ...links.map((l) => [l.docId, l.tripId] as [unknown, string]),
+          ],
+        ],
+      ];
+      for (const [table, refs] of owners) {
+        const ids = [...new Set(refs.map(([id]) => id).filter((id): id is string => !!id))];
+        const rows = await table.bulkGet(ids);
+        const tripOf = new Map(rows.filter((r) => !!r).map((r) => [r!.id, r!.tripId]));
+        if (table === db.photos)
+          for (const id of ids)
+            if (!tripOf.has(id) && waiting[id]) tripOf.set(id, waiting[id].tripId);
+        if (
+          refs.some(
+            ([id, trip]) => typeof id === 'string' && tripOf.has(id) && tripOf.get(id) !== trip,
+          )
+        )
+          ownedElsewhere();
+      }
+
       async function addMissing<T extends object>(
         table: Table<T, string>,
         rows: T[],
@@ -863,9 +947,8 @@ export async function importBackup(
               (!('tripId' in existing[i]!) ||
                 row.tripId !== (existing[i] as { tripId: unknown }).tripId),
           )
-        ) {
-          throw new Error('Backup IDs belong to different trips on this device. No data imported.');
-        }
+        )
+          ownedElsewhere();
         const fresh = rows.filter((_, i) => existing[i] === undefined);
         // Blank fields on records this device already has: filled only when
         // asked, and only where there is nothing to displace.
@@ -903,58 +986,70 @@ export async function importBackup(
       ).length;
       // Rates and photo files are this device's own cache/state; not user edits.
       await addMissing(db.fxRates, data.fxRates, (r) => r.code, { compare: false });
-      // What each document is for comes back with it. Nothing else in the
-      // key/value rows does: device settings and sync state stay this device's.
-      // A document deleted here on purpose gets no link back on its own: only
-      // with its file, or with the trip that is being restored around it.
-      const gone = new Set(await db.kv.where('key').startsWith(TOMBSTONE).primaryKeys());
-      const known = new Set([
-        ...here,
-        ...legacy.map((p) => p.id),
-        ...metas
-          .filter(
-            (m) => files.has(m.id) || newTrips.has(m.tripId) || !gone.has(`${TOMBSTONE}${m.id}`),
-          )
-          .map((m) => m.id),
-      ]);
-      for (const row of data.settings) {
-        const l = docLink(row);
-        if (!l || !known.has(l.docId) || (await db.kv.get(row.key))) continue;
-        result.links += 1;
-        if (!dryRun) await db.kv.add({ key: row.key, value: l });
-      }
+
       // The originals this restore brings back, decided now and remembered
-      // before any is written: a file of its own un-deletes one, a record
-      // alone only on a trip this restore adds. Whatever is not stored by the
+      // before any is written: every one it describes that is not here, on a
+      // trip that is — unless it was deleted here, when only a trip this
+      // restore adds brings it back regardless. Whatever is not stored by the
       // end — absent, damaged, or cut off part-way — stays listed for the NAS
       // or another backup to fill, and is never dropped from what this device
       // sends on.
+      const tombs = new Map(
+        (await db.kv.where('key').startsWith(TOMBSTONE).toArray()).map((r) => [
+          r.key.slice(TOMBSTONE.length),
+          r.value,
+        ]),
+      );
       const tripsHere = new Set([
         ...((await db.trips.toCollection().primaryKeys()) as string[]),
         ...newTrips,
       ]);
-      const wanted = [...described.values()].filter(
-        (m) =>
-          !here.has(m.id) &&
-          tripsHere.has(m.tripId) &&
-          (filed(m.id) || newTrips.has(m.tripId) || !gone.has(`${TOMBSTONE}${m.id}`)),
+      const missing = [...described.values()].filter(
+        (m) => !here.has(m.id) && tripsHere.has(m.tripId),
       );
+      const wanted = missing.filter((m) => newTrips.has(m.tripId) || !tombs.has(m.id));
+      const legacyIds = new Set(legacy.map((p) => p.id));
+      for (const m of missing)
+        if (!newTrips.has(m.tripId) && tombs.has(m.id) && (legacyIds.has(m.id) || files.has(m.id)))
+          revive.set(m.id, tombs.get(m.id));
+      // What each document is for comes back with it. Nothing else in the
+      // key/value rows does: device settings and sync state stay this device's.
+      // A link already here — made, or taken off — is this device's word on it.
+      const known = new Set([...here, ...wanted.map((m) => m.id), ...legacyIds]);
+      for (const row of data.settings) {
+        const l = docLink(row);
+        if (!l || (await db.kv.get(row.key))) continue;
+        // An embedded copy is checked already; a ZIP file only as it is written.
+        if (revive.has(l.docId) && !legacyIds.has(l.docId)) {
+          reviveLinks.push({ key: row.key, value: l });
+          continue;
+        }
+        if (!known.has(l.docId)) continue;
+        if (!l.off) result.links += 1;
+        if (!dryRun) await db.kv.add({ key: row.key, value: l });
+      }
       if (!dryRun) {
-        // Restoring a photo from a backup un-deletes it, here and (via sync) elsewhere.
         await db.kv.bulkDelete(wanted.map((m) => `${TOMBSTONE}${m.id}`));
         await rememberOriginals(wanted);
       }
+      // Embedded copies are already proven (or left out, above): each is the
+      // original, so storing it un-deletes it, here and (via sync) elsewhere.
       const added = await addMissing(db.photos, legacy, (r) => r.id, { compare: false });
       if (added.length && !dryRun) {
         await db.kv.bulkDelete(added.map((p) => `${TOMBSTONE}${p.id}`));
         await settleOriginals(added.map((p) => p.id));
       }
-      // ZIP photos are checked now and written below, a few at a time.
-      zipToAdd = await addMissing(db.photos, zipPhotos, (r) => r.id, {
-        compare: false,
-        write: false,
-      });
+      // ZIP photos are checked now and written below, a few at a time. One
+      // deleted here that nothing brings back is not written at all.
+      zipToAdd = (
+        await addMissing(db.photos, zipPhotos, (r) => r.id, { compare: false, write: false })
+      ).filter((p) => !tombs.has(p.id) || revive.has(p.id) || newTrips.has(p.tripId));
       result.photos = added.length + zipToAdd.length;
+      if (dryRun) {
+        // A preview has checked every file already: count what comes back with them.
+        const coming = new Set(zipToAdd.map((p) => p.id));
+        result.links += reviveLinks.filter((r) => coming.has(r.value.docId) && !r.value.off).length;
+      }
       // A real restore learns which ZIP files are whole as it writes them.
       const stored = new Set([...added, ...(dryRun ? zipToAdd : [])].map((p) => p.id));
       result.outstanding = wanted.filter((m) => !stored.has(m.id));
@@ -985,10 +1080,22 @@ export async function importBackup(
       }
       await db.transaction('rw', db.photos, db.kv, async () => {
         const existing = await db.photos.bulkGet(batch.map((p) => p.id));
-        // Deleted since this restore began: that decision is the newer one.
         const dead = await db.kv.bulkGet(batch.map((p) => `${TOMBSTONE}${p.id}`));
-        const fresh = batch.filter((_, j) => !existing[j] && !dead[j]);
+        // Deleted since this restore began: that decision is the newer one.
+        // The deletion it found, these proven bytes answer.
+        const back = (j: number) =>
+          !!dead[j] && revive.has(batch[j].id) && same(dead[j]!.value, revive.get(batch[j].id));
+        const fresh = batch.filter((_, j) => !existing[j] && (!dead[j] || back(j)));
         if (fresh.length) await db.photos.bulkAdd(fresh);
+        const revived = new Set(fresh.filter((p) => revive.has(p.id)).map((p) => p.id));
+        if (revived.size) {
+          await db.kv.bulkDelete([...revived].map((id) => `${TOMBSTONE}${id}`));
+          for (const r of reviveLinks)
+            if (revived.has(r.value.docId) && !(await db.kv.get(r.key))) {
+              await db.kv.add(r);
+              if (!r.value.off) result.links += 1;
+            }
+        }
         await settleOriginals(batch.filter((_, j) => !dead[j]).map((p) => p.id));
         result.photos += fresh.length;
       });

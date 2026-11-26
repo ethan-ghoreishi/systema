@@ -186,7 +186,8 @@
     return priced.fxPending ? undefined : priced.amountGBP;
   }
 
-  const spansNight = $derived(!!backDate && backDate > outDate);
+  // Only two known days can span a night: the way back alone says nothing of it.
+  const spansNight = $derived(!!outDate && !!backDate && backDate > outDate);
 
   const fareFields = (leg: Leg, which: 'out' | 'back') => {
     const local = money(leg.fare);
@@ -207,8 +208,9 @@
         ? { paidNights, overnight: `Hotel ×${paidNights}` }
         : spansNight && sleep === 'airport'
           ? { paidNights: 0, overnight: 'Airport sleep' }
-          : spansNight && sleep === 'unknown'
-            ? { paidNights: undefined, overnight: undefined }
+          : (spansNight && sleep === 'unknown') || !outDate || !backDate
+            ? // Undecided, or a length nobody knows yet: never no nights.
+              { paidNights: undefined, overnight: undefined }
             : { paidNights: 0, overnight: undefined };
     const fares = { ...fareFields(out, 'out'), ...fareFields(back, 'back') };
     // Everything the editor does not ask about belongs to the option still:

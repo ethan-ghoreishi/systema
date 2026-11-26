@@ -55,12 +55,31 @@ function offsetAt(tz: string, t: number): number {
 const WALL = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/;
 
 /**
+ * A wall-clock string's parts, only where they name a real day and time: a
+ * 13th month or a 31 April would otherwise roll into another date unseen, or
+ * throw where a reader formats it. Every reader of a stored or imported date
+ * goes through here, so they all agree on what is a date.
+ */
+function wallMatch(wall: string | undefined): RegExpMatchArray | undefined {
+  const m = wall?.match(WALL);
+  if (!m) return undefined;
+  const [y, mo, d, h, mi] = m.slice(1).map((v) => Number(v ?? 0));
+  const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= days && h < 24 && mi < 60 ? m : undefined;
+}
+
+/** A real calendar day written 'YYYY-MM-DD', and nothing else. */
+export const isIsoDay = (v: unknown): v is string =>
+  typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !!wallMatch(v);
+
+/**
  * The instant (ms) of a wall-clock time in `tz` ('YYYY-MM-DD' = midnight).
  * A time skipped by a DST jump resolves forward; a repeated hour takes the
- * first occurrence. No zone: the device's zone. Undefined if unparseable.
+ * first occurrence. No zone: the device's zone. Undefined if unparseable or
+ * not a real date.
  */
 export function wallToInstant(wall: string | undefined, tz?: string): number | undefined {
-  const m = wall?.match(WALL);
+  const m = wallMatch(wall);
   if (!m) return undefined;
   const [y, mo, d, h = '0', mi = '0'] = m.slice(1);
   if (!isValidTz(tz)) {
@@ -114,7 +133,7 @@ const MONTHS = [
  * and no Intl wording, which differs between engines).
  */
 export function wallParts(wall: string) {
-  const m = wall.match(WALL);
+  const m = wallMatch(wall);
   if (!m) return undefined;
   const [y, mo, d, h, mi] = m.slice(1);
   const dow = new Date(Date.UTC(+y, +mo - 1, +d)).getUTCDay();

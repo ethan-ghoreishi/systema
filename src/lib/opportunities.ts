@@ -11,7 +11,7 @@ import {
 import { destTransferByCity, hotelNightCost, ukTransferByAirport } from './insights';
 import { currencyForCountry } from './currencies';
 import { scenarioPattern, type StopoverScenario } from './trip-shape';
-import { suggestTz, HOME_TZ } from './tz';
+import { isIsoDay, suggestTz, HOME_TZ } from './tz';
 import {
   accommodationUndecided,
   invalidateOptionEstimates,
@@ -178,7 +178,7 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
 
 /** 'YYYY-MM-DDTHH:mm' from a date, a clock time and any day the time rolls over. */
 function wall(date: string, time: string | undefined, dayOffset = 0): string | undefined {
-  if (!date || !time) return undefined;
+  if (!isIsoDay(date) || !time) return undefined;
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + dayOffset);
   return `${d.toISOString().slice(0, 10)}T${time}`;
@@ -309,7 +309,7 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
       outbound: {
         at: wall(option.outDate, option.outDep),
         // The day, where it is known and the clock is not: never dropped.
-        ...(option.outDate && !option.outDep ? { day: option.outDate } : {}),
+        ...(isIsoDay(option.outDate) && !option.outDep ? { day: option.outDate } : {}),
         tz: HOME_TZ,
         mode: 'flight',
         ...(option.outRoute[0] ? { hub: option.outRoute[0] } : {}),
@@ -325,7 +325,7 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
     // from.
     const homeExit = {
       mode: 'flight',
-      ...(option.backDate && !option.backDep ? { day: option.backDate } : {}),
+      ...(isIsoDay(option.backDate) && !option.backDep ? { day: option.backDate } : {}),
       ...(option.backRoute[0] ? { hub: option.backRoute[0] } : {}),
       ...(firstFlight(option.backFlights) ? { number: firstFlight(option.backFlights) } : {}),
       ...(safeLink(option.backLink) ? { link: safeLink(option.backLink) } : {}),

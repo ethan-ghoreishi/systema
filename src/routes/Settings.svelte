@@ -295,15 +295,9 @@
         return `${describe(r, false)} ${metas.length} photo(s) it lists are not on this device: they are remembered, and ${nasBackup.configured ? 'come down on the next sync with the NAS' : 'a backup file that holds them can still bring them back'}.`;
       // The records are in by now, whatever happens to the files.
       const got = metas.length
-        ? await nasBackup.restorePhotos(metas).catch((err: unknown) => ({
-            fetched: 0,
-            missing: [],
-            stopped: err instanceof Error ? err.message : String(err),
-          }))
-        : { fetched: 0, missing: [] };
-      if ('stopped' in got)
-        return `${describe(r, false)} Fetching its photos from the NAS stopped (${got.stopped}). What arrived is kept; the rest are remembered, and come down on the next sync.`;
-      return `${describe(r, false)}${got.fetched ? ` ${got.fetched} photo(s) fetched from the NAS.` : ''}${got.missing.length ? ` ${got.missing.length} photo(s) this backup lists are not on the NAS — listed under Backup.` : ''}`;
+        ? await nasBackup.restorePhotos(metas)
+        : { fetched: 0, unproven: 0, missing: [] };
+      return `${describe(r, false)}${got.fetched ? ` ${got.fetched} photo(s) fetched from the NAS.` : ''}${got.unproven ? ` ${got.unproven} photo(s) fetched from the NAS from before digests were recorded: the right size, but not provably the original.` : ''}${got.missing.length ? ` ${got.missing.length} photo(s) this backup lists are not on the NAS — listed under Backup.` : ''}${got.stopped ? ` Fetching its photos from the NAS stopped (${got.stopped}). What arrived is kept; the rest are remembered, and come down on the next sync.` : ''}`;
     });
 
   async function onImportFile(e: Event): Promise<void> {

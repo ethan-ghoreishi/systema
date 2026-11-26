@@ -164,6 +164,18 @@ export interface SyncAttempt {
   message: string;
 }
 
+/** What fetching a restore's outstanding originals from the NAS came to. */
+export interface RestoredPhotos {
+  /** Stored, and proven to be the original. */
+  fetched: number;
+  /** Stored at the right size, recorded before digests: not provable. */
+  unproven: number;
+  /** The NAS has no file for them, or not the original's. */
+  missing: PhotoMeta[];
+  /** Why it stopped before asking for the rest, which stay outstanding. */
+  stopped?: string;
+}
+
 /** A photo that hasn't uploaded, and why (device-local). */
 export interface PhotoFailure {
   tripId: string;
@@ -255,10 +267,35 @@ async function applyMerge(local: SyncRecords, merged: SyncRecords): Promise<numb
   return changes + gone.length;
 }
 
-/** Re-derive trip dates from the merged legs (deterministic on every device). */
-async function fixDerivedDates(): Promise<void> {
-  const [trips, cities] = await Promise.all([db.trips.toArray(), db.cities.toArray()]);
+/**
+ * The trips whose dates rest on something that differs between two record
+ * sets: a leg, or leaving and getting home. Not the stored dates themselves —
+ * a version that derives them another way rewrites those on every sync, and
+ * answering each rewrite with one of our own would never settle.
+ */
+function datesMoved(a: SyncRecords, b: SyncRecords): Set<string> {
+  const A = new Map(a.cities.map((c) => [c.id, c]));
+  const B = new Map(b.cities.map((c) => [c.id, c]));
+  const before = new Map(a.trips.map((t) => [t.id, t]));
+  return new Set([
+    ...[...new Set([...A.keys(), ...B.keys()])]
+      .filter((id) => !same(A.get(id), B.get(id)))
+      .map((id) => (A.get(id) ?? B.get(id))!.tripId),
+    ...b.trips
+      .filter((t) => {
+        const o = before.get(t.id);
+        return !o || !same(o.outbound, t.outbound) || !same(o.homeward, t.homeward);
+      })
+      .map((t) => t.id),
+  ]);
+}
+
+/** Re-derive those trips' dates from the merged legs (deterministic on every device). */
+async function fixDerivedDates(tripIds: Set<string>): Promise<void> {
+  if (!tripIds.size) return;
+  const [trips, cities] = await Promise.all([db.trips.bulkGet([...tripIds]), db.cities.toArray()]);
   for (const trip of trips) {
+    if (!trip) continue;
     const patch = derivedTripFields(
       trip,
       cities.filter((c) => c.tripId === trip.id),
@@ -613,12 +650,17 @@ class NasBackup {
     return json?.bytes === bytes && json?.sha256 === sha256;
   }
 
-  /** The NAS says its copy hashes to something else. False when it can't say. */
-  private async nasHasOther(meta: PhotoMeta): Promise<boolean> {
-    const res = await this.request('GET', 'photo', `&id=${meta.id}&meta=1`);
-    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('json')) return false;
+  /**
+   * What the NAS says its copy hashes to, against the digest recorded: the
+   * same, something else, or no answer it can give ('unknown' — a failed
+   * request is not a match).
+   */
+  private async nasDigest(meta: PhotoMeta): Promise<'same' | 'other' | 'unknown'> {
+    const res = await this.request('GET', 'photo', `&id=${meta.id}&meta=1`).catch(() => null);
+    if (!res?.ok || !(res.headers.get('content-type') ?? '').includes('json')) return 'unknown';
     const json = (await res.json().catch(() => null)) as { sha256?: string } | null;
-    return typeof json?.sha256 === 'string' && json.sha256 !== meta.sha256;
+    if (typeof json?.sha256 !== 'string') return 'unknown';
+    return json.sha256 === meta.sha256 ? 'same' : 'other';
   }
 
   /**
@@ -723,6 +765,8 @@ class NasBackup {
    */
   private async uploadPhotos(
     only?: Set<string>,
+    /** Told of each one as it lands, so a failure later on cannot hide it. */
+    onUploaded?: () => void,
   ): Promise<{ uploaded: number; failed: number; waiting: number }> {
     const ids = await this.pendingPhotoIds();
     const queue = only ? ids.filter((id) => only.has(id)) : ids;
@@ -761,6 +805,7 @@ class NasBackup {
         try {
           await this.uploadOne(id, !!prev);
           uploaded += 1;
+          onUploaded?.();
           if (prev) {
             delete this.failures[id];
             await this.saveFailures();
@@ -1028,8 +1073,7 @@ class NasBackup {
     let photosUp = 0;
     try {
       const device = await thisDevice();
-      const up = await this.uploadPhotos();
-      photosUp = up.uploaded;
+      const up = await this.uploadPhotos(undefined, () => (photosUp += 1));
 
       const remote = await this.readLatest();
       const photos = await this.downloadPhotos(remote);
@@ -1057,6 +1101,7 @@ class NasBackup {
             remote ? toRecords(remote) : null,
             descends,
           );
+          const moved = datesMoved(local, result.merged);
           const changes = await applyMerge(local, result.merged);
           // What the merged data lists and this device hasn't got stays listed
           // until it arrives or is given up, whoever pushes next.
@@ -1082,7 +1127,7 @@ class NasBackup {
               } satisfies ConflictRecord,
             })),
           );
-          await fixDerivedDates();
+          await fixDerivedDates(moved);
           // This device now holds everything the NAS copy did.
           if (remote?.sync?.clock)
             await this.setClock(mergeClocks(await this.clock(), remote.sync.clock));
@@ -1217,26 +1262,37 @@ class NasBackup {
     const ids = Object.keys(this.failures);
     if (!ids.length) return { ok: true, message: 'No failed photos to retry.' };
     this.running = true;
+    let uploaded = 0;
     try {
       // Photos deleted since they failed have nothing left to retry.
       const present = new Set((await db.photos.bulkGet(ids)).filter(Boolean).map((p) => p!.id));
       for (const id of ids) if (!present.has(id)) delete this.failures[id];
       await this.saveFailures();
-      const r = await this.uploadPhotos(present);
+      await this.uploadPhotos(present, () => (uploaded += 1));
       await this.refreshCounts();
-      if (r.uploaded) this.schedule(1_000); // the snapshot can now list them as stored
+      if (uploaded) this.schedule(1_000); // the snapshot can now list them as stored
       const left = Object.keys(this.failures).length;
+      // Only the failed ones were tried: others may still be waiting their turn.
+      const queued = (await this.pendingPhotoIds()).length - left;
       return {
-        ok: left === 0,
-        partial: left > 0,
-        message: left
-          ? `${plural(r.uploaded, 'photo')} uploaded; ${plural(left, 'photo')} still failing.`
-          : `${plural(r.uploaded, 'photo')} uploaded. Every photo on this device is on the NAS.`,
+        ok: left === 0 && queued === 0,
+        partial: left > 0 || queued > 0,
+        message: [
+          `${plural(uploaded, 'photo')} uploaded.`,
+          left ? `${plural(left, 'photo')} still failing.` : '',
+          queued
+            ? `${plural(queued, 'other photo')} not on the NAS yet go up on the next sync.`
+            : '',
+          !left && !queued ? 'Every photo on this device is on the NAS.' : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
       };
     } catch (err) {
+      if (uploaded) this.schedule(1_000);
       return {
         ok: false,
-        message: `Retry failed (${this.safe(err instanceof Error ? err.message : String(err))}).`,
+        message: `Retry failed (${this.safe(err instanceof Error ? err.message : String(err))})${uploaded ? `, after ${plural(uploaded, 'photo')} uploaded` : ''}.`,
       };
     } finally {
       this.running = false;
@@ -1249,27 +1305,38 @@ class NasBackup {
    * since is not fetched. Reports the ones the NAS doesn't have — or has a
    * damaged copy of — instead of skipping them; those stay outstanding.
    */
-  async restorePhotos(metas: PhotoMeta[]): Promise<{ fetched: number; missing: PhotoMeta[] }> {
-    let fetched = 0;
-    const missing: PhotoMeta[] = [];
+  async restorePhotos(metas: PhotoMeta[]): Promise<RestoredPhotos> {
+    const out: RestoredPhotos = { fetched: 0, unproven: 0, missing: [] };
     const items: MissingPhotos['items'] = [];
-    for (const meta of metas) {
-      if (!(await outstandingPhotos())[meta.id]) continue;
-      const got = await this.fetchOriginal(meta);
-      if (got === 'added' || got === 'unproven') fetched += 1;
-      else if (got === 'absent' || got === 'damaged') {
-        missing.push(meta);
-        items.push({
-          id: meta.id,
-          tripId: meta.tripId,
-          ...(got === 'damaged' ? { damaged: true } : {}),
-        });
+    // Reached, so what the NAS said of it before is replaced by what it says now.
+    const asked: string[] = [];
+    try {
+      for (const meta of metas) {
+        if ((await outstandingPhotos())[meta.id]) {
+          const got = await this.fetchOriginal(meta);
+          asked.push(meta.id);
+          if (got === 'added') out.fetched += 1;
+          else if (got === 'unproven') out.unproven += 1;
+          else if (got === 'absent' || got === 'damaged') {
+            out.missing.push(meta);
+            items.push({
+              id: meta.id,
+              tripId: meta.tripId,
+              ...(got === 'damaged' ? { damaged: true } : {}),
+            });
+          }
+        } else asked.push(meta.id);
       }
+    } catch (err) {
+      // What arrived before it stopped is kept and said; the rest stay outstanding.
+      out.stopped = this.safe(err instanceof Error ? err.message : String(err));
     }
-    const ids = new Set(metas.map((m) => m.id));
-    await this.setMissing([...(this.missing?.items ?? []).filter((m) => !ids.has(m.id)), ...items]);
+    await this.setMissing([
+      ...(this.missing?.items ?? []).filter((m) => !asked.includes(m.id)),
+      ...items,
+    ]);
     await this.refreshCounts();
-    return { fetched, missing };
+    return out;
   }
 
   /**
@@ -1329,6 +1396,8 @@ class NasBackup {
       // On the NAS, but only as far as can be told: no digest recorded to
       // compare with, or a receiver that cannot say.
       let unproven = 0;
+      // A digest recorded, and none to be had from the NAS just now.
+      let unchecked = 0;
       if (listing) {
         // The size is in the listing; whether it is the same file takes the NAS
         // hashing it, one photo at a time. Only ever done when asked to check.
@@ -1338,8 +1407,12 @@ class NasBackup {
           for (let m = queue.shift(); m; m = queue.shift()) {
             if (!listing.has(m.id)) absent.push(m);
             else if (m.bytes != null && listing.get(m.id) !== m.bytes) damaged.push(m);
-            else if (m.sha256 && (await this.nasHasOther(m))) damaged.push(m);
             else if (!m.sha256) unproven += 1;
+            else {
+              const digest = await this.nasDigest(m);
+              if (digest === 'other') damaged.push(m);
+              else if (digest === 'unknown') unchecked += 1;
+            }
             onProgress?.((done += 1), metas.length);
           }
         };
@@ -1411,6 +1484,9 @@ class NasBackup {
         damaged.length
           ? `${plural(damaged.length, 'photo')} on the NAS not the original that was saved.`
           : '',
+        unchecked
+          ? `${plural(unchecked, 'photo')} could not be checked: the NAS did not say what ${unchecked === 1 ? 'its file holds' : 'their files hold'}. Check again later.`
+          : '',
         requeue.length
           ? `${plural(requeue.length, 'photo')} of those ${requeue.length === 1 ? 'is' : 'are'} on this device and will upload again on the next sync.`
           : '',
@@ -1418,7 +1494,10 @@ class NasBackup {
           ? `A sync would bring ${plural(incoming, 'change')} here and send ${plural(outgoing, 'change')}${conflicts.length ? `, with ${plural(conflicts.length, 'edit')} made on two devices` : ''}.`
           : 'This device and the NAS match.',
       ];
-      return { ok: problem.length === 0, message: lines.filter(Boolean).join(' ') };
+      return {
+        ok: problem.length === 0 && unchecked === 0,
+        message: lines.filter(Boolean).join(' '),
+      };
     } catch (err) {
       return {
         ok: false,

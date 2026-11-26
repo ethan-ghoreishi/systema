@@ -1,6 +1,6 @@
 import type { Opportunity, TripOption } from './db';
 import { MODE_DEFAULTS } from './readiness';
-import { wallParts } from './tz';
+import { isIsoDay, wallParts } from './tz';
 import type { MeasuredCost } from './insights';
 import { currencyForCountry } from './currencies';
 import { parseMoney, MONEY_HINT } from './money';
@@ -85,7 +85,9 @@ export const partyOf = (v: unknown): number | undefined =>
 /**
  * Read a search's `<name>.config.json`. Only the figures that decide a
  * re-priced total are taken; the rest of the run's settings are the finder's
- * business.
+ * business. A figure it leaves out is the usual allowance; one it gives that
+ * cannot be a price (negative, not a number) makes the file unreadable, never
+ * a silent fall back to the allowance for that line alone.
  */
 export function parseFinderConfig(text: string): FinderAssumptions | null {
   let cfg: Record<string, unknown>;
@@ -94,11 +96,17 @@ export function parseFinderConfig(text: string): FinderAssumptions | null {
   } catch {
     return null;
   }
-  if (!cfg || typeof cfg !== 'object') return null;
-  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return null;
+  let bad = false;
+  const n = (v: unknown) => {
+    if (v === undefined || v === null) return undefined;
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v;
+    bad = true;
+    return undefined;
+  };
   // The finder itself refuses fewer than one traveller: a figure 'per person'
   // for nobody, or for 2.5 people, is no party to price for.
-  if (cfg.travellers !== undefined && partyOf(cfg.travellers) === undefined) return null;
+  if (cfg.travellers != null && partyOf(cfg.travellers) === undefined) return null;
   const out: FinderAssumptions = {
     travellers: partyOf(cfg.travellers),
     destTransferPP: n(cfg.dest_transfer_pp),
@@ -107,7 +115,28 @@ export function parseFinderConfig(text: string): FinderAssumptions | null {
     esimPerTrip: n(cfg.esim_per_trip),
     earlyDepPenalty: n(cfg.early_dep_penalty),
   };
-  return Object.values(out).some((v) => v !== undefined) ? out : null;
+  return !bad && Object.values(out).some((v) => v !== undefined) ? out : null;
+}
+
+/**
+ * Which of the settings files picked with a results table are that table's:
+ * the one whose `csv_path` names it, or — where a file says nothing of its
+ * table — the one named `<table>.config.json`. A file that says it wrote
+ * another table is that table's, whatever it is called; two that both claim
+ * this one leave it unclear which run priced it ('ambiguous').
+ */
+export function finderConfigFor(
+  table: string,
+  configs: { name: string; text: string }[],
+): { text: string } | 'ambiguous' | null {
+  const file = table.toLowerCase();
+  const stem = file.replace(/\.csv$/i, '');
+  const mine = configs.filter((c) => {
+    const says = finderConfigTable(c.text);
+    return says ? says === file : c.name.toLowerCase() === `${stem}.config.json`;
+  });
+  if (mine.length > 1) return 'ambiguous';
+  return mine[0] ? { text: mine[0].text } : null;
 }
 
 /**
@@ -160,16 +189,10 @@ export function flightLinkFacts(link: string | undefined): LinkFacts | null {
   return {
     from,
     to,
-    ...(date && realDate(date) ? { date } : {}),
+    ...(isIsoDay(date) ? { date } : {}),
     ...(LONDON_AIRPORTS.has(to) && !LONDON_AIRPORTS.has(from) ? { home: true as const } : {}),
   };
 }
-
-/** A calendar day that exists: 2027-02-30 is a typing mistake, not the 2nd of March. */
-const realDate = (d: string) => {
-  const t = new Date(`${d}T00:00:00Z`);
-  return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
-};
 
 // ---- Reading the finder's CSV ----
 
@@ -428,7 +451,8 @@ export function parseFinderCsv(text: string): ParsedSearch {
     // A return day the table leaves blank is not known: never the outbound's.
     const backDate = at(r, 'Back date') ?? '';
     for (const d of [outDate, backDate].filter(Boolean))
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !realDate(d))
+      // A calendar day that exists: 2027-02-30 is a typing mistake, not the 2nd of March.
+      if (!isIsoDay(d))
         throw new OptionParseError(
           `${city}: “${d}” is not a date this can read. The search writes 2027-03-12; a spreadsheet may have changed it. Pick the .csv file the search saved.`,
         );
@@ -507,23 +531,44 @@ export function parseGroundHours(v: string | undefined): number | undefined {
  */
 export function blockers(o: TripOption): string[] {
   const out: string[] = [];
-  const reversed = !!o.backDate && !!o.outDate && o.backDate < o.outDate;
+  // Read nowhere as a day (see isIsoDay), so nothing about it can be checked.
+  if ([o.outDate, o.backDate].some((d) => d && !isIsoDay(d)))
+    out.push('A date here is not a real day. Check it in Edit.');
+  const reversed = isIsoDay(o.backDate) && isIsoDay(o.outDate) && o.backDate < o.outDate;
   if (reversed) out.push('The return is dated before the outbound.');
   if (o.groundH != null && o.groundH <= 0) out.push('There is no time on the ground.');
   // The actual days: an outbound landing after midnight (+1) is on the next
   // one, and a return that same morning before it has nothing to leave from.
+  // Each clock is local to its own airport, so the two are read against each
+  // other only where they share one; between two airports (an open jaw) a
+  // clock gap smaller than their zones can differ by says nothing either way.
   const lands = dated(o.outDate, o.outArr, o.outArrDay);
   const leaves = dated(o.backDate, o.backDep);
-  if (!reversed && lands && leaves && leaves <= lands) out.push('You would leave before you land.');
+  const [landAt, leaveFrom] = [o.outRoute.at(-1), o.backRoute[0]];
+  if (!reversed && lands != null && leaves != null) {
+    const gap = (leaves - lands) / 3_600_000;
+    if (!landAt || !leaveFrom || landAt === leaveFrom) {
+      if (gap <= 0) out.push('You would leave before you land.');
+    } else if (gap <= ZONE_SPREAD_H)
+      out.push(
+        `You land at ${landAt} and leave from ${leaveFrom}, each time local to its airport: under ${ZONE_SPREAD_H} hours apart on the clock, the return may leave before you land. Check both times.`,
+      );
+  }
   return out;
 }
 
-/** 'YYYY-MM-DDTHH:MM' for a day, a clock time and the days added to it; undefined if either is unknown. */
-function dated(day: string | undefined, hhmm: string | undefined, plus = 0): string | undefined {
-  if (!day || !hhmm || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + plus);
-  return `${d.toISOString().slice(0, 10)}T${hhmm.padStart(5, '0')}`;
+// shortcut: no airport zone table, so two airports' clocks are assumed within
+// 5 hours of each other (Atlantic to the Gulf); add zones if searches go wider.
+const ZONE_SPREAD_H = 5;
+
+/**
+ * A day, a clock time and the days added to it, as one comparable figure (ms,
+ * the clock read as if UTC); undefined if either is unknown or not a real date.
+ */
+function dated(day: string | undefined, hhmm: string | undefined, plus = 0): number | undefined {
+  if (!isIsoDay(day) || !hhmm || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(hhmm.padStart(5, '0')))
+    return undefined;
+  return Date.parse(`${day}T${hhmm.padStart(5, '0')}Z`) + plus * 86_400_000;
 }
 
 // ---- Re-pricing against the ledger ----
@@ -673,7 +718,12 @@ export function accommodationUndecided(o: TripOption): boolean {
   // its arrangement ("Hotel ×1", "Airport sleep") was priced on that before
   // this existed and still is: only a blank one is genuinely undecided.
   return (
-    o.source === 'manual' && o.backDate > o.outDate && o.paidNights == null && !o.overnight?.trim()
+    o.source === 'manual' &&
+    // Only two known days can span a night: a lone one says nothing of it.
+    !!o.outDate &&
+    o.backDate > o.outDate &&
+    o.paidNights == null &&
+    !o.overnight?.trim()
   );
 }
 
@@ -937,7 +987,7 @@ export const optionMetric = (r: PricedOption, by: OptionSort): number | null =>
 
 /** Earliest first, with no date yet after every date. */
 const byDate = (a: PricedOption, b: PricedOption) =>
-  (a.option.outDate || '9999').localeCompare(b.option.outDate || '9999') ||
+  (firstDay(a.option) || '9999').localeCompare(firstDay(b.option) || '9999') ||
   (a.option.outDep ?? '').localeCompare(b.option.outDep ?? '');
 
 /**
@@ -1052,13 +1102,17 @@ export function explainReversal(rows: PricedOption[]): string {
  * Linux writes 'Sat, 13 Feb'), and two of those joined by a dash read badly.
  */
 export function optionDates(o: TripOption): string {
-  if (!o.outDate) return 'No date yet';
-  const a = wallParts(o.outDate);
-  if (!a) return o.outDate;
   const dayOf = (p: NonNullable<ReturnType<typeof wallParts>>) =>
     `${p.weekday.slice(0, 3)} ${p.day}`;
   const withMonth = (p: NonNullable<ReturnType<typeof wallParts>>) =>
     `${dayOf(p)} ${p.month.slice(0, 3)}`;
+  if (!o.outDate) {
+    // The way back known on its own is still a day to see and weigh.
+    const back = o.backDate ? wallParts(o.backDate) : undefined;
+    return back ? `Back ${withMonth(back)}, way out not set` : 'No date yet';
+  }
+  const a = wallParts(o.outDate);
+  if (!a) return o.outDate;
   // Not known is not the same day: a return nobody gave is said to be missing.
   if (!o.backDate) return `${withMonth(a)}, return not set`;
   const b = o.backDate !== o.outDate ? wallParts(o.backDate) : undefined;
@@ -1135,8 +1189,11 @@ export interface OpportunityView {
   pastCount: number;
 }
 
-/** Still ahead: dated today or later, or not dated yet. */
-const isAhead = (o: TripOption, today: string) => !o.outDate || o.outDate >= today;
+/** The first day an option is known to travel: out, else back. */
+const firstDay = (o: TripOption) => o.outDate || o.backDate;
+
+/** Still ahead: its first known day is today or later, or it has no day yet. */
+const isAhead = (o: TripOption, today: string) => !firstDay(o) || firstDay(o) >= today;
 
 /**
  * Price and order every option of an opportunity. Dates that have gone are set
@@ -1157,7 +1214,7 @@ export function viewOpportunity(
     by,
   );
   const past = [...priced.filter((r) => !isAhead(r.option, today))].sort((a, b) =>
-    b.option.outDate.localeCompare(a.option.outDate),
+    firstDay(b.option).localeCompare(firstDay(a.option)),
   );
   const eligible = rows.filter((r) => !r.blockers.length && optionMetric(r, by) != null);
   const best =

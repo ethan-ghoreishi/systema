@@ -915,9 +915,10 @@ test('a flight link is a starting point: kept as it is, read only where it speak
       legs: legs.map((c) => ({ name: c.name, entry: c.entry, exit: c.exit })),
     };
   });
+  // The day home ends it; when it starts is not known yet.
   expect(back).toEqual({
     outbound: undefined,
-    startDate: '2027-03-14',
+    startDate: '',
     endDate: '2027-03-14',
     legs: [
       {

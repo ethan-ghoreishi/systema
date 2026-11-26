@@ -19,6 +19,7 @@
     deleteCity,
     deleteTrip,
     moveCity,
+    saveDeparture as saveDepartureEdit,
     updateCity,
     updateTrip,
   } from '../lib/trips';
@@ -175,17 +176,16 @@
     };
   }
 
-  async function saveDeparture(key: string, wall: string, plan: DepartPlan) {
-    // Replace, never merge: the editor was given the stored plan to start
-    // from, so anything merged back under it would undo every field emptied.
-    if (key === 'outbound') {
-      await updateTrip(id, { outbound: { ...plan, at: wall || undefined } });
-    } else if (key === 'homeward') {
-      await updateTrip(id, { homeward: { ...plan, at: wall || undefined } });
-    } else {
-      await updateCity(key, { departure: wall || undefined, exit: plan });
-      delete legErrors[key];
-    }
+  async function saveDeparture(
+    opened: { key: string; wall: string; plan: DepartPlan },
+    wall: string,
+    plan: DepartPlan,
+  ) {
+    // What the editor changed, fields it emptied included (it started from
+    // the stored plan), laid on the departure as it is now: a check-in or a
+    // booking saved elsewhere since it opened stays.
+    await saveDepartureEdit(id, opened.key, opened, { wall, plan });
+    delete legErrors[opened.key];
     flashSaved();
   }
 
@@ -688,7 +688,7 @@
       plan={e.plan}
       fromHint={e.from}
       only={e.only}
-      onSave={(wall, plan) => saveDeparture(e.key, wall, plan)}
+      onSave={(wall, plan) => saveDeparture(e, wall, plan)}
       onClose={() => (editing = null)}
     />
   {/if}

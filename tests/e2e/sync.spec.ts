@@ -1320,3 +1320,161 @@ test('a conflict is never resolved over something newer, or twice', async ({ mak
   await card('Test stop').getByRole('button', { name: 'Keep the one in place' }).click();
   await expect(card('Test stop')).toHaveCount(0);
 });
+
+test('a leg edited on two devices, and either version chosen later, always arrives before it leaves', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const mac = await device(makeContext, nas);
+  const { trip } = await seedTrip(phone);
+  const leg = await app(
+    phone,
+    async (m, trip) => {
+      const id = await m.addCity(trip, 'Verona', 'EUR');
+      await m.updateCity(id, {
+        tz: 'Europe/Rome',
+        arrival: '2027-03-12T08:00',
+        departure: '2027-03-12T20:00',
+      });
+      return id;
+    },
+    trip,
+  );
+  await sync(phone);
+  await sync(mac);
+  // One device moves the arrival to 17:00, the other the departure to 10:00.
+  await app(phone, (m, id) => m.updateCity(id, { arrival: '2027-03-12T17:00' }), leg);
+  await app(mac, (m, id) => m.updateCity(id, { departure: '2027-03-12T10:00' }), leg);
+  await sync(phone);
+  await sync(mac);
+  await sync(phone);
+  const times = (p: Page) =>
+    app(
+      p,
+      async (m, id) => {
+        const c = await m.db.cities.get(id);
+        return [c.arrival, c.departure];
+      },
+      leg,
+    );
+  for (const p of [phone, mac]) {
+    const [arr, dep] = await times(p);
+    expect(arr < dep).toBe(true);
+  }
+  expect(await times(mac)).toEqual(await times(phone));
+  const recorded = await app(mac, async (m) =>
+    (await m.db.kv.where('key').startsWith('conflict:').toArray()).map((r: any) => ({
+      key: r.key,
+      ...r.value,
+    })),
+  );
+  expect(recorded).toHaveLength(1);
+  expect(Object.keys(recorded[0].fields).sort()).toEqual(['arrival', 'departure', 'tz']);
+  // A record naming the arrival alone — as an older version kept one — would
+  // put 17:00 beside the 10:00 in place: refused, the leg as it is.
+  const before = await times(mac);
+  const older = {
+    ...recorded[0],
+    key: 'conflict:older',
+    whole: undefined,
+    at: Date.now() + 3_600_000,
+    fields: { arrival: { kept: before[0], other: '2027-03-12T17:00' } },
+  };
+  await app(mac, (m, c) => m.db.kv.put({ key: c.key, value: { ...c, key: undefined } }), older);
+  const outcome = await app(
+    mac,
+    async (_m, c) => {
+      const { useOtherVersion } = await import(
+        /* @vite-ignore */ '/src/lib/conflicts.ts' as string
+      );
+      return useOtherVersion(c).then(
+        () => 'used',
+        (e: Error) => e.message,
+      );
+    },
+    older,
+  );
+  expect(outcome).toContain('would leave this leg before it arrives');
+  expect(await times(mac)).toEqual(before);
+});
+
+test('sync and backup status keep what is unproven, untried or already taken in view', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const { trip } = await seedTrip(phone);
+  const add = (body: string) =>
+    app(phone, (m, a: any) => m.addPhoto(new Blob([a.body], { type: 'image/png' }), a.target), {
+      body,
+      target: { tripId: trip, kind: 'cover' },
+    });
+  const first = await add('first');
+  expect((await sync(phone)).ok).toBe(true);
+
+  // A digest recorded, and the NAS unable to give its own just now: not a pass.
+  nas.metaDown = true;
+  const check = await app(phone, (m) => m.nasBackup.check());
+  expect(check.ok).toBe(false);
+  expect(check.message).toContain('1 photo could not be checked');
+  nas.metaDown = false;
+  expect((await app(phone, (m) => m.nasBackup.check())).ok).toBe(true);
+
+  // An upload that lands, then a refusal of the receiver as a whole: what it
+  // took is still said.
+  const second = await add('second');
+  const third = await add('third');
+  nas.failPhotos.set(third, 403);
+  const stopped = await sync(phone);
+  expect(stopped.ok).toBe(false);
+  expect(stopped.message).toContain('The NAS took 1 photo');
+  expect(nas.photos.has(second)).toBe(true);
+
+  // Retrying the failed ones only never claims the rest are up.
+  nas.failPhotos.set(third, 500);
+  await sync(phone);
+  nas.failPhotos.delete(third);
+  const fourth = await add('fourth');
+  const retried = await app(phone, (m) => m.nasBackup.retryFailed());
+  expect(retried.message).toContain('1 photo uploaded.');
+  expect(retried.message).toContain('1 other photo not on the NAS yet go up on the next sync');
+  expect(retried.message).not.toContain('Every photo on this device is on the NAS');
+  expect([retried.ok, retried.partial]).toEqual([false, true]);
+  expect(nas.photos.has(fourth)).toBe(false);
+
+  // A restore's originals: one proven, one from before digests (the right
+  // size, not provable), and then the NAS gone part-way. Each said apart.
+  const mac = await device(makeContext, nas);
+  const old = 'nodigest-0001';
+  nas.photos.set(old, Buffer.from('legacy'));
+  const metas = await app(
+    phone,
+    async (m, ids: string[]) => {
+      const rows = await m.db.photos.bulkGet(ids);
+      return rows.map(({ blob: _b, ...meta }: any) => meta);
+    },
+    [first, second],
+  );
+  const legacy = { ...metas[0], id: old, bytes: 6, sha256: undefined };
+  const got = await app(
+    mac,
+    async (m, all: any[]) => {
+      const waiting = Object.fromEntries(all.map((x) => [x.id, x]));
+      await m.db.kv.put({ key: 'local:outstandingPhotos', value: waiting });
+      const r = await m.nasBackup.restorePhotos(all.slice(0, 2));
+      return { fetched: r.fetched, unproven: r.unproven, stopped: r.stopped };
+    },
+    [metas[0], legacy, metas[1]],
+  );
+  expect(got).toEqual({ fetched: 1, unproven: 1, stopped: undefined });
+  nas.unreachable = true;
+  const cut = await app(mac, async (m, meta: any) => m.nasBackup.restorePhotos([meta]), metas[1]);
+  expect(cut.stopped).toBeTruthy();
+  expect([cut.fetched, cut.unproven]).toEqual([0, 0]);
+  expect(
+    await app(mac, async (m) =>
+      Object.keys((await m.db.kv.get('local:outstandingPhotos'))?.value ?? {}),
+    ),
+  ).toEqual([metas[1].id]);
+});

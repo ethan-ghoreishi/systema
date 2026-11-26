@@ -443,16 +443,24 @@ Settings and Home then say the last backup file is missing them.
 **Documents and older versions of the app.** A version from before documents
 syncs, stores and backs up the originals without showing them, and carries what
 they are for through its own edits and pushes. Where it could lose something it
-is refused before it can: a full backup file holding document links is
-version 2, which that version's restore turns down without writing anything
-(update it, then restore), and receiver version 4 refuses its push when it could
-not fetch an original the NAS lists. A NAS snapshot file restored there brings
+is refused before it can. A copy is version 2, which that version turns down
+without writing anything, when it holds document links (a full backup file) or
+lists an original nobody here holds yet (a backup file, or a NAS snapshot — with
+any receiver version): that version would keep only the originals it can fetch
+and its next copy would forget the rest. Its restore of such a file, and its
+sync while the NAS's newest snapshot is one, stop with "not a version 1 systema
+backup"; its own edits stay on it until it is updated. Once every original
+listed is here again, or given up with **Stop looking**, copies are version 1
+again. Receiver version 4 also refuses its push when it could not fetch an
+original the NAS lists. A NAS snapshot file restored there brings
 back records without their files, as it always has; its next sync with the NAS
 brings back the rest. One thing it still does: deleting an expense there deletes
 a receipt saved with it before this version — unless it has since been given
-another use here, in which case it comes back on the next sync. Taking an older
-receipt off its own expense here is a link row of its own, which that version
-carries but does not read. No update is required before syncing.
+another use here, in which case it comes back on the next sync. Taking a document
+off a booking or payment here — or moving it — is a link row of its own saying
+so, which that version carries but does not read, and which no older backup or
+snapshot restored over it can undo. No update is required before syncing, unless
+an original is still waiting to come back (see above).
 
 **Getting back something deleted** (deletions sync to every device): restore
 the last backup file that had it, or pick an older snapshot from

@@ -17,7 +17,7 @@
     type Departure,
   } from '../lib/readiness';
   import { deviceTz, wallLabel } from '../lib/tz';
-  import { updateCity, updateTrip } from '../lib/trips';
+  import { saveDeparture as saveDepartureEdit } from '../lib/trips';
   import { downloadBlob, shareOrDownload } from '../lib/download';
   import { tripDisplayName } from '../lib/trip-shape';
   import { focusOpener } from '../lib/ui-memory';
@@ -80,17 +80,10 @@
     return cities.find((c) => c.id === d.cityId)?.base?.name ?? '';
   }
 
-  async function saveDeparture(d: Departure, wall: string, plan: DepartPlan) {
-    if (d.key === 'outbound') {
-      // The plan replaces what was stored rather than being laid over it: the
-      // editor started from the stored one, so merging would bring back every
-      // field just emptied — a coach reference written into the flight's slot
-      // could never be taken out again.
-      await updateTrip(trip.id, { outbound: { ...plan, at: wall } });
-    } else {
-      await updateCity(d.key, { departure: wall, exit: plan });
-    }
-  }
+  // What the editor changed, fields it emptied included, laid on the departure
+  // as it is now: nothing saved elsewhere since it opened is put back.
+  const saveDeparture = (d: Departure, wall: string, plan: DepartPlan) =>
+    saveDepartureEdit(trip.id, d.key, { wall: d.wall, plan: d.plan }, { wall, plan });
 
   function icsFile(): File {
     const text = departuresIcs(trip.id, tripDisplayName(trip, cities), deps, Date.now());

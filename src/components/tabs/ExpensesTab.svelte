@@ -14,7 +14,7 @@
   import ExpenseCapture from '../ExpenseCapture.svelte';
   import Icon from '../Icon.svelte';
   import BookNeed from '../BookNeed.svelte';
-  import { tripNeeds, type Need } from '../../lib/needs';
+  import { needForRow, tripNeeds, type Need } from '../../lib/needs';
 
   let { trip }: { trip: Trip } = $props();
 
@@ -51,13 +51,10 @@
   }
   function openEdit(e: Expense) {
     const all = tripNeeds(trip, cities, expenses, $stopsQ ?? []);
-    // The row says which ticket it waits for; one key can be another departure's by now.
-    const need =
-      e.skeleton && e.need
-        ? (all.find((n) => n.waitingId === e.id && n.book) ??
-          all.find((n) => n.key === e.need && n.book))
-        : undefined;
-    if (need) {
+    // The row says which ticket it waits for; one key can be another departure's
+    // by now, and a ticket for a leg that has gone is no booking to open.
+    const need = e.skeleton && e.need ? needForRow(all, e) : undefined;
+    if (need?.book) {
       const owner = all.find((n) => n.key === need.coveredBy);
       booking = owner ?? need;
       return;
@@ -181,14 +178,9 @@
       {cities}
       expense={captureExpense}
       onClose={() => (captureOpen = false)}
-      onBooking={(key) => {
+      onBooking={() => {
         const all = tripNeeds(trip, cities, expenses, $stopsQ ?? []);
-        const need =
-          all.find(
-            (n) =>
-              !!captureExpense &&
-              (n.paymentId === captureExpense.id || n.waitingId === captureExpense.id),
-          ) ?? all.find((n) => n.key === key);
+        const need = captureExpense ? needForRow(all, captureExpense) : undefined;
         captureOpen = false;
         if (need?.book) booking = need;
       }}

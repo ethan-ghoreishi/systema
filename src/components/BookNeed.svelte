@@ -7,10 +7,12 @@
   import {
     bookNeed,
     bookingDetails,
+    bookingFields,
     expenseForNeed,
     needDocRef,
     tripNeeds,
     STATE_WORD,
+    type BookingFields,
     type Need,
   } from '../lib/needs';
   import { recentOperators } from '../lib/expense-defaults';
@@ -66,10 +68,10 @@
           cities,
           docRef: needDocRef(currentNeed),
           // Any other ticket this one could be part of — not one that is
-          // itself part of this.
-          otherTickets: all.filter(
-            (n) => n.kind === 'flight' && n.key !== need.key && n.coveredBy !== need.key,
-          ),
+          // itself part of this — named by the departure it is for.
+          otherTickets: all
+            .filter((n) => n.kind === 'flight' && n.key !== need.key && n.coveredBy !== need.key)
+            .map((n) => ({ ref: needDocRef(n), label: n.label })),
           operators: currentNeed.book.asksTransport
             ? recentOperators(
                 await db.trips.toArray(),
@@ -112,6 +114,8 @@
   // The row this sheet was filled from held no payment.
   let wasUnpaid = $state(false);
   let openedRow = $state<Expense | null>(null);
+  // The journey as this sheet opened it: only what is changed from it is saved.
+  let openedFields = $state.raw<BookingFields | null>(null);
   let openedPartySize = $state(0);
   const usableQuote = $derived(
     quoteMatchesParty(openedRow?.quote, context?.partySize ?? trip.partySize),
@@ -141,6 +145,7 @@
     prefilled = true;
     const { plan, row } = context;
     openedRow = row ? structuredClone(row) : null;
+    openedFields = bookingFields(context);
     openedPartySize = context.partySize;
     quotedUnpaid = !!row?.skeleton && quote != null;
     wasUnpaid = !row || !!row.skeleton;
@@ -333,8 +338,35 @@
 
   /** What the form says, as bookNeed takes it. */
   function input(mins: number) {
+    const journey: Partial<BookingFields> = {
+      ref: ref.trim(),
+      place: place.trim(),
+      transport: transport.trim(),
+      journeyMin: journeyMin.trim() && Number.isFinite(mins) && mins >= 0 ? mins : null,
+      transferAt: transferAt.trim(),
+      transferArr: transferArr.trim(),
+      payOnDay,
+      bothWays,
+      ...(isTicket
+        ? {
+            ticketBy: onOther ? ticketBy : '',
+            ticketOnDay: ticketOnDay && !onOther,
+            link: link.trim(),
+          }
+        : {}),
+    };
+    // Only what this sheet changed: the rest is the trip's as it is by then,
+    // so a reference saved elsewhere meanwhile is not put back.
+    const opened = openedFields!;
+    const edits = Object.fromEntries(
+      Object.entries(journey).filter(([k, v]) => !same(v, opened[k as keyof BookingFields])),
+    ) as Partial<BookingFields>;
     return {
       expectedExpense: openedRow,
+      opened: Object.fromEntries(
+        Object.keys(edits).map((k) => [k, opened[k as keyof BookingFields]]),
+      ) as Partial<BookingFields>,
+      ...edits,
       ...(quotedAmount && recordingPayment ? { quotePartySize: openedPartySize } : {}),
       amountGBP: priced.amountGBP,
       amountLocal: priced.amountLocal,
@@ -348,21 +380,6 @@
           : undefined,
       gbpManual: priced.keepRecorded && openedRow ? isManualGBP(openedRow) : priced.gbpManual,
       fxPending: priced.fxPending,
-      ref: ref.trim(),
-      ...(isTicket
-        ? {
-            ticketBy: onOther ? ticketBy : '',
-            ticketOnDay: ticketOnDay && !onOther,
-            link: link.trim(),
-          }
-        : {}),
-      transport: transport.trim(),
-      journeyMin: journeyMin.trim() && Number.isFinite(mins) && mins >= 0 ? mins : null,
-      transferAt: transferAt.trim(),
-      transferArr: transferArr.trim(),
-      payOnDay,
-      place: place.trim(),
-      bothWays,
       date,
       paymentMethod: openedRow?.paymentMethod,
     };
@@ -402,7 +419,7 @@
           <label class="label" for="book-ticket">This journey is on</label>
           <select id="book-ticket" class="field" disabled={!!ref.trim()} bind:value={ticketBy}>
             <option value="">A ticket of its own</option>
-            {#each context.otherTickets as t (t.key)}<option value={t.key}
+            {#each context.otherTickets as t (t.ref)}<option value={t.ref}
                 >{t.label.replace(/^Ticket/, 'The ticket')}</option
               >{/each}
           </select>

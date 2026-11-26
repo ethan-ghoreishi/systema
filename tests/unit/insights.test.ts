@@ -451,6 +451,41 @@ describe('what a hotel night has cost', () => {
       ),
     ).toBeNull();
   });
+
+  it('counts a room-night only from that stay’s own money, over nights it really lasted', () => {
+    const two = [trip({ id: 't', partySize: 2, accommodation: true })];
+    const room = (over: Partial<Expense>) =>
+      exp({ tripId: 't', category: 'Accommodation', subcategory: 'Hotel', ...over });
+    const verona = city({
+      id: 'vr',
+      tripId: 't',
+      name: 'Verona',
+      sleep: 'hotel',
+      arrival: '2027-03-12T15:00',
+      departure: '2027-03-13T10:00',
+    });
+    const tirana = city({ id: 'ti', tripId: 't', name: 'Tirana', sleep: 'none' });
+    // £120 paid for Tirana is not a night in Verona, though Verona is the one stay.
+    expect(
+      hotelNightCost(two, [verona, tirana], [room({ cityId: 'ti', amountGBP: 120 })]),
+    ).toBeNull();
+    expect(
+      hotelNightCost(
+        two,
+        [verona, tirana],
+        [room({ cityId: 'ti', amountGBP: 120 }), room({ cityId: 'vr', amountGBP: 90 })],
+      ),
+    ).toMatchObject({ perPerson: 90, samples: 1 });
+    // Money naming no place is the one stay's, as before.
+    expect(
+      hotelNightCost(two, [verona, tirana], [room({ cityId: null, amountGBP: 70 })]),
+    ).toMatchObject({
+      perPerson: 70,
+    });
+    // A stay that leaves before it arrives has no length to divide by.
+    const reversed = { ...verona, departure: '2027-03-11T10:00' };
+    expect(hotelNightCost(two, [reversed], [room({ cityId: 'vr', amountGBP: 90 })])).toBeNull();
+  });
 });
 
 // A figure that says "the middle of 3 past visits (£3–£9)" has to be exactly

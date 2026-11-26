@@ -1,4 +1,4 @@
-import { db, type City, type Trip } from './db';
+import { db, type City, type DepartPlan, type OutboundPlan, type Trip } from './db';
 import { presetByKey } from './presets';
 import { newId } from './ids';
 import { seedSkeleton } from './expenses';
@@ -6,7 +6,7 @@ import { deletePhotosWhere } from './photos';
 import { tripDocLinks } from './attachments';
 import { anchorHomeTicket } from './needs';
 import { safeLink, type LinkFacts } from './options';
-import { docLinkKey } from './sync';
+import { docLinkKey, same } from './sync';
 import {
   derivedTripFields,
   hasLegDates,
@@ -101,6 +101,8 @@ export async function startTrip(key: string, start: TripStart): Promise<string> 
 
 export async function updateTrip(id: string, patch: Partial<Trip>): Promise<void> {
   await db.trips.update(id, { ...patch, updatedAt: Date.now() });
+  // Leaving home and landing back date the trip as its legs do.
+  if ('outbound' in patch || 'homeward' in patch) await recomputeTripDerived(id);
 }
 
 /** Delete a trip and everything that belongs to it. */
@@ -175,6 +177,69 @@ export async function updateCity(id: string, patch: Partial<City>): Promise<void
     return { city, hadDates };
   });
   if (city) await recomputeTripDerived(city.tripId, hadDates);
+}
+
+/**
+ * An edit to a record, laid on the record as it is now: each field the edit
+ * changed (cleared ones included) is the edit's, and every other stays as it
+ * is now — another screen or device may have changed it since the editor
+ * opened. A field changed both here and there is refused, naming it.
+ */
+export function rebaseEdit<T extends object>(opened: T, edited: T, now: T): T {
+  const [o, e, n] = [opened, edited, now] as Record<string, unknown>[];
+  const out: Record<string, unknown> = { ...n };
+  const clash: string[] = [];
+  for (const k of new Set([...Object.keys(o), ...Object.keys(e)])) {
+    if (same(o[k], e[k])) continue;
+    if (!same(n[k], o[k]) && !same(n[k], e[k])) clash.push(k);
+    if (e[k] === undefined) delete out[k];
+    else out[k] = e[k];
+  }
+  if (clash.length)
+    throw new Error(
+      `This changed elsewhere since you opened it (${clash.join(', ')}). Close it and open it again to see what is there now.`,
+    );
+  return out as T;
+}
+
+/**
+ * Save a departure from its editor: leaving home ('outbound'), getting home
+ * ('homeward') or leaving a leg (its id), with the time it goes. Only what the
+ * editor changed is written (see rebaseEdit): a check-in, a booking reference
+ * or a covering ticket saved since it opened stays.
+ */
+export async function saveDeparture(
+  tripId: string,
+  key: string,
+  opened: { wall: string; plan: DepartPlan },
+  edited: { wall: string; plan: DepartPlan },
+): Promise<void> {
+  await db.transaction('rw', db.trips, db.cities, async () => {
+    if (key === 'outbound' || key === 'homeward') {
+      const trip = await db.trips.get(tripId);
+      if (!trip) throw new Error('This trip no longer exists.');
+      const plan = rebaseEdit<OutboundPlan>(
+        { ...opened.plan, at: opened.wall || undefined },
+        { ...edited.plan, at: edited.wall || undefined },
+        { ...trip[key] },
+      );
+      await db.trips.update(tripId, {
+        ...(key === 'outbound' ? { outbound: plan } : { homeward: plan }),
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+    const city = await db.cities.get(key);
+    if (!city) throw new Error('This leg no longer exists.');
+    type Leaving = DepartPlan & { departure?: string };
+    const { departure, ...exit } = rebaseEdit<Leaving>(
+      { ...opened.plan, departure: opened.wall || undefined },
+      { ...edited.plan, departure: edited.wall || undefined },
+      { ...city.exit, departure: city.departure },
+    );
+    await updateCity(key, { departure, exit });
+  });
+  await recomputeTripDerived(tripId);
 }
 
 /**

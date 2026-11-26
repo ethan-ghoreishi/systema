@@ -343,7 +343,9 @@ const documents = (page: Page) =>
         sha: [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join(''),
       });
     }
+    // The links in force: one taken off is kept as a row saying so.
     const links = (await db.kv.where('key').startsWith('doc-link:').toArray())
+      .filter((r: any) => !r.value.off)
       .map((r: any) => `${r.value.docId} ${r.value.kind} ${r.value.ref}`)
       .sort();
     return { docs: out, links };
@@ -539,6 +541,85 @@ test('documents and their links survive the NAS, a move on one device and an unl
   expect((await documents(mac)).docs.map((d) => d.id)).toEqual([t.shot]);
 });
 
+test('a link taken off or moved stays that way when an earlier backup or snapshot is restored', async ({
+  page,
+  makeContext,
+}) => {
+  await load(page);
+  const t = await seedDocuments(page);
+  const verona = { kind: 'need', ref: `flight:${t.verona}` };
+  const payment = { kind: 'expense', ref: t.expense };
+  const outbound = { kind: 'need', ref: 'flight:outbound' };
+  await page.evaluate(
+    async ([t, verona, payment]) => {
+      const m = (window as any).m;
+      await m.linkDocument(t.ticket, verona);
+      await m.linkDocument(t.ticket, payment);
+      await m.linkDocument(t.shot, verona);
+    },
+    [t, verona, payment] as const,
+  );
+  // The earlier copies: a full file, and a data snapshot as the NAS keeps them.
+  const earlier = await page.evaluate(async () => {
+    const m = (window as any).m;
+    return {
+      zip: Array.from(new Uint8Array(await (await m.buildZipBackup()).arrayBuffer())),
+      data: await m.buildDataBackup(),
+    };
+  });
+  // The ticket taken off its booking; the screenshot moved to the flight out.
+  await page.evaluate(
+    async ([t, verona, outbound]) => {
+      const m = (window as any).m;
+      await m.unlinkDocument(t.ticket, verona);
+      await m.moveDocument(t.shot, verona, outbound);
+    },
+    [t, verona, outbound] as const,
+  );
+  const now = [`${t.shot} need flight:outbound`, `${t.ticket} expense ${t.expense}`].sort();
+  expect((await documents(page)).links).toEqual(now);
+  // Restored over it: the NAS snapshot, then the file with blanks filled.
+  const added = await page.evaluate(async (e) => {
+    const m = (window as any).m;
+    const fromData = (await m.importBackup(e.data)).links;
+    const read = await m.readBackupFile(new Blob([new Uint8Array(e.zip)]));
+    const fromFile = (await m.importBackup(read.backup, read.files, { fillEmpty: true })).links;
+    return [fromData, fromFile];
+  }, earlier);
+  expect(added).toEqual([0, 0]);
+  expect((await documents(page)).links).toEqual(now);
+  // Another device restoring the earlier file and syncing never undoes it either.
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  await phone.evaluate(async (e) => {
+    const m = (window as any).m;
+    const read = await m.readBackupFile(new Blob([new Uint8Array(e.zip)]));
+    await m.importBackup(read.backup, read.files);
+  }, earlier);
+  const mac = await device(makeContext, nas);
+  await mac.evaluate(async (e) => {
+    const m = (window as any).m;
+    const read = await m.readBackupFile(new Blob([new Uint8Array(e.zip)]));
+    await m.importBackup(read.backup, read.files);
+  }, earlier);
+  expect((await sync(phone)).ok).toBe(true);
+  expect((await sync(mac)).ok).toBe(true);
+  await mac.evaluate(
+    async ([t, verona, outbound]) => {
+      const m = (window as any).m;
+      await m.unlinkDocument(t.ticket, verona);
+      await m.moveDocument(t.shot, verona, outbound);
+    },
+    [t, verona, outbound] as const,
+  );
+  await sync(mac);
+  await sync(phone);
+  await phone.evaluate((e) => (window as any).m.importBackup(e.data), earlier);
+  await sync(phone);
+  await sync(mac);
+  for (const p of [phone, mac]) expect((await documents(p)).links).toEqual(now);
+});
+
 test('the previous release carries documents and links through its own edit, push and backup', async ({
   makeContext,
 }, info) => {
@@ -713,6 +794,82 @@ test('the previous release carries documents and links through its own edit, pus
     );
     expect(nas.latest().photosMeta.map((p: { id: string }) => p.id)).toContain(ticket);
     expect(linksOnNas()).toEqual(linked);
+  } finally {
+    prior!.close();
+  }
+});
+
+test('the previous release cannot drop an original nobody holds yet, through a file or any receiver', async ({
+  makeContext,
+}, info) => {
+  test.setTimeout(120_000);
+  test.skip(info.project.name !== 'chromium', 'one engine is enough to run another release');
+  const prior = await priorRelease();
+  test.skip(!prior, 'the previous release is not in this checkout (shallow clone)');
+  try {
+    // A receiver from before version 4, which takes any list it is sent.
+    const nas = new FakeNas();
+    nas.version = 3;
+    const phone = await device(makeContext, nas);
+    await load(phone);
+    const trip = await phone.evaluate(async () => {
+      const m = (window as any).m;
+      const trip = await m.createTrip('custom');
+      // An unassigned PDF known only by its record: not on this device, not on the NAS.
+      const away = {
+        id: 'away-pdf-0001',
+        tripId: trip,
+        stopId: null,
+        expenseId: null,
+        kind: 'receipt',
+        name: 'ticket.pdf',
+        bytes: 4,
+        sha256: 'ab'.repeat(32),
+        createdAt: 5,
+      };
+      await m.db.kv.put({ key: 'local:outstandingPhotos', value: { [away.id]: away } });
+      return trip;
+    });
+    expect((await sync(phone)).ok).toBe(true);
+    const listed = () => nas.latest().photosMeta.map((p: { id: string }) => p.id);
+    expect(listed()).toEqual(['away-pdf-0001']);
+    expect(nas.latest().version).toBe(2);
+
+    // The previous release reads none of it, so it pushes no shortened list.
+    const old = await device(makeContext, nas, prior!.url);
+    const posts = nas.dataPosts;
+    const refused = await sync(old);
+    expect(refused.ok).toBe(false);
+    expect(refused.message).toContain('not a version 1 systema backup');
+    expect(nas.dataPosts).toBe(posts);
+    expect(listed()).toEqual(['away-pdf-0001']);
+
+    // Nor does it restore this release's file of it.
+    const zip = await phone.evaluate(async () =>
+      Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
+    );
+    const restored = await old.evaluate(async (bytes) => {
+      const m = (window as any).m;
+      try {
+        const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
+        await m.importBackup(read.backup, read.files);
+        return 'restored';
+      } catch (err) {
+        return String((err as Error).message);
+      }
+    }, zip);
+    expect(restored).toContain('not a version 1 systema backup');
+    expect(await old.evaluate(async () => (window as any).m.db.trips.count())).toBe(0);
+    // Given up on purpose, it is listed as deleted, and the copy is one the
+    // previous release reads again.
+    await phone.evaluate(async (trip) => {
+      const m = (window as any).m;
+      await m.nasBackup.giveUpPhoto('away-pdf-0001');
+      await m.updateTrip(trip, { planText: 'given up' });
+    }, trip);
+    expect((await sync(phone)).ok).toBe(true);
+    expect([nas.latest().version, listed()]).toEqual([1, []]);
+    expect((await sync(old)).ok).toBe(true);
   } finally {
     prior!.close();
   }

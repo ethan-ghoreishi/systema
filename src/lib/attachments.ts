@@ -143,31 +143,38 @@ export async function addDocuments(
 
 /** Say what a stored document is for. The bytes are not copied. */
 export async function linkDocument(docId: string, target: DocTarget): Promise<void> {
-  await db.transaction('rw', db.photos, db.kv, async () => {
+  await db.transaction('rw', db.photos, db.kv, db.expenses, async () => {
     const doc = await db.photos.get(docId);
     if (!doc) throw new Error('This document was deleted.');
+    // A payment of another trip: every copy of the data would refuse the link.
+    const expense = target.kind === 'expense' ? await db.expenses.get(target.ref) : undefined;
+    if (expense && expense.tripId !== doc.tripId)
+      throw new Error('That payment belongs to another trip.');
     await putLink(doc, target);
   });
 }
 
 /**
  * Take a document off one booking or payment; the original stays with the
- * trip. A receipt that names this expense on its own row is taken off by
- * saying so, since that row is never rewritten.
+ * trip. Said with a row of its own ('taken off'), never by deleting the link:
+ * a restore only adds what is missing, so a link that was simply gone would
+ * come back from any older backup, and an older receipt names its expense on
+ * its own (never rewritten) row anyway.
  */
 export async function unlinkDocument(docId: string, target: DocTarget): Promise<void> {
   await db.transaction('rw', db.photos, db.kv, async () => {
     const doc = await db.photos.get(docId);
-    if (doc && target.kind === 'expense' && doc.expenseId === target.ref) {
-      const value: DocLink = { docId, tripId: doc.tripId, ...target, at: Date.now(), off: true };
-      await db.kv.put({ key: docLinkKey(value), value });
-    } else await db.kv.delete(docLinkKey({ docId, ...target }));
+    const key = docLinkKey({ docId, ...target });
+    const tripId = doc?.tripId ?? docLink((await db.kv.get(key)) ?? { key, value: null })?.tripId;
+    if (!tripId) return; // nothing to take it off
+    const value: DocLink = { docId, tripId, ...target, at: Date.now(), off: true };
+    await db.kv.put({ key, value });
   });
 }
 
 /** From one owner to another, with no moment in between when it has neither. */
 export async function moveDocument(docId: string, from: DocTarget, to: DocTarget): Promise<void> {
-  await db.transaction('rw', db.photos, db.kv, async () => {
+  await db.transaction('rw', db.photos, db.kv, db.expenses, async () => {
     await linkDocument(docId, to);
     if (from.kind !== to.kind || from.ref !== to.ref) await unlinkDocument(docId, from);
   });

@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
+  bookingDetails,
   departureDocRefs,
   expenseForNeed,
+  needForRow,
   needDocRef,
   needWords,
   outstanding,
@@ -877,4 +879,56 @@ it('keeps a ticket’s payment, quote, coverage and mode with the departure they
   });
   // A flight keeps the words its older payments were recorded under.
   expect(of(all([verona()]), 'flight:inbound').book!.description).toBe('Inbound flight');
+});
+
+it('resolves the actual departure and ledger row from every booking entry point', () => {
+  const verona = leg({ id: 'ver', name: 'Verona', order: 0, sleep: 'hotel', exit: { hub: 'VRN' } });
+  const tirana = leg({ id: 'tia', name: 'Tirana', order: 1, sleep: 'hotel', exit: { hub: 'TIA' } });
+  const athens = leg({ id: 'ath', name: 'Athens', order: 2, sleep: 'none', exit: { hub: 'ATH' } });
+  const of = (needs: Need[], key: string) => needs.find((n) => n.key === key)!;
+
+  // A home payment stamped for a leg that has gone opens no ticket: not the one
+  // home now, which is another flight.
+  const gone = expense({ id: 'g', need: 'flight:inbound', needLeg: 'old', amountGBP: 60 });
+  const now = tripNeeds(trip(), [verona, athens], [gone], [], NOW);
+  expect(needForRow(now, gone)).toBeUndefined();
+  // Its own payment is found by the row; other keys by the key they are.
+  const home = expense({ id: 'h', need: 'flight:inbound', needLeg: 'ath', amountGBP: 60 });
+  const withHome = tripNeeds(trip(), [verona, athens], [home], [], NOW);
+  expect(needForRow(withHome, home)?.key).toBe('flight:inbound');
+  expect(needForRow(withHome, expense({ id: 'x', need: 'hotel:ver' }))?.key).toBe('hotel:ver');
+
+  // A covering ticket is chosen by the departure it is for, so a city added
+  // before saving cannot make the choice mean the new flight home.
+  const onHome = leg({ ...verona, exit: { hub: 'VRN', ticketBy: 'flight:tia' } });
+  const two = tripNeeds(trip(), [onHome, tirana], [], [], NOW);
+  expect(bookingDetails(trip(), of(two, 'flight:ver'), [onHome, tirana], [], []).ticketBy).toBe(
+    'flight:tia',
+  );
+
+  // Hotel B never takes the row hotel A was waiting on; a trip-wide seed is either's.
+  const seededA = expense({
+    id: 'wa',
+    skeleton: true,
+    amountGBP: 0,
+    cityId: 'ver',
+    category: 'Accommodation',
+    subcategory: 'Hotel',
+    description: 'Hotel',
+  });
+  const both = tripNeeds(trip(), [verona, tirana], [seededA], [], NOW);
+  expect(expenseForNeed([seededA], of(both, 'hotel:tia'))).toBeUndefined();
+  expect(expenseForNeed([seededA], of(both, 'hotel:ver'))?.id).toBe('wa');
+  const seeded = { ...seededA, id: 'w', cityId: null };
+  expect(expenseForNeed([seeded], of(both, 'hotel:tia'))?.id).toBe('w');
+  // A transfer's seed says which way it goes.
+  const arrival = expense({
+    id: 'arr',
+    skeleton: true,
+    amountGBP: 0,
+    subcategory: 'Airport Transfer (Abroad)',
+    description: 'Airport transfer (abroad) — arrival',
+  });
+  expect(expenseForNeed([arrival], of(both, 'transfer-out:ver'))).toBeUndefined();
+  expect(expenseForNeed([arrival], of(both, 'transfer-in:ver'))?.id).toBe('arr');
 });

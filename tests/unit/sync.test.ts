@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Expense, Moment, Stop, Trip } from '../../src/lib/db';
+import type { City, Expense, Moment, Stop, Trip } from '../../src/lib/db';
+import { legOrderProblem } from '../../src/lib/trip-shape';
 import {
   countDifferences,
   docLink,
@@ -408,6 +409,54 @@ describe('coupled fields stay one coherent group', () => {
   });
 });
 
+describe('a leg stays one that arrives before it leaves', () => {
+  const leg = (over: Partial<City> = {}): City => ({
+    id: 'c1',
+    tripId: 't1',
+    name: 'Verona',
+    currency: 'EUR',
+    order: 0,
+    tz: 'Europe/Rome',
+    arrival: '2027-03-12T08:00',
+    departure: '2027-03-12T20:00',
+    updatedAt: 1,
+    ...over,
+  });
+  const at = (c: City) => recs({ trips: [trip()], cities: [c] });
+
+  it('never builds a leg from one device’s arrival and the other’s departure', () => {
+    // From 08:00–20:00, one device moved the arrival to 17:00, the other the
+    // departure to 10:00. Each is a leg that makes sense; the two together
+    // would leave at 10:00 having arrived at 17:00.
+    const later = leg({ arrival: '2027-03-12T17:00', updatedAt: 5 });
+    const earlier = leg({ departure: '2027-03-12T10:00', updatedAt: 9 });
+    for (const descends of [true, false])
+      for (const [l, r] of [
+        [later, earlier],
+        [earlier, later],
+      ]) {
+        const { merged, conflicts } = mergeRecords(at(leg()), at(l), at(r), descends);
+        const got = merged.cities[0];
+        expect(legOrderProblem(got)).toBeUndefined();
+        // The newer device's whole leg, and the other's whole leg on record.
+        expect([got.arrival, got.departure]).toEqual(['2027-03-12T08:00', '2027-03-12T10:00']);
+        expect(conflicts).toHaveLength(1);
+        expect(conflicts[0].fields).toMatchObject({
+          arrival: { kept: '2027-03-12T08:00', other: '2027-03-12T17:00' },
+          departure: { kept: '2027-03-12T10:00', other: '2027-03-12T20:00' },
+          tz: { kept: 'Europe/Rome', other: 'Europe/Rome' },
+        });
+      }
+  });
+
+  it('still takes a change only one device made', () => {
+    const moved = leg({ departure: '2027-03-12T22:00', updatedAt: 5 });
+    const { merged, conflicts } = mergeRecords(at(leg()), at(moved), at(leg()), true);
+    expect(merged.cities[0].departure).toBe('2027-03-12T22:00');
+    expect(conflicts).toEqual([]);
+  });
+});
+
 it('keeps coupled financial values from a coherent edit during merge', () => {
   const money = (e: Expense) => ({
     amountGBP: e.amountGBP,
@@ -692,6 +741,24 @@ describe('documents and what they are for', () => {
       expect(m.kv.map((k) => k.key)).toContain(tomb.key);
     }
     expect(docLink(offRow)).toEqual(offRow.value);
+  });
+
+  it('a link taken off on one device and made again on another: the later word stands', () => {
+    const made = link('doc-00001', 'need', 'flight:outbound');
+    const off = { key: made.key, value: { ...made.value, at: 5, off: true as const } };
+    const again = { key: made.key, value: { ...made.value, at: 9 } };
+    const offLater = { key: made.key, value: { ...made.value, at: 12, off: true as const } };
+    const run = (a: typeof made, b: typeof made) =>
+      [
+        [a, b],
+        [b, a],
+      ].map(
+        ([l, r]) =>
+          mergeRecords(start, recs({ ...start, kv: [l] }), recs({ ...start, kv: [r] }), true).merged
+            .kv[0].value,
+      );
+    expect(run(off, again)).toEqual([again.value, again.value]);
+    expect(run(offLater, again)).toEqual([offLater.value, offLater.value]);
   });
 
   it('reads only a well-formed link as one', () => {

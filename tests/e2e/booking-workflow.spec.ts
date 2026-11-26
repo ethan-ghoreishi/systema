@@ -952,7 +952,8 @@ const stored = (page: Page) =>
     return {
       docs: docs.map((d) => d.name).sort(),
       links: links
-        .map((l) => l.value as { docId: string; kind: string; ref: string })
+        .map((l) => l.value as { docId: string; kind: string; ref: string; off?: boolean })
+        .filter((l) => !l.off)
         .map((l) => `${name(l.docId)} → ${l.kind === 'need' ? l.ref : 'payment'}`)
         .sort(),
     };
@@ -1648,4 +1649,179 @@ test('an expense chosen to pay for the flight home is refused if that flight cha
   await expect(sheet.getByRole('alert')).toContainText('That journey changed since it was chosen');
   await expect(sheet.getByLabel('Amount (GBP)')).toHaveValue('60');
   expect(await paidFor()).toEqual([]);
+});
+
+test('a payment, a waiting row and a covering choice keep the departure they were about', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const t = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { createTrip, addCity } = await import('/src/lib/trips.ts');
+    const trip = await createTrip('custom');
+    const ver = await addCity(trip, 'Verona', 'EUR', { exit: { hub: 'VRN' } });
+    const tia = await addCity(trip, 'Tirana', 'ALL', { exit: { hub: 'TIA', ref: 'REF-TIA' } });
+    const ath = await addCity(trip, 'Athens', 'EUR', { exit: { hub: 'ATH' } });
+    const row = {
+      tripId: trip,
+      cityId: null,
+      date: '2027-02-01',
+      destination: '',
+      category: 'Transportation',
+      subcategory: 'Flight',
+      paymentMethod: 'Online Payment',
+      amountLocal: 0,
+      currency: 'GBP',
+      fxRate: null,
+      skeleton: false,
+      order: 0,
+      createdAt: 1,
+    };
+    // An older payment, unstamped, whose booking reference is Tirana's flight.
+    await db.expenses.add({
+      ...row,
+      id: 'old-home',
+      description: 'Inbound flight',
+      amountGBP: 60,
+      notes: 'Booking REF-TIA',
+    });
+    return { trip, ver, tia, ath };
+  });
+  const state = () =>
+    page.evaluate(async (t) => {
+      const { db } = await import('/src/lib/db.ts');
+      const { tripNeeds } = await import('/src/lib/needs.ts');
+      const needs = tripNeeds(
+        (await db.trips.get(t.trip))!,
+        await db.cities.where('tripId').equals(t.trip).toArray(),
+        await db.expenses.where('tripId').equals(t.trip).toArray(),
+        [],
+      );
+      return {
+        paid: needs.filter((n) => n.state === 'paid').map((n) => n.key),
+        needLeg: (await db.expenses.get('old-home'))?.needLeg,
+      };
+    }, t);
+  // Read as Tirana's flight, and anchored there when a city is added after Athens.
+  expect(await state()).toEqual({ paid: [`flight:${t.tia}`], needLeg: undefined });
+  await page.evaluate(async (t) => {
+    const { addCity } = await import('/src/lib/trips.ts');
+    await addCity(t.trip, 'Sofia', 'BGN', { exit: { hub: 'SOF' } });
+  }, t);
+  expect(await state()).toEqual({ paid: [`flight:${t.tia}`], needLeg: t.tia });
+
+  // A covering choice made in Book it, with a city added before it is saved:
+  // it stays the flight it was chosen as (Sofia's), not the new one home.
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await need(page, 'Ticket Verona → Tirana').getByRole('button').click();
+  const sheet = page.locator('dialog.modal[open]');
+  await sheet.getByLabel('This journey is on').selectOption({ label: 'The ticket home' });
+  const sofia = await page.evaluate(async (t) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { addCity } = await import('/src/lib/trips.ts');
+    const legs = await db.cities.where('tripId').equals(t.trip).sortBy('order');
+    await addCity(t.trip, 'Varna', 'BGN', { exit: { hub: 'VAR' } });
+    return legs.at(-1)!.id;
+  }, t);
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  expect(
+    await page.evaluate(async (ver) => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.cities.get(ver))!.exit?.ticketBy;
+    }, t.ver),
+  ).toBe(`flight:${sofia}`);
+
+  // A waiting row for a ticket whose leg has gone opens as the row it is, never
+  // as the ticket home it is not.
+  await page.evaluate(async (t) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.expenses.add({
+      id: 'orphan',
+      tripId: t.trip,
+      cityId: null,
+      date: '',
+      destination: '',
+      category: 'Transportation',
+      subcategory: 'Flight',
+      description: 'Inbound flight',
+      paymentMethod: '',
+      amountGBP: 0,
+      amountLocal: 0,
+      currency: 'GBP',
+      fxRate: null,
+      notes: '',
+      skeleton: true,
+      need: 'flight:inbound',
+      needLeg: 'a-leg-since-deleted',
+      order: 9,
+      createdAt: 9,
+    });
+  }, t);
+  await page.goto(`/#/trip/${t.trip}/expenses`);
+  await page.locator('.skeleton-row, .expense-row', { hasText: 'Inbound flight' }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Ticket home' })).toHaveCount(0);
+  await expect(page.locator('dialog.modal[open]')).toBeVisible();
+});
+
+test('saving one change keeps what was saved elsewhere since the form opened', async ({ page }) => {
+  const { id, cityId } = await seed(page);
+  const exit = () =>
+    page.evaluate(async (cityId) => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.cities.get(cityId))!.exit;
+    }, cityId);
+  // Book it opened with OLD; NEW is saved elsewhere; another detail is changed here.
+  await page.goto(`/#/trip/${id}/plan`);
+  await sorted(page);
+  await need(page, 'Ticket home').getByRole('button').click();
+  const sheet = page.locator('dialog.modal[open]');
+  await expect(sheet.getByLabel('Booking reference', { exact: true })).toHaveValue('FLIGHT-HOME');
+  await page.evaluate(async (cityId) => {
+    const { db } = await import('/src/lib/db.ts');
+    const c = (await db.cities.get(cityId))!;
+    await db.cities.update(cityId, { exit: { ...c.exit, ref: 'NEW-REF' } });
+  }, cityId);
+  await sheet.getByLabel('Link to the flight or ticket').fill('https://example.test/home');
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  expect(await exit()).toMatchObject({ ref: 'NEW-REF', link: 'https://example.test/home' });
+  // The same field changed both here and there: refused, not overwritten.
+  await need(page, 'Ticket home').getByRole('button').click();
+  await page.evaluate(async (cityId) => {
+    const { db } = await import('/src/lib/db.ts');
+    const c = (await db.cities.get(cityId))!;
+    await db.cities.update(cityId, { exit: { ...c.exit, ref: 'NEWER' } });
+  }, cityId);
+  await sheet.getByLabel('Booking reference', { exact: true }).fill('MINE');
+  await save(page);
+  await expect(sheet.getByRole('alert')).toContainText('This booking changed elsewhere');
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  expect((await exit())?.ref).toBe('NEWER');
+
+  // Checking in from a screen that loaded the trip before a reference and hub
+  // were changed keeps both.
+  const kept = await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { setCheckedIn } = await import('/src/lib/needs.ts');
+    const older = (await db.trips.get(id))!;
+    await db.trips.update(id, { outbound: { ...older.outbound, ref: 'OUT-NEW', hub: 'LTN' } });
+    await setCheckedIn(older, 'outbound', true);
+    return (await db.trips.get(id))!.outbound;
+  }, id);
+  expect(kept).toMatchObject({ ref: 'OUT-NEW', hub: 'LTN', checkedIn: true });
+
+  // The departure editor writes only what it changed.
+  await page.goto(`/#/trip/${id}/edit`);
+  await page.getByRole('button', { name: /^The flight home/ }).click();
+  const editor = page.locator('dialog.modal[open]');
+  await page.evaluate(async (cityId) => {
+    const { db } = await import('/src/lib/db.ts');
+    const c = (await db.cities.get(cityId))!;
+    await db.cities.update(cityId, { exit: { ...c.exit, checkedIn: true, ref: 'SINCE' } });
+  }, cityId);
+  await editor.getByLabel('Terminal').fill('2');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect(editor).toHaveCount(0);
+  expect(await exit()).toMatchObject({ terminal: '2', checkedIn: true, ref: 'SINCE' });
 });

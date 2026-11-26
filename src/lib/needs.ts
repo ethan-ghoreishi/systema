@@ -143,6 +143,20 @@ export interface Need {
 export const needDocRef = (n: Pick<Need, 'key' | 'docKey'>) => n.docKey ?? n.key;
 
 /**
+ * The need a ledger row pays or waits for. A ticket's by the row itself — its
+ * key ('flight:inbound') can name another flight by now, and a row for one
+ * that has gone answers for none; anything else by its key, which is its own.
+ */
+export function needForRow(needs: Need[], row: Pick<Expense, 'id' | 'need'>): Need | undefined {
+  return (
+    needs.find((n) => n.paymentId === row.id || n.waitingId === row.id) ??
+    (row.need && !row.need.startsWith('flight:')
+      ? needs.find((n) => n.key === row.need)
+      : undefined)
+  );
+}
+
+/**
  * The payment that settles a need: one stamped with it, or — for a row
  * captured before stamps existed, or typed by hand — an unstamped one whose
  * description is exactly the one this need seeds. Those words only ever come
@@ -242,9 +256,11 @@ export async function anchorHomeTicket(tripId: string, legs: City[]): Promise<vo
   const last = ordered.at(-1);
   if (!last) return;
   const rows = await db.expenses.where('tripId').equals(tripId).toArray();
+  // The departure each was already read as being for — the one its booking
+  // reference names, else the flight home as it is now — written down.
   for (const e of rows)
     if ((e.need === 'flight:inbound' || (isPayment(e) && isHomePayment(e))) && !e.needLeg)
-      await db.expenses.update(e.id, { needLeg: last.id });
+      await db.expenses.update(e.id, { needLeg: homeTicketLeg(e, ordered) ?? last.id });
   const anchored = (plan: DepartPlan | undefined): DepartPlan | undefined =>
     plan?.ticketBy === 'flight:inbound' || (!plan?.ticketBy && plan?.throughTicket === 'return')
       ? { ...plan, ticketBy: `flight:${last.id}` }
@@ -862,8 +878,17 @@ export function bookingDetails(
     ref,
     place: leg?.base?.name,
     bothWays: other?.coveredBy === need.key,
-    /** A ticket of its own (''), or the one it is said to be part of. */
-    ticketBy: need.kind === 'flight' ? (need.coveredBy ?? '') : '',
+    /**
+     * A ticket of its own (''), or the one it is said to be part of — named by
+     * the departure it is for, so a city added before saving cannot make the
+     * choice mean another flight (see anchorHomeTicket).
+     */
+    ticketBy:
+      need.kind === 'flight'
+        ? need.coveredBy === 'flight:inbound' && legs.at(-1)
+          ? `flight:${legs.at(-1)!.id}`
+          : (need.coveredBy ?? '')
+        : '',
     ticketOnDay: plan.ticketOnDay ?? false,
     /** A train, coach or ferry: something that can be bought when you get there. */
     onDayPossible:
@@ -871,6 +896,27 @@ export function bookingDetails(
     link: plan.link ?? '',
   };
 }
+
+/**
+ * The journey fields a booking form shows, as it shows them: what it opened
+ * with, compared on saving with what the trip says by then (see BookInput.opened).
+ */
+export function bookingFields(d: ReturnType<typeof bookingDetails>) {
+  return {
+    ref: d.ref?.trim() ?? '',
+    place: d.place?.trim() ?? '',
+    transport: d.plan.transport ?? '',
+    journeyMin: d.plan.journeyMin ?? null,
+    transferAt: d.plan.transferAt ?? '',
+    transferArr: d.plan.transferArr ?? '',
+    payOnDay: d.plan.payOnDay ?? false,
+    bothWays: d.bothWays,
+    ticketBy: d.ticketBy,
+    ticketOnDay: d.ticketOnDay,
+    link: d.link,
+  };
+}
+export type BookingFields = ReturnType<typeof bookingFields>;
 
 /** Locate the existing payment or waiting row, including pre-stamp records. */
 export function expenseForNeed(expenses: Expense[], need: Need): Expense | undefined {
@@ -894,9 +940,14 @@ export function expenseForNeed(expenses: Expense[], need: Need): Expense | undef
         e.need == null &&
         e.category === spec.category &&
         e.subcategory === spec.subcategory &&
-        (need.kind === 'hotel' ||
-          need.kind === 'transfer' ||
-          e.description.trim().toLowerCase() === spec.description.trim().toLowerCase()),
+        (need.kind === 'hotel' || need.kind === 'transfer'
+          ? // A seeded row for the whole trip, or one already given this city;
+            // never one another city's booking was waiting on. A transfer's
+            // seed says which way it goes.
+            (e.cityId == null || e.cityId === spec.cityId) &&
+            !(need.key.startsWith('transfer-in:') && / — departure$/i.test(e.description)) &&
+            !(need.key.startsWith('transfer-out:') && / — arrival$/i.test(e.description))
+          : e.description.trim().toLowerCase() === spec.description.trim().toLowerCase()),
     )
   );
 }
@@ -906,6 +957,13 @@ export interface BookInput {
    * callers may omit it. Checked inside the write transaction, before any write.
    */
   expectedExpense?: Expense | null;
+  /**
+   * What a form showed for each journey field it is changing. A form sends
+   * only the fields it changed — the rest stay as the trip has them now, so
+   * a reference saved elsewhere since it opened is not put back — and one it
+   * changed that has also changed since is refused rather than overwritten.
+   */
+  opened?: Partial<BookingFields>;
   /** A confirmed quote can seed a payment only for the party it was offered to. */
   quotePartySize?: number;
   /** What it came to, in sterling — the figure the ledger and the sheet keep. */
@@ -977,7 +1035,8 @@ export async function bookNeed(
     const legs = await db.cities.where('tripId').equals(trip.id).sortBy('order');
     const expenses = await db.expenses.where('tripId').equals(trip.id).toArray();
     const stops = await db.stops.where('tripId').equals(trip.id).toArray();
-    const currentNeed = tripNeeds(trip, legs, expenses, stops).find((n) => n.key === need.key);
+    const needsNow = tripNeeds(trip, legs, expenses, stops);
+    const currentNeed = needsNow.find((n) => n.key === need.key);
     if (!currentNeed?.book) throw new Error('This booking is no longer part of the trip.');
     // The same key can come to mean another departure (a city added after the
     // last makes a different flight the one home): what this form was opened
@@ -989,6 +1048,19 @@ export async function bookNeed(
     if (need.key === 'flight:inbound' && !last)
       throw new Error('Add the city you fly home from in Edit trip first.');
     const details = bookingDetails(trip, need, legs, stops, expenses);
+    const now = bookingFields(details);
+    for (const [k, was] of Object.entries(input.opened ?? {}) as [keyof BookingFields, unknown][])
+      if (!same(was, now[k]) && !same((input as unknown as Record<string, unknown>)[k], now[k]))
+        throw new Error('This booking changed elsewhere since it was opened. Close and reopen it.');
+    // The ticket this journey is said to be on has to be one the trip still has.
+    const ticketRefs = new Set(needsNow.filter((n) => n.kind === 'flight').map(needDocRef));
+    if (
+      input.ticketBy &&
+      input.ticketBy !== details.ticketBy &&
+      input.ticketBy !== 'flight:inbound' &&
+      (!ticketRefs.has(input.ticketBy) || input.ticketBy === needDocRef(need))
+    )
+      throw new Error('That ticket is no longer part of the trip. Close and reopen this booking.');
     const ref = input.ref === undefined ? details.ref?.trim() : input.ref.trim();
     const place = input.place === undefined ? details.place?.trim() : input.place.trim();
     const both = input.bothWays ?? details.bothWays;
@@ -1219,19 +1291,27 @@ export async function bookNeed(
   });
 }
 
-/** Tick (or untick) checking in for one departure. */
+/**
+ * Tick (or untick) checking in for one departure: that tick and nothing else,
+ * on the departure as it is now — never the one a screen loaded earlier, which
+ * would put back a reference or a hub changed since.
+ */
 export async function setCheckedIn(
-  trip: Trip,
+  trip: Pick<Trip, 'id'>,
   departureKey: string,
   value: boolean,
 ): Promise<void> {
-  if (departureKey === 'outbound') {
-    await db.trips.update(trip.id, {
-      outbound: { ...trip.outbound, checkedIn: value },
-      updatedAt: Date.now(),
-    });
-    return;
-  }
-  const leg = await db.cities.get(departureKey);
-  if (leg) await db.cities.update(leg.id, { exit: { ...leg.exit, checkedIn: value } });
+  await db.transaction('rw', db.trips, db.cities, async () => {
+    if (departureKey === 'outbound') {
+      const current = await db.trips.get(trip.id);
+      if (current)
+        await db.trips.update(trip.id, {
+          outbound: { ...current.outbound, checkedIn: value },
+          updatedAt: Date.now(),
+        });
+      return;
+    }
+    const leg = await db.cities.get(departureKey);
+    if (leg) await db.cities.update(leg.id, { exit: { ...leg.exit, checkedIn: value } });
+  });
 }

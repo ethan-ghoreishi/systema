@@ -1,7 +1,7 @@
 <script lang="ts">
   import { liveQuery } from 'dexie';
   import { db, type City, type Trip } from '../lib/db';
-  import { tripDisplayName, tripMetaLabel, tripStartIso } from '../lib/trip-shape';
+  import { tripDisplayName, tripEndIso, tripMetaLabel, tripStartIso } from '../lib/trip-shape';
   import { realExpenses, tripTotalGBP } from '../lib/expenses';
   import { formatGBP } from '../lib/money';
   import TopBar from '../components/TopBar.svelte';
@@ -178,7 +178,11 @@
 
   function currentMeta(trip: Trip): string {
     const base = [
-      trip.status === 'planning' && !tripStartIso(trip, citiesFor(trip)) ? 'No dates yet' : '',
+      trip.status === 'planning' &&
+      !tripStartIso(trip, citiesFor(trip)) &&
+      !tripEndIso(trip, citiesFor(trip))
+        ? 'No dates yet'
+        : '',
       tripMetaLabel(trip, citiesFor(trip)),
     ]
       .filter(Boolean)

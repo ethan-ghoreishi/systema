@@ -378,6 +378,31 @@ describe('blankFieldPatch', () => {
       ),
     ).toEqual({});
   });
+
+  it('fills a leg’s times only where the result is the backup’s own leg', () => {
+    const here = {
+      id: 'c1',
+      tz: 'Europe/Rome',
+      arrival: '2027-03-12T17:00' as string | undefined,
+      departure: undefined as string | undefined,
+    };
+    const backup = { ...here, arrival: '2027-03-12T08:00', departure: '2027-03-12T10:00' };
+    // 17:00 here beside the backup's 10:00 would leave before it arrives.
+    expect(blankFieldPatch(here, backup, 'cities')).toEqual({});
+    // The same arrival here: the backup's departure completes the backup's leg.
+    expect(blankFieldPatch({ ...here, arrival: '2027-03-12T08:00' }, backup, 'cities')).toEqual({
+      departure: '2027-03-12T10:00',
+    });
+    // Nothing here, or another zone here: whole, or not at all.
+    expect(blankFieldPatch({ id: 'c1' }, backup, 'cities')).toEqual({
+      tz: 'Europe/Rome',
+      arrival: '2027-03-12T08:00',
+      departure: '2027-03-12T10:00',
+    });
+    expect(
+      blankFieldPatch({ ...here, arrival: undefined, tz: 'Europe/London' }, backup, 'cities'),
+    ).toEqual({});
+  });
 });
 
 describe('descendsFrom', () => {
