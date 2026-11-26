@@ -897,6 +897,10 @@ it('resolves the actual departure and ledger row from every booking entry point'
   const withHome = tripNeeds(trip(), [verona, athens], [home], [], NOW);
   expect(needForRow(withHome, home)?.key).toBe('flight:inbound');
   expect(needForRow(withHome, expense({ id: 'x', need: 'hotel:ver' }))?.key).toBe('hotel:ver');
+  // A payment from before the two transfer directions were told apart is the way out's.
+  expect(needForRow(withHome, expense({ id: 'y', need: 'transfer:ver' }))?.key).toBe(
+    'transfer-out:ver',
+  );
 
   // A covering ticket is chosen by the departure it is for, so a city added
   // before saving cannot make the choice mean the new flight home.

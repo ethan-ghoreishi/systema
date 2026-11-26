@@ -148,11 +148,11 @@ export const needDocRef = (n: Pick<Need, 'key' | 'docKey'>) => n.docKey ?? n.key
  * that has gone answers for none; anything else by its key, which is its own.
  */
 export function needForRow(needs: Need[], row: Pick<Expense, 'id' | 'need'>): Need | undefined {
+  // Before the two directions were told apart, the way out was `transfer:<leg>`.
+  const key = row.need?.replace(/^transfer:/, 'transfer-out:');
   return (
     needs.find((n) => n.paymentId === row.id || n.waitingId === row.id) ??
-    (row.need && !row.need.startsWith('flight:')
-      ? needs.find((n) => n.key === row.need)
-      : undefined)
+    (key && !key.startsWith('flight:') ? needs.find((n) => n.key === key) : undefined)
   );
 }
 
