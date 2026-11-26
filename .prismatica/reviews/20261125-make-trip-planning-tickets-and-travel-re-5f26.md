@@ -1,96 +1,98 @@
 ---
 id: 20261125-make-trip-planning-tickets-and-travel-re-5f26
 contractId: 20261125-make-trip-planning-tickets-and-travel-re-5f26
-patchId: 2c2134f2683e4f31e20fe4d55acb78f03783ee74
+patchId: 68ce671ffcaa14671bc3bb6976c180f30d228af8
 reviewer: codex
 state: sealed
 verdict: request_changes
 findings:
-  - family: Original identity before NAS replacement
-    summary: Upload and retry must have evidence that local bytes are the original
-      before replacing a different NAS copy. Size alone is insufficient.
-    counterexample: A four-byte legacy record without a digest held BAD! locally.
-      The receiver reported four different bytes, GOOD. uploadOne issued
-      replace=1.
-  - family: Durable recovery and deliberate deletion of originals
-    summary: Keep metadata for every rejected, missing or interrupted original.
-      Give-up and restore must respect the latest decision and the current copy.
-    counterexample: A ZIP with three damaged originals and one absent original
-      leaves only one outstanding. Legacy embedded damage and interrupted
-      batches also lose recovery metadata. Check then Stop looking can do
-      nothing, a stale Stop looking can delete recovered bytes, and a late
-      restore can undo a deletion.
   - family: Mixed-version document round trip
-    summary: A previous writer must preserve unavailable originals and their links
-      through an unrelated push or file restore and re-export, or refuse the
-      affected operation before loss.
-    counterexample: The previous writer skips a PDF returning 404 and omits its
-      metadata from the next snapshot. Its file importer drops both booking and
-      expense links, so its next ZIP cannot restore them.
-  - family: Coherent records through merge, conflict resolution and restore
-    summary: Preserve complete coupled groups in no-base merge, stale conflict
-      resolution and fill-empty restore. Booking saves must preserve or replace
-      the actual FX rate date with its rate.
-    counterexample: After pins (51,1) and (52,1) conflicted, a newer longitude of 3
-      went undetected. Use other version produced (52,3) and cleared the
-      conflict. Fill-empty can add a PLN rate to a manual EUR expense.
-  - family: Booking identity and payment across itinerary edits
-    summary: Coverage, quotes, payment rows, open forms, linked documents and travel
-      mode must follow the actual departure. Expense capture must reconcile an
-      existing payment or waiting row.
-    counterexample: Appending Athens moves coverage and the inbound quote to Athens.
-      Deleting Tirana assigns its stamped £60 payment to Athens. A train home
-      marked buy-on-day becomes an open Flight. Add expense can leave a paid
-      booking in To add.
+    summary: Protect outstanding originals on file and NAS write-back even before
+      they are linked.
+    counterexample: An unassigned missing PDF produced a v1 ZIP. The actual 2910cae
+      importer accepted it and its next snapshot listed zero originals. Pre-v4
+      receivers also accept the old writer's shortened manifest.
+  - family: Durable recovery and deliberate deletion of originals
+    summary: Only a verified returning original or an explicit recovery decision
+      should reverse a deletion.
+    counterexample: For a deleted four-byte original recorded as GOOD, restoring a
+      ZIP containing BAD! added zero photos but cleared the tombstone and queued
+      the ID again. Damaged embedded JSON takes the same path.
   - family: Legacy document links
-    summary: Unlink, move and owner deletion must update the effective link for both
-      legacy receipt ownership and explicit document links.
-    counterexample: Moving a legacy receipt from its original expense adds a second
-      link. The old expenseId still links it to the first expense, and Take off
-      is hidden there.
+    summary: Explicit and legacy unlink or move decisions must survive a restore
+      over existing records.
+    counterexample: After unlinking an explicit booking link, importing the earlier
+      snapshot added the link back. Moving A to B first leaves both links after
+      restore. The explicit removal has no durable off row.
+  - family: Trip ownership across restore
+    summary: Compare restored document and owner IDs with current held and
+      outstanding records before accepting their links.
+    counterexample: With document p held by trip B, a metadata-only backup for trip
+      A added A and an A link to p. The app then rejected its own next snapshot
+      as a cross-trip link.
+  - family: Original identity in a full backup
+    summary: The payload put in the ZIP must match the metadata in that same snapshot.
+    counterexample: The ZIP preflight read GOOD. After substitution of a same-ID
+      row, the archive contained BAD!, kept the GOOD digest, passed ZIP CRC
+      checking and reported no omission.
+  - family: Coherent records through merge, conflict resolution and restore
+    summary: Keep each leg's arrival, departure and zone chronologically coherent on
+      every write route.
+    counterexample: From 08:00 to 20:00, one device moved arrival to 17:00 and the
+      other moved departure to 10:00. Both merge orders wrote 17:00 to 10:00
+      with no conflict. Fill-empty and a partial conflict choice can produce the
+      same invalid pair.
+  - family: Booking identity and payment across itinerary edits
+    summary: Resolve the actual departure, owner and ledger row on every booking
+      entry point.
+    counterexample: An old inbound payment matched B by booking reference, then
+      anchoring stamped C. After its leg is deleted, Expenses can open a
+      different ticket home. A pending choice of covering ticket home also moves
+      to a newly appended leg. Hotel B can consume hotel A's unstamped waiting
+      row.
   - family: Booking and expense draft changes
-    summary: Cancel, a rejected save and navigation to the other editor must
-      preserve the advertised save boundary for links and editable expense
-      fields.
-    counterexample: "Link a PDF in Book it and cancel: the link persists. Change
-      only the manual GBP amount or payment method in Expenses and open
-      Reference and journey details: the change disappears without a prompt."
+    summary: Saving one change must preserve journey fields updated since the form
+      opened.
+    counterexample: With NEW already saved, Book it submitted OLD from its opening
+      state while saving another detail. Checking in from an older trip also
+      replaced the current reference and dropped its hub. The departure editor
+      likewise writes its opening plan back whole.
   - family: Direction and precision of partial itineraries
-    summary: Preserve which leg a link describes, each known day and each unknown
-      return date across trip start, option editing, Finder import and
+    summary: Carry each known travel day through summaries, comparisons, edits and
       promotion.
-    counterexample: A confirmed Verona-to-Stansted return link starts an outbound
-      trip to STN. A blank return day is copied from outbound, while promoting
-      an outbound date without a clock time drops the known date.
+    counterexample: A dated return-only option says No date yet and remains current
+      after the return. The editor treats it as spanning a night. A 1 March
+      departure and 4 March London landing became a stored 2 to 3 March trip; a
+      lone day can also be written to both ends.
   - family: Chronology of connected journeys
-    summary: Compare actual dated arrivals and departures. Keep a known onward ride
-      visible until home arrival.
-    counterexample: Landing at 06:00 makes a valid 19:00 ride appear to leave before
-      landing. An outbound arriving on 2 March at 08:00 with a return leaving
-      the same airport at 07:00 has no blocker.
+    summary: Only compare clocks on a common time basis, and handle calendar inputs
+      consistently on every reader.
+    counterexample: On 3 March a Paris landing at 10:00 is 09:00 UTC and an Athens
+      departure at 10:30 is 08:30 UTC. The option got no blocker. A backup date
+      of 2027-13-01 passed validation and then threw Invalid time value when the
+      option was priced.
   - family: Unambiguous Finder inputs and pricing assumptions
-    summary: Validate equivalent header names, clocks and party sizes. Bind rows to
-      the correct completed config and distinguish recorded settings from
-      fallbacks.
-    counterexample: Conflicting Out date and Out Date columns and a 29:90 flight
-      time are accepted. A pending or mismatched config can supply the wrong
-      assumptions, and a zero-person config yields inconsistent party bases.
+    summary: Reject contradictory file associations and distinguish invalid config
+      from absent values.
+    counterexample: trips.config.json naming different.csv still priced trips.csv by
+      filename. Two competing matches use the first. A negative hotel allowance
+      with a valid party size was accepted as a usable config with the allowance
+      missing.
   - family: Comparable historical accommodation costs
-    summary: The price and night count of a historical sample must refer to the same
-      known stay. Apply the same basis to Home and Opportunity estimates.
-    counterexample: Two one-night hotel legs with £100 paid for the first and no
-      price for the second produce a measured £50 room-night. Missing stay times
-      also count as one night.
+    summary: A measured room-night must use that stay's own money and a valid night
+      count.
+    counterexample: A GBP 120 payment explicitly for Tirana was counted as a Verona
+      room-night because Verona was the only leg marked hotel. A departure
+      before arrival also supplied a one-night denominator.
   - family: Truthful sync and backup status
-    summary: Report accepted writes, unavailable or unverifiable originals, and
-      incomplete file backups consistently in NAS Check, sync results, Settings
-      and Home.
-    counterexample: A successful data POST followed by a local checkpoint failure
-      reports that nothing on the NAS was replaced. A missing original can still
-      yield Backed up. A full ZIP can be reported ready with known outstanding
-      originals absent.
-createdAt: 2026-11-25T22:46:58.546Z
-sealedAt: 2026-11-25T23:23:27.835Z
+    summary: An unavailable digest, an incomplete retry or an interrupted batch must
+      remain visible in the result.
+    counterexample: Check NAS copy returned ok when the listed file had a recorded
+      digest but the digest request returned 503. Restore collapses unproven
+      into fetched; retry can claim all photos are on the NAS after retrying
+      only failed IDs; a later fatal upload can hide an earlier accepted photo.
+createdAt: 2026-11-26T03:33:33.208Z
+sealedAt: 2026-11-26T03:48:54.851Z
 ---
 
 # Review: Make trip planning, tickets and travel records easier to use and recover
@@ -104,7 +106,7 @@ sealedAt: 2026-11-25T23:23:27.835Z
 - **Contract:** 20261125-make-trip-planning-tickets-and-travel-re-5f26
 - **Issue:** https://github.com/ethan-ghoreishi/systema/issues/29
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
-- **Diff patch-id:** `2c2134f2683e4f31e20fe4d55acb78f03783ee74`
+- **Diff patch-id:** `68ce671ffcaa14671bc3bb6976c180f30d228af8`
 - **Computed by:** prismatica 0.12.0 · build sha256:f6e81d1349bc5133 · installed package, not registry-verified
 
 ## The plan the owner approved
@@ -480,12 +482,14 @@ Open a London → Verona → Tirana → London example. Reopen the middle ticket
 - tests/unit/backup-validation.test.ts
 - tests/unit/compat.test.ts
 - tests/unit/csv.test.ts
+- tests/unit/export.test.ts
 - tests/unit/insights.test.ts
 - tests/unit/needs.test.ts
 - tests/unit/options.test.ts
 - tests/unit/photos.test.ts
 - tests/unit/readiness.test.ts
 - tests/unit/sync.test.ts
+- tests/unit/trip-shape.test.ts
 
 ## Check against the contract
 
