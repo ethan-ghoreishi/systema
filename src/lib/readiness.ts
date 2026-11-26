@@ -298,9 +298,14 @@ export interface HomeJourney {
   homeAt?: number;
   /** It comes from a timetable, rather than from how long the ride usually takes. */
   timetabled?: boolean;
+  /** When the ride from the airport leaves, where its time is known. */
+  rideAt?: number;
   /** The named ride cannot be the one: it has gone before you land. */
   problem?: string;
 }
+
+/** Until when the journey home is still under way: home, else the ride, else landing. */
+export const homeUntil = (h: HomeJourney) => h.homeAt ?? h.rideAt ?? h.landsAt;
 
 /**
  * Landing and being home are two times, and only the first is on the ticket.
@@ -314,8 +319,16 @@ export function homeJourney(trip: Trip): HomeJourney | null {
   if (!plan || landsAt == null) return null;
   const base: HomeJourney = { landsAt, landsWall: plan.at!, tz, hub: plan.hub?.trim() ?? '' };
   const serviceAt = rideInstant(plan.transferAt, landsAt, plan.at!, tz, true);
-  if (serviceAt != null && serviceAt - landsAt > DAY_EARLY_MIN * MIN)
+  // As for the way out (hubDayBefore): only a reading on the next calendar day
+  // most of a day after landing is a ride gone before you land. A 19:00 coach
+  // after a 06:00 landing is a long day, not a mistake.
+  if (
+    serviceAt != null &&
+    instantToWall(serviceAt, tz).slice(0, 10) > plan.at!.slice(0, 10) &&
+    serviceAt - landsAt > DAY_EARLY_MIN * MIN
+  )
     return { ...base, problem: `The ${plan.transferAt} ride leaves before you land.` };
+  if (serviceAt != null) base.rideAt = serviceAt;
   const from = serviceAt ?? landsAt;
   const arrives =
     serviceAt == null

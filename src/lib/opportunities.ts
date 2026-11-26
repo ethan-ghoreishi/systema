@@ -15,6 +15,7 @@ import { suggestTz, HOME_TZ } from './tz';
 import {
   accommodationUndecided,
   invalidateOptionEstimates,
+  partyOf,
   safeLink,
   type Facts,
   type ParsedRow,
@@ -220,6 +221,8 @@ export function presetForOption(o: TripOption): string {
   if (/airport sleep/i.test(o.overnight ?? '')) return 'airport-sleep';
   if ((o.paidNights ?? 0) > 0 || /hotel/i.test(o.overnight ?? '')) return 'weekend';
   if (o.outDate && o.outDate === o.backDate) return 'same-day';
+  // With the way home not dated, how long it is is not known either.
+  if (!o.backDate) return 'custom';
   return 'weekend';
 }
 
@@ -297,7 +300,7 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
     // The fares are per person for the party the search priced; starting the
     // trip with a different number would make its own figures disagree with the
     // one that was compared.
-    const travellers = option.finderAssumptions?.travellers;
+    const travellers = partyOf(option.finderAssumptions?.travellers);
 
     await updateTrip(tripId, {
       opportunityId: opp.id,
@@ -305,6 +308,8 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
       ...(travellers && travellers !== DEFAULT_PARTY_SIZE ? { partySize: travellers } : {}),
       outbound: {
         at: wall(option.outDate, option.outDep),
+        // The day, where it is known and the clock is not: never dropped.
+        ...(option.outDate && !option.outDep ? { day: option.outDate } : {}),
         tz: HOME_TZ,
         mode: 'flight',
         ...(option.outRoute[0] ? { hub: option.outRoute[0] } : {}),
@@ -320,6 +325,7 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
     // from.
     const homeExit = {
       mode: 'flight',
+      ...(option.backDate && !option.backDep ? { day: option.backDate } : {}),
       ...(option.backRoute[0] ? { hub: option.backRoute[0] } : {}),
       ...(firstFlight(option.backFlights) ? { number: firstFlight(option.backFlights) } : {}),
       ...(safeLink(option.backLink) ? { link: safeLink(option.backLink) } : {}),
@@ -414,7 +420,7 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
       if (night) toFill.push('where you are staying');
     }
 
-    await carryQuotes(tripId, option, Math.max(1, travellers ?? DEFAULT_PARTY_SIZE));
+    await carryQuotes(tripId, option, travellers ?? DEFAULT_PARTY_SIZE);
     return { tripId, toFill };
   });
 }

@@ -256,3 +256,75 @@ test('an operator used once is reused without typing, and editing the copy leave
     }),
   ).toEqual(['National Express A6', 'National Express']);
 });
+
+test('an older receipt can be taken off its own expense and moved, leaving one link that counts', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const t = await page.evaluate(async () => {
+    const { createTrip } = await import(/* @vite-ignore */ '/src/lib/trips.ts');
+    const { addExpense } = await import(/* @vite-ignore */ '/src/lib/expenses.ts');
+    const { addPhoto } = await import(/* @vite-ignore */ '/src/lib/photos.ts');
+    const trip = await createTrip('custom');
+    const row = (description: string, amountGBP: number) =>
+      addExpense(trip, {
+        cityId: null,
+        destination: 'Verona',
+        date: '2026-10-16',
+        category: 'Food',
+        subcategory: 'Café',
+        description,
+        paymentMethod: 'Card Payment',
+        amountGBP,
+        amountLocal: 0,
+        currency: 'GBP',
+        fxRate: null,
+        notes: '',
+      });
+    const coffee = await row('Coffee', 3);
+    const lunch = await row('Lunch', 12);
+    // Saved the way receipts were before documents had links: on its expense's own row.
+    const receipt = await addPhoto(
+      new File([new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3])], 'till receipt.jpg', {
+        type: 'image/jpeg',
+      }),
+      { tripId: trip, expenseId: coffee, kind: 'receipt' },
+    );
+    return { trip, coffee, lunch, receipt };
+  });
+  const what = () =>
+    page.evaluate(async (t) => {
+      const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+      const { documentsFor, tripDocLinks, tripDocuments } = await import(
+        /* @vite-ignore */ '/src/lib/attachments.ts'
+      );
+      const [docs, links] = await Promise.all([tripDocuments(t.trip), tripDocLinks(t.trip)]);
+      const on = (ref: string) =>
+        documentsFor(docs, links, { kind: 'expense', ref }).map((d: { id: string }) => d.id);
+      return {
+        coffee: on(t.coffee),
+        lunch: on(t.lunch),
+        bytes: (await db.photos.get(t.receipt))?.bytes,
+      };
+    }, t);
+  expect(await what()).toEqual({ coffee: [t.receipt], lunch: [], bytes: 6 });
+
+  await page.goto(`/#/trip/${t.trip}/expenses`);
+  const sheet = page.locator('dialog.modal[open]');
+  // On its own expense it can be taken off like any other.
+  await page.locator('.expense-row', { hasText: 'Coffee' }).click();
+  await sheet.getByRole('button', { name: 'Take off till receipt.jpg' }).click();
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(sheet).toHaveCount(0);
+  expect(await what()).toEqual({ coffee: [], lunch: [], bytes: 6 });
+  await page.locator('.expense-row', { hasText: 'Coffee' }).click();
+  await expect(sheet.getByRole('button', { name: 'Take off till receipt.jpg' })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+
+  // Put on the other one: on that one only, still the same bytes.
+  await page.locator('.expense-row', { hasText: 'Lunch' }).click();
+  await sheet.getByLabel('Use one already saved').selectOption({ label: 'till receipt.jpg' });
+  await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(sheet).toHaveCount(0);
+  expect(await what()).toEqual({ coffee: [], lunch: [t.receipt], bytes: 6 });
+});

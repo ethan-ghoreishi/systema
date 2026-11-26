@@ -44,6 +44,17 @@ function stop(over: Partial<Stop> = {}): Stop {
   };
 }
 
+function moment(over: Partial<Moment> = {}): Moment {
+  return {
+    id: 'm1',
+    tripId: 't1',
+    title: 'Coffee by the river',
+    note: '',
+    createdAt: 1,
+    ...over,
+  } as Moment;
+}
+
 function photo(id: string): PhotoMeta {
   return { id, tripId: 't1', stopId: null, expenseId: null, kind: 'cover', createdAt: 1 };
 }
@@ -335,6 +346,68 @@ function payment(over: Partial<Expense> = {}): Expense {
   };
 }
 
+describe('coupled fields stay one coherent group', () => {
+  const pins = (a: Partial<Stop>, b: Partial<Stop>, baseRow: Stop | null, descends = true) =>
+    mergeRecords(
+      baseRow ? recs({ trips: [trip()], stops: [baseRow] }) : null,
+      recs({ trips: [trip()], stops: [stop(a)] }),
+      recs({ trips: [trip()], stops: [stop(b)] }),
+      descends,
+    );
+
+  it('with no common base, takes a group whole from one side, never stitched', () => {
+    // One device has the stop linked to a place; the other, an older copy that
+    // has its own pin: neither holds the other's group, so it is reviewed.
+    const place = { lat: 51.5, lng: -0.1 };
+    const linked = pins(
+      { visited: true, visitedAt: 50, updatedAt: 9 },
+      { ...place, updatedAt: 8 },
+      null,
+    );
+    expect(linked.merged.stops[0]).toMatchObject({ visited: true, visitedAt: 50, ...place });
+    // A group one side never carried at all is taken from the side that has it.
+    const half = mergeRecords(
+      null,
+      recs({ trips: [trip()], moments: [moment({ stopId: 's1', cityId: 'c1', updatedAt: 9 })] }),
+      recs({
+        trips: [trip()],
+        moments: [moment({ lat: 45.4, lng: 11.9, tz: 'Europe/Rome', updatedAt: 8 })],
+      }),
+      false,
+    );
+    const got = half.merged.moments![0];
+    // Linked to a stop *and* carrying a pin of its own is a place neither device held.
+    expect(got.stopId && got.lat !== undefined).toBe(false);
+    expect(got).toMatchObject({ stopId: 's1', cityId: 'c1' });
+    expect(half.conflicts).toHaveLength(1);
+    expect(Object.keys(half.conflicts[0].fields).sort()).toEqual(
+      ['cityId', 'lat', 'legName', 'lng', 'stopId', 'tz'].sort(),
+    );
+    // One side holding all the other does and more (a field added later) is no conflict.
+    const richer = pins(
+      { visited: true, visitedAt: 50, updatedAt: 1 },
+      { visited: true, updatedAt: 1 },
+      null,
+      false,
+    );
+    expect(richer.merged.stops[0]).toMatchObject({ visited: true, visitedAt: 50 });
+    expect(richer.conflicts).toEqual([]);
+  });
+
+  it('records every part of a conflicting group, the parts that agreed included', () => {
+    const m = pins(
+      { lat: 51, lng: 1, updatedAt: 200 },
+      { lat: 52, lng: 1, updatedAt: 300 },
+      stop({ lat: 50, lng: 0 }),
+    );
+    expect(m.merged.stops[0]).toMatchObject({ lat: 52, lng: 1 });
+    expect(m.conflicts[0].fields).toEqual({
+      lat: { kept: 52, other: 51 },
+      lng: { kept: 1, other: 1 },
+    });
+  });
+});
+
 it('keeps coupled financial values from a coherent edit during merge', () => {
   const money = (e: Expense) => ({
     amountGBP: e.amountGBP,
@@ -604,9 +677,27 @@ describe('documents and what they are for', () => {
     }
   });
 
+  it('a link that only says it was taken off keeps nothing alive', () => {
+    const tomb = { key: 'deleted-photo:doc-00001', value: 5 };
+    const off = link('doc-00001', 'expense', 'e1');
+    const offRow = { key: off.key, value: { ...off.value, off: true } };
+    const deleted = recs({ ...start, kv: [tomb], photosMeta: [] });
+    const takenOff = recs({ ...start, kv: [offRow] });
+    for (const [l, r] of [
+      [deleted, takenOff],
+      [takenOff, deleted],
+    ]) {
+      const m = mergeRecords(start, l, r, true).merged;
+      expect(m.photosMeta).toEqual([]);
+      expect(m.kv.map((k) => k.key)).toContain(tomb.key);
+    }
+    expect(docLink(offRow)).toEqual(offRow.value);
+  });
+
   it('reads only a well-formed link as one', () => {
     const good = link('doc-00001', 'need', 'flight:outbound');
     expect(docLink(good)).toEqual(good.value);
+    expect(docLink({ key: good.key, value: { ...good.value, off: false } })).toBeNull();
     expect(docLink({ key: 'doc-link:other:need:flight:outbound', value: good.value })).toBeNull();
     for (const value of [
       null,

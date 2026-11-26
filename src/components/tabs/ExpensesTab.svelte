@@ -50,14 +50,15 @@
     captureOpen = true;
   }
   function openEdit(e: Expense) {
+    const all = tripNeeds(trip, cities, expenses, $stopsQ ?? []);
+    // The row says which ticket it waits for; one key can be another departure's by now.
     const need =
       e.skeleton && e.need
-        ? tripNeeds(trip, cities, expenses, $stopsQ ?? []).find((n) => n.key === e.need && n.book)
+        ? (all.find((n) => n.waitingId === e.id && n.book) ??
+          all.find((n) => n.key === e.need && n.book))
         : undefined;
     if (need) {
-      const owner = tripNeeds(trip, cities, expenses, $stopsQ ?? []).find(
-        (n) => n.key === need.coveredBy,
-      );
+      const owner = all.find((n) => n.key === need.coveredBy);
       booking = owner ?? need;
       return;
     }
@@ -183,7 +184,11 @@
       onBooking={(key) => {
         const all = tripNeeds(trip, cities, expenses, $stopsQ ?? []);
         const need =
-          all.find((n) => n.paymentId === captureExpense?.id) ?? all.find((n) => n.key === key);
+          all.find(
+            (n) =>
+              !!captureExpense &&
+              (n.paymentId === captureExpense.id || n.waitingId === captureExpense.id),
+          ) ?? all.find((n) => n.key === key);
         captureOpen = false;
         if (need?.book) booking = need;
       }}

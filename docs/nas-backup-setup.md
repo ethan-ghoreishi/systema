@@ -28,9 +28,17 @@ An original the NAS lists but does not hold — or holds damaged — is never qu
 dropped. It stays in the list this device sends, whatever else is pushed and
 however often the app restarts, and every sync looks for it again, until it
 arrives or you tap **Stop looking** for it in Settings (a deletion, on every
-device). Nothing is stored unless it is the original: its size and SHA-256 must be
-the ones recorded when it was saved. Photos from before those were recorded are
-accepted on whatever they do record.
+device — or, if it arrived since the list was shown, nothing: it is kept). A
+deletion made while a restore is fetching stands; the restore never undoes it.
+Nothing is stored unless it is the original: its size and SHA-256 must be the
+ones recorded when it was saved. Photos from before those were recorded are
+accepted on their size and said to be unproven — in sync results and in
+**Check NAS copy** — and their copy on the NAS is never replaced, since nothing
+proves which bytes are the photo. Receiver version 4 refuses a push that leaves
+out an original the NAS lists without recording it as deleted, so a device on an
+older version that could not fetch one cannot make the NAS forget it: that
+device says the push was refused, keeps its work, and goes through once it has
+the file or is updated.
 
 How two devices combine: each keeps the last few snapshots it agreed with the
 NAS, so changes merge three ways. Edits to different things combine. The same
@@ -190,8 +198,11 @@ queued to upload again — it changes nothing else.
 
 - reports every stored photo's size **and SHA-256**, so the app verifies a
   photo landed intact before counting it — and replaces a damaged copy, but
-  only with one that matches the photo as it was taken (a device whose own
-  copy is damaged never overwrites the NAS);
+  only with one whose recorded SHA-256 proves it is the photo as it was taken
+  (a device whose own copy is damaged, or one too old to have a digest, never
+  overwrites the NAS);
+- refuses a data push that would drop an original the NAS lists without
+  recording it as deleted (nothing is written; the device keeps its work);
 - lets the app confirm a photo whose upload reply was lost (by its hash)
   instead of sending it again;
 - lists the photos it holds, so **Check NAS copy** is one request and names
@@ -417,21 +428,31 @@ with no type; they are intact, and show wherever that browser can decode HEIC.
 Restoring only adds records this device doesn't have — safe over existing data,
 and safe to run twice. To move edits between devices, use NAS sync. A file in the
 backup that is not the original recorded for it (the wrong bytes, cut short,
-empty) is counted and left out, even when the ZIP's own checksum is right. A
-restore that stops part-way says what it kept; choosing the same file again
-finishes it. Photos a restore or sync expects but the NAS doesn't hold are listed
-by reference under Backup — never skipped silently — and a restore made offline
-remembers them for the next sync. A full backup leaves out, and names, any photo
-this device itself holds damaged.
+empty) is counted and left out, even when the ZIP's own checksum is right. Every
+original a restore means to bring back and cannot store — absent from the file,
+damaged, or not reached because the restore stopped part-way — is remembered
+before anything is written and listed under **Backup** (with or without NAS
+sync) until it arrives from the NAS or another file, or you stop looking for it;
+choosing the same file again finishes a restore that stopped. **Also fill in
+blank fields** fills a group of fields that only mean something together (an
+amount with its currency and rate, a map pin) only where all of it is blank here,
+and then whole from the backup. A full backup leaves out, and names, any photo
+this device itself holds damaged, and any original it lists but does not hold;
+Settings and Home then say the last backup file is missing them.
 
 **Documents and older versions of the app.** A version from before documents
-syncs, stores, backs up and restores the originals without showing them, and
-carries what they are for through its own edits and pushes. Two things it does
-not do: restoring a _file_ there brings back the originals but not what they were
-for (the NAS, or restoring the same file here, does), and deleting an expense
-there still deletes a receipt saved with it before this version — unless it has
-since been given another use here, in which case it comes back on the next sync.
-No update is required before syncing.
+syncs, stores and backs up the originals without showing them, and carries what
+they are for through its own edits and pushes. Where it could lose something it
+is refused before it can: a full backup file holding document links is
+version 2, which that version's restore turns down without writing anything
+(update it, then restore), and receiver version 4 refuses its push when it could
+not fetch an original the NAS lists. A NAS snapshot file restored there brings
+back records without their files, as it always has; its next sync with the NAS
+brings back the rest. One thing it still does: deleting an expense there deletes
+a receipt saved with it before this version — unless it has since been given
+another use here, in which case it comes back on the next sync. Taking an older
+receipt off its own expense here is a link row of its own, which that version
+carries but does not read. No update is required before syncing.
 
 **Getting back something deleted** (deletions sync to every device): restore
 the last backup file that had it, or pick an older snapshot from

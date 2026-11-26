@@ -8,6 +8,7 @@
     useOtherVersion,
     type Conflict,
   } from '../lib/conflicts';
+  import { same } from '../lib/sync';
 
   /** Edits made to the same thing on two devices: choose which one stays. */
   const conflictsQ = liveQuery(conflictsQuery);
@@ -41,7 +42,8 @@
     {#each conflicts as c (c.key)}
       <div class="conflict">
         <span class="conflict-label">{c.label}</span>
-        {#each Object.entries(c.fields) as [field, v] (field)}
+        <!-- Parts of a group that were the same on both are on record, not shown. -->
+        {#each Object.entries(c.fields).filter(([, v]) => !same(v.kept, v.other)) as [field, v] (field)}
           <span class="hint">
             {fieldLabel(field)}: {c.keptDevice}’s version is in place ({new Date(
               c.at,

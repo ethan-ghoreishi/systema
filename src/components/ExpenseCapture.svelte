@@ -24,7 +24,7 @@
   } from '../lib/expense-defaults';
   import { categories, subcategories, paymentMethods } from '../lib/vocab';
   import { formatAmount, formatGBP, perPersonNote, parseMoney, MONEY_HINT } from '../lib/money';
-  import { needWords, tripNeeds } from '../lib/needs';
+  import { expenseForNeed, isPayment, needWords, tripNeeds } from '../lib/needs';
   import { quoteMatchesParty } from '../lib/quotes';
   import { todayIso } from '../lib/sheet';
   import { activeLegId } from '../lib/trip-shape';
@@ -119,6 +119,7 @@
   const original = untrack(() => (expense ? $state.snapshot(expense) : undefined));
   const manualGBP = untrack(() => !!expense && expense.currency !== 'GBP' && isManualGBP(expense));
   let overrideGBP = $state(untrack(() => (manualGBP ? String(expense!.amountGBP) : '')));
+  const initOverride = untrack(() => overrideGBP);
   let saving = $state(false);
   let saveError = $state('');
   let docs = $state<DocDraft>({ files: [], link: [], unlink: [] });
@@ -140,8 +141,12 @@
   let paysFor = $state<string | null>(null);
   const paysForNow = $derived(
     paysFor ??
-      payable.find((n) => n.key === expense?.need || (expense && n.paymentId === expense.id))
-        ?.key ??
+      // The row itself says which ticket first: one key can be another departure's by now.
+      (
+        payable.find(
+          (n) => expense && (n.paymentId === expense.id || n.waitingId === expense.id),
+        ) ?? payable.find((n) => n.key === expense?.need)
+      )?.key ??
       '',
   );
 
@@ -353,11 +358,36 @@
               need: paysFor,
               needLeg: paysFor === 'flight:inbound' ? cities.at(-1)?.id : undefined,
             };
-      await db.transaction('rw', db.expenses, db.photos, db.kv, async () => {
+      const tables = [db.expenses, db.photos, db.kv, db.trips, db.cities, db.stops];
+      await db.transaction('rw', tables, async () => {
         let expenseId: string;
+        // One row per purchase: what it now pays for may already have one —
+        // the row waiting for it (filled, never joined by a second), or a
+        // payment entered meanwhile (refused: it is that one to edit).
+        const settled = paysFor ? await rowFor(paysFor) : undefined;
+        if (settled && settled.id !== expense?.id && isPayment(settled))
+          throw new Error(
+            `${needWords(paysFor!) || 'that booking'} already has a payment in Expenses — open that one to change it`,
+          );
+        const waiting =
+          settled && settled.id !== expense?.id && settled.skeleton ? settled : undefined;
         if (expense) {
-          await updateExpense(expense.id, { ...fields, ...need, skeleton: false }, original);
+          await updateExpense(
+            expense.id,
+            {
+              ...fields,
+              ...need,
+              skeleton: false,
+              ...(waiting?.quote && !expense.quote ? { quote: waiting.quote } : {}),
+            },
+            original,
+          );
           expenseId = expense.id;
+          // Its place-holder has done its job: no longer a thing to add.
+          if (waiting) await deleteExpense(waiting.id);
+        } else if (waiting) {
+          await updateExpense(waiting.id, { ...fields, ...need, skeleton: false }, waiting);
+          expenseId = waiting.id;
         } else {
           expenseId = await addExpense(trip.id, {
             ...fields,
@@ -380,15 +410,39 @@
     }
   }
 
-  function openBooking() {
-    if (!expense?.need || !onBooking) return;
-    const changed =
-      amountStr !== init.amountStr ||
+  /** The payment or waiting row a booking already has, read inside the save. */
+  async function rowFor(key: string): Promise<Expense | undefined> {
+    const [t, legs, rows, stops] = await Promise.all([
+      db.trips.get(trip.id),
+      db.cities.where('tripId').equals(trip.id).toArray(),
+      db.expenses.where('tripId').equals(trip.id).toArray(),
+      db.stops.where('tripId').equals(trip.id).toArray(),
+    ]);
+    const n = t && tripNeeds(t, legs, rows, stops).find((x) => x.key === key && x.book);
+    return n ? expenseForNeed(rows, n) : undefined;
+  }
+
+  // Anything on this sheet that is not what was opened: leaving for the
+  // booking's own editor drops it, so that is asked first.
+  const changed = $derived(
+    amountStr !== init.amountStr ||
+      currency !== init.currency ||
+      overrideGBP !== initOverride ||
+      category !== init.category ||
+      subcategory !== init.subcategory ||
+      paymentMethod !== init.paymentMethod ||
       description !== init.description ||
       notes !== init.notes ||
       date !== init.date ||
+      cityId !== init.cityId ||
+      shared !== init.shared ||
+      destination !== init.destination ||
       paysFor !== null ||
-      docs.files.length + docs.link.length + docs.unlink.length > 0;
+      docs.files.length + docs.link.length + docs.unlink.length > 0,
+  );
+
+  function openBooking() {
+    if (!expense?.need || !onBooking) return;
     if (changed && !confirm('Leave this expense without saving the changes here?')) return;
     onBooking(expense.need);
   }

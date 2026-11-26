@@ -301,6 +301,18 @@ describe('mixed-version sync', () => {
     ).not.toThrow();
   });
 
+  // The previous importer keeps documents and drops what each is for, so a
+  // backup file holding links is one it must refuse before writing anything.
+  // A NAS snapshot stays version 1: its sync carries the links (above).
+  it('a backup file holding document links is refused by the previous reader, read by this one', () => {
+    const s = snapshot();
+    expect(s.settings.some((r) => r.key.startsWith('doc-link:'))).toBe(true);
+    const file = { ...s, version: 2 };
+    expect(() => oldValidate(file)).toThrow(/version 1/);
+    expect(() => validateBackup(file)).not.toThrow();
+    expect(() => validateBackup({ ...s, version: 3 })).toThrow();
+  });
+
   it("carries a moment's own place and kept zone through a merge", () => {
     const s = snapshot();
     const base = { ...s, kv: [], photosMeta: s.photosMeta! } as unknown as SyncRecords;

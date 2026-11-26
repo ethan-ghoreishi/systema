@@ -51,6 +51,11 @@ async function freshDevice(makeContext: () => Promise<BrowserContext>): Promise<
   return page;
 }
 
+const outstanding = (page: Page) =>
+  page.evaluate(async () =>
+    Object.keys((await (window as any).m.db.kv.get('local:outstandingPhotos'))?.value ?? {}).sort(),
+  );
+
 const counts = (page: Page) =>
   page.evaluate(async () => {
     const { db } = (window as any).m;
@@ -236,17 +241,25 @@ test('a restore stores only originals: wrong, empty, cut short and missing files
   await expect(status).toContainText('Added 1 trip(s)');
   await expect(status).toContainText('3 photo file(s)');
   expect(await photoIds(fresh)).toEqual(ids.slice(4).sort());
-  // The four are remembered, and the good file finishes the job.
-  expect(
-    await fresh.evaluate(
-      async () =>
-        Object.keys((await (window as any).m.db.kv.get('local:outstandingPhotos')).value).length,
-    ),
-  ).toBe(1); // the missing one: the NAS may have it. The damaged ones are in the file's own list.
+  // All four are remembered — damaged or absent, the NAS or another file may
+  // hold them — and listed in what this device backs up next.
+  expect(await outstanding(fresh)).toEqual(ids.slice(0, 4).sort());
+  const relisted = await fresh.evaluate(async () =>
+    ((await (window as any).m.buildDataBackup()).photosMeta as { id: string }[])
+      .map((p) => p.id)
+      .sort(),
+  );
+  expect(relisted).toEqual([...ids].sort());
+  await fresh.evaluate(() => (location.hash = '/'));
+  await fresh.evaluate(() => (location.hash = '/settings'));
+  await fresh.locator('summary', { hasText: '4 photos listed but not here yet' }).click();
+  await expect(fresh.getByRole('button', { name: /Stop looking for/ })).toHaveCount(4);
+  // The good file finishes the job, and nothing is left waiting.
   await chooseBackup(fresh, zip);
   await fresh.getByRole('button', { name: 'Restore these records' }).click();
   await expect(status).toContainText('4 photo(s)');
   expect(await photoIds(fresh)).toEqual([...ids].sort());
+  expect(await outstanding(fresh)).toEqual([]);
 });
 
 test('old records without a digest restore by what they do record, and no digest support is not a failure', async ({
@@ -360,6 +373,8 @@ test('a legacy JSON photo that is not the one recorded is left out, the rest res
   await page.getByRole('button', { name: 'Restore these records' }).click();
   await expect(status).toContainText('Added 1 trip(s)');
   expect(await photoIds(page)).toEqual(['good-0001', 'plain-001']);
+  // Not stored, not forgotten: the three it could not keep are still listed.
+  expect(await outstanding(page)).toEqual(['empty-001', 'short-001', 'wrong-001']);
 });
 
 test('a backup leaves out a copy damaged on this device, and says which', async ({
@@ -386,16 +401,32 @@ test('a backup leaves out a copy damaged on this device, and says which', async 
   await expect(fresh.locator('#backup').getByRole('status')).toContainText(
     '1 photo file(s) were missing from the backup',
   );
-  // On screen too, by name.
+  // On screen too, by name — with an original this device was told of and
+  // never got: listed in the file, never presented as in it.
+  await page.evaluate(async () => {
+    const { db } = (window as any).m;
+    const tripId = (await db.trips.toCollection().first()).id;
+    const away = { id: 'away-0001', tripId, stopId: null, expenseId: null, kind: 'cover' };
+    await db.kv.put({
+      key: 'local:outstandingPhotos',
+      value: { 'away-0001': { ...away, createdAt: 5 } },
+    });
+  });
   await page.evaluate(() => (location.hash = '/settings'));
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'Download full backup (.zip)' }).click(),
   ]);
   expect(download.suggestedFilename()).toContain('systema-backup-');
-  await expect(page.locator('#backup').getByRole('status')).toContainText(
-    '1 photo(s) on this device no longer match what was saved',
+  const status = page.locator('#backup').getByRole('status');
+  await expect(status).toContainText('Backup ready, without every original');
+  await expect(status).toContainText('1 photo(s) on this device no longer match what was saved');
+  await expect(status).toContainText('1 original(s) it lists are not on this device');
+  await expect(page.locator('.status-row', { hasText: 'Last backup file' })).toContainText(
+    '2 originals not in it',
   );
+  await page.evaluate(() => (location.hash = '/'));
+  await expect(page.locator('.home-notice')).toContainText('1 original not on this device');
 });
 
 test('a restore that stops part-way says what it kept, and finishes when repeated', async ({
@@ -445,6 +476,8 @@ test('a restore that stops part-way says what it kept, and finishes when repeate
   await expect(status).toContainText('2 photo(s)');
   await expect(status).not.toContainText('Nothing was changed');
   expect((await counts(page)).photos).toBe(2);
+  // The one it did not reach is remembered (stored, so a closed app keeps it).
+  expect(await outstanding(page)).toHaveLength(1);
   await page.evaluate(async () => {
     (window as any).heal();
     const { db } = (window as any).m;
@@ -454,4 +487,5 @@ test('a restore that stops part-way says what it kept, and finishes when repeate
   await pick();
   await expect(status).toContainText('1 photo(s)');
   expect(await counts(page)).toMatchObject({ photos: 3, plan: 'Edited before finishing' });
+  expect(await outstanding(page)).toEqual([]);
 });

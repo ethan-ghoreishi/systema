@@ -15,7 +15,8 @@
   } from '../lib/needs';
   import { recentOperators } from '../lib/expense-defaults';
   import { safeLink } from '../lib/options';
-  import TripDocuments from './TripDocuments.svelte';
+  import TripDocuments, { type DocDraft } from './TripDocuments.svelte';
+  import { linkDocument, prepareDocuments, putDocuments, unlinkDocument } from '../lib/attachments';
   import { priceEntry } from '../lib/expenses';
   import { ecbPublishes, getRate } from '../lib/fx';
   import { FARE_CURRENCIES } from '../lib/currencies';
@@ -54,7 +55,9 @@
     const stops = await db.stops.where('tripId').equals(trip.id).toArray();
     const expenses = await db.expenses.where('tripId').equals(trip.id).toArray();
     const all = tripNeeds(current, cities, expenses, stops);
-    const currentNeed = all.find((n) => n.key === need.key);
+    // The departure it was opened for: the same key can come to mean another
+    // flight (a city added after the last), and this form is not about that one.
+    const currentNeed = all.find((n) => n.key === need.key && n.departureKey === need.departureKey);
     return currentNeed?.book
       ? {
           ...bookingDetails(current, currentNeed, cities, stops, expenses),
@@ -167,6 +170,8 @@
   });
 
   let rate = $state<number | null>(1);
+  /** The day the rate was published for (a weekend payment takes Friday's). */
+  let rateDate = $state<string | null>(null);
   $effect(() => {
     if (quotedAmount && !usableQuote) {
       amount = '';
@@ -182,9 +187,14 @@
       return;
     }
     rate = null;
+    rateDate = null;
     let cancelled = false;
     if (ecbPublishes(c))
-      void getRate(c, paidOn).then((r) => !cancelled && (rate = r?.rate ?? null));
+      void getRate(c, paidOn).then((r) => {
+        if (cancelled) return;
+        rate = r?.rate ?? null;
+        rateDate = r?.date ?? null;
+      });
     return () => {
       cancelled = true;
     };
@@ -263,6 +273,10 @@
   );
   const badLink = $derived(!!link.trim() && !safeLink(link));
   // A free reservation has nothing to type: saving it *is* the record.
+  // Documents picked, added or taken off here are part of this booking's
+  // draft: saved with it, or dropped with it on Cancel.
+  let docs = $state<DocDraft>({ files: [], link: [], unlink: [] });
+  const docsChanged = $derived(docs.files.length + docs.link.length + docs.unlink.length > 0);
   const valid = $derived(
     prefilled &&
       !badLink &&
@@ -273,6 +287,7 @@
       (need.kind === 'book' ||
         money > 0 ||
         changed ||
+        docsChanged ||
         !!ref.trim() ||
         !!transport.trim() ||
         !!place.trim() ||
@@ -286,32 +301,17 @@
     error = '';
     try {
       const mins = Number(journeyMin);
-      const { expenseId, need: saved } = await bookNeed(trip, need, {
-        expectedExpense: openedRow,
-        ...(quotedAmount && recordingPayment ? { quotePartySize: openedPartySize } : {}),
-        amountGBP: priced.amountGBP,
-        amountLocal: priced.amountLocal,
-        currency: priced.currency,
-        fxRate: priced.fxRate,
-        gbpManual: priced.keepRecorded && openedRow ? isManualGBP(openedRow) : priced.gbpManual,
-        fxPending: priced.fxPending,
-        ref: ref.trim(),
-        ...(isTicket
-          ? {
-              ticketBy: onOther ? ticketBy : '',
-              ticketOnDay: ticketOnDay && !onOther,
-              link: link.trim(),
-            }
-          : {}),
-        transport: transport.trim(),
-        journeyMin: journeyMin.trim() && Number.isFinite(mins) && mins >= 0 ? mins : null,
-        transferAt: transferAt.trim(),
-        transferArr: transferArr.trim(),
-        payOnDay,
-        place: place.trim(),
-        bothWays,
-        date,
-        paymentMethod: openedRow?.paymentMethod,
+      // Read and hash any picked files first: that can't happen inside the write.
+      const picked = await prepareDocuments(trip.id, docs.files);
+      const tables = [db.trips, db.cities, db.stops, db.expenses, db.photos, db.kv];
+      const { expenseId, need: saved } = await db.transaction('rw', tables, async () => {
+        const booked = await bookNeed(trip, need, input(mins));
+        // Filed under the departure as it stands after the save.
+        const target = { kind: 'need' as const, ref: needDocRef(booked.need) };
+        await putDocuments(picked, [target]);
+        for (const id of docs.link) await linkDocument(id, target);
+        for (const id of docs.unlink) await unlinkDocument(id, target);
+        return booked;
       });
       const word = STATE_WORD[saved.state];
       onDone(
@@ -329,6 +329,43 @@
     } finally {
       saving = false;
     }
+  }
+
+  /** What the form says, as bookNeed takes it. */
+  function input(mins: number) {
+    return {
+      expectedExpense: openedRow,
+      ...(quotedAmount && recordingPayment ? { quotePartySize: openedPartySize } : {}),
+      amountGBP: priced.amountGBP,
+      amountLocal: priced.amountLocal,
+      currency: priced.currency,
+      fxRate: priced.fxRate,
+      // The rate's own date goes with it: the one recorded, or today's rate's.
+      fxDate: priced.keepRecorded
+        ? openedRow?.fxDate
+        : priced.autoRate != null
+          ? (rateDate ?? date)
+          : undefined,
+      gbpManual: priced.keepRecorded && openedRow ? isManualGBP(openedRow) : priced.gbpManual,
+      fxPending: priced.fxPending,
+      ref: ref.trim(),
+      ...(isTicket
+        ? {
+            ticketBy: onOther ? ticketBy : '',
+            ticketOnDay: ticketOnDay && !onOther,
+            link: link.trim(),
+          }
+        : {}),
+      transport: transport.trim(),
+      journeyMin: journeyMin.trim() && Number.isFinite(mins) && mins >= 0 ? mins : null,
+      transferAt: transferAt.trim(),
+      transferArr: transferArr.trim(),
+      payOnDay,
+      place: place.trim(),
+      bothWays,
+      date,
+      paymentMethod: openedRow?.paymentMethod,
+    };
   }
 </script>
 
@@ -582,6 +619,7 @@
             {trip}
             cities={context.cities}
             target={{ kind: 'need', ref: context.docRef }}
+            bind:draft={docs}
             disabled={saving}
           />
         {/if}

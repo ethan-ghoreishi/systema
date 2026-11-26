@@ -601,19 +601,33 @@ test('the previous release carries documents and links through its own edit, pus
     expect([r.photos, r.links]).toEqual([2, 2]);
     expect(await documents(restored)).toEqual(before);
 
-    // The other way: this release's file into the previous one keeps every byte.
+    // The other way: this release's file holds what each document is for,
+    // which the previous one would drop on restore and could never put back
+    // in its own next backup. It refuses the file before writing anything.
     const ours = await phone.evaluate(async () =>
       Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
     );
     const oldFresh = await device(makeContext, new FakeNas(), prior!.url);
-    await oldFresh.evaluate(async (bytes) => {
+    const refused = await oldFresh.evaluate(async (bytes) => {
+      const m = (window as any).m;
+      try {
+        const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
+        await m.importBackup(read.backup, read.files);
+        return 'restored';
+      } catch (err) {
+        return String((err as Error).message);
+      }
+    }, ours);
+    expect(refused).toContain('not a version 1 systema backup');
+    expect(await documents(oldFresh)).toEqual({ docs: [], links: [] });
+    // This release restores it whole.
+    const ownRestore = await freshDevice(makeContext);
+    await ownRestore.evaluate(async (bytes) => {
       const m = (window as any).m;
       const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
       await m.importBackup(read.backup, read.files);
     }, ours);
-    expect((await documents(oldFresh)).docs.map((d) => [d.id, d.sha])).toEqual(
-      before.docs.map((d) => [d.id, d.sha]),
-    );
+    expect(await documents(ownRestore)).toEqual(before);
 
     // It deletes the payment: the shared original is not its to delete.
     await old.evaluate((id) => (window as any).m.deleteExpense(id), t.expense);
@@ -659,6 +673,46 @@ test('the previous release carries documents and links through its own edit, pus
     await sync(old);
     for (const p of [phone, old])
       expect((await documents(p)).docs.map((d) => d.id)).toContain(legacy.photo);
+
+    // A document the NAS has no file for: the previous release can't fetch it
+    // and would push a list without it. The receiver refuses that push before
+    // writing anything; the edit stays on that device and goes up once the
+    // file can be had (or the device is updated).
+    const ticket = t.ticket;
+    const file = nas.photos.get(ticket)!;
+    nas.photos.delete(ticket);
+    const late = await device(makeContext, nas, prior!.url);
+    await sync(late);
+    expect((await documents(late)).docs.map((d) => d.id)).not.toContain(ticket);
+    await late.evaluate(
+      (id) => (window as any).m.updateTrip(id, { planText: 'late edit on 0.1' }),
+      t.trip,
+    );
+    const linksOnNas = () =>
+      nas
+        .latest()
+        .settings.filter((r: { key: string }) => r.key.startsWith('doc-link:'))
+        .map((r: { key: string }) => r.key)
+        .sort();
+    const linked = linksOnNas();
+    const stopped = await sync(late);
+    expect(stopped.ok).toBe(false);
+    expect(stopped.message).toContain('leaves out 1 original');
+    expect(nas.latest().photosMeta.map((p: { id: string }) => p.id)).toContain(ticket);
+    expect(linksOnNas()).toEqual(linked);
+    expect(
+      await late.evaluate(
+        async (id) => (await (window as any).m.db.trips.get(id)).planText,
+        t.trip,
+      ),
+    ).toBe('late edit on 0.1');
+    nas.photos.set(ticket, file);
+    expect((await sync(late)).ok).toBe(true);
+    expect(nas.latest().trips.find((x: { id: string }) => x.id === t.trip).planText).toBe(
+      'late edit on 0.1',
+    );
+    expect(nas.latest().photosMeta.map((p: { id: string }) => p.id)).toContain(ticket);
+    expect(linksOnNas()).toEqual(linked);
   } finally {
     prior!.close();
   }

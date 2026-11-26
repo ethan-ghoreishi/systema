@@ -3,6 +3,7 @@ import type { City, DepartPlan, Trip } from '../../src/lib/db';
 import {
   departuresIcs,
   homeJourney,
+  homeUntil,
   nextDeparture,
   readiness,
   stageAt,
@@ -433,4 +434,28 @@ it('counts travel to the coach separately from the boarding cushion', () => {
   const ics = departuresIcs('t', 'Trip', [d], Z('2027-03-10T00:00')).replace(/\r\n /g, '');
   expect(ics).toContain('DTSTART:20270312T021300Z\r\nDTEND:20270312T042000Z');
   expect(ics).toContain('the 03:02 Coach to STN\\, 34 min to reach it');
+});
+
+it('reads a ride from the airport against the actual day you land, and keeps it until home', () => {
+  const landing = (at: string, plan: DepartPlan = {}) =>
+    homeJourney(trip({ homeward: { at, hub: 'STN', ...plan } }))!;
+  // Landing at 06:00 and a 19:00 coach the same day: a long day, not a mistake.
+  const longDay = landing('2027-03-15T06:00', { transferAt: '19:00', transferArr: '20:30' });
+  expect(longDay.problem).toBeUndefined();
+  expect([longDay.rideAt, longDay.homeAt]).toEqual([Z('2027-03-15T19:00'), Z('2027-03-15T20:30')]);
+  // Ten minutes before landing is gone; the next day's is not the one meant.
+  expect(landing('2027-03-15T06:00', { transferAt: '05:50' }).problem).toBe(
+    'The 05:50 ride leaves before you land.',
+  );
+  // A landing late in the evening takes the ride just after midnight.
+  expect(landing('2027-03-14T23:40', { transferAt: '00:15' })).toMatchObject({
+    rideAt: Z('2027-03-15T00:15'),
+  });
+  expect(landing('2027-03-14T23:40', { transferAt: '00:15' }).problem).toBeUndefined();
+  // Still under way after landing while the ride or the way home is known.
+  expect(homeUntil(longDay)).toBe(Z('2027-03-15T20:30'));
+  expect(homeUntil(landing('2027-03-15T06:00', { transferAt: '19:00' }))).toBe(
+    Z('2027-03-15T19:00'),
+  );
+  expect(homeUntil(landing('2027-03-15T06:00'))).toBe(Z('2027-03-15T06:00'));
 });

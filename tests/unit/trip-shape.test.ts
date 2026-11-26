@@ -244,6 +244,41 @@ describe('derivedTripFields — stored trip dates mirror the legs', () => {
     expect(derivedTripFields(legacy, [city({ name: 'Vienna' })])).toEqual({});
   });
 
+  // Direction and precision of what is known: a day without a clock still dates the trip.
+  it('dates a trip by a departure’s known day while its clock time is not set', () => {
+    const verona = city({ name: 'Verona', exit: { hub: 'VRN', day: '2027-03-14' } });
+    const out = trip({ outbound: { hub: 'STN', day: '2027-03-12' } });
+    expect(derivedTripFields(out, [verona])).toMatchObject({
+      startDate: '2027-03-12',
+      endDate: '2027-03-14',
+    });
+    expect([tripStartIso(out, [verona]), tripEndIso(out, [verona])]).toEqual([
+      '2027-03-12',
+      '2027-03-14',
+    ]);
+    // Only the flight home known, the way back: that day is the trip's.
+    expect(derivedTripFields(trip(), [verona])).toMatchObject({
+      startDate: '2027-03-14',
+      endDate: '2027-03-14',
+    });
+    // A landing time known, the flight home's clock not: the return day still ends it.
+    const landed = city({ ...verona, arrival: '2027-03-12T09:30' });
+    expect(derivedTripFields(out, [landed])).toMatchObject({
+      startDate: '2027-03-12',
+      endDate: '2027-03-14',
+    });
+    // Once a clock time is set it says the day itself; the kept day is not read.
+    const timed = city({ ...verona, departure: '2027-03-13T19:00' });
+    expect(
+      derivedTripFields(trip({ outbound: { at: '2027-03-12T06:00', day: '2027-03-01' } }), [timed]),
+    ).toMatchObject({
+      endDate: '2027-03-13',
+    });
+    expect(
+      tripStartIso(trip({ outbound: { at: '2027-03-12T06:00', day: '2027-03-01' } }), [timed]),
+    ).toBe('2027-03-13');
+  });
+
   it('clears stale dates and the countdown when the last leg date is removed', () => {
     const stale = trip({
       startDate: '2026-10-02',

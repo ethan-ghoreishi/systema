@@ -10,6 +10,7 @@
     clockLabel,
     departuresIcs,
     homeJourney,
+    homeUntil,
     nextDeparture,
     readiness,
     tripDepartures,
@@ -176,7 +177,8 @@
   </section>
 {/if}
 
-{#if !next && home && home.landsAt > now}
+<!-- Until you are home: a known ride from the airport is still to catch after landing. -->
+{#if !next && home && homeUntil(home) > now}
   <section class="card depart" aria-label="On the way home">
     <span class="section-title">On the way home</span>
     <p class="hint" class:hint--warn={!!home.problem}>{homeWords}</p>

@@ -234,6 +234,48 @@ export async function setOutstanding(next: Record<string, PhotoMeta>): Promise<v
 }
 
 /**
+ * Keep these listed until their bytes are stored here or they are given up.
+ * Call inside a transaction on db.photos and db.kv, before any of them is
+ * fetched or written, so an interruption leaves the rest remembered.
+ */
+export async function rememberOriginals(metas: PhotoMeta[]): Promise<void> {
+  if (!metas.length) return;
+  const waiting = await outstandingPhotos();
+  const held = await db.photos.bulkGet(metas.map((m) => m.id));
+  metas.forEach((m, i) => {
+    if (!held[i]) waiting[m.id] = m;
+  });
+  await setOutstanding(waiting);
+}
+
+/** Off the list: stored here now. Call inside a transaction on db.kv. */
+export async function settleOriginals(ids: string[]): Promise<void> {
+  const waiting = await outstandingPhotos();
+  const had = ids.filter((id) => waiting[id]);
+  for (const id of had) delete waiting[id];
+  if (had.length) await setOutstanding(waiting);
+}
+
+/**
+ * Stop looking for an original this device does not hold: recorded as deleted
+ * everywhere, with its links, whether or not anything had listed it here yet.
+ * The latest state decides, not the list that offered the choice: if its
+ * bytes arrived meanwhile, they are kept ('held').
+ */
+export async function giveUpOriginal(id: string): Promise<'given-up' | 'held'> {
+  return db.transaction('rw', db.photos, db.kv, async () => {
+    if (await db.photos.get(id)) {
+      await settleOriginals([id]);
+      return 'held' as const;
+    }
+    await db.kv.put({ key: `${TOMBSTONE}${id}`, value: Date.now() });
+    await db.kv.where('key').startsWith(`${DOC_LINK}${id}:`).delete();
+    await settleOriginals([id]);
+    return 'given-up' as const;
+  });
+}
+
+/**
  * Delete originals and record a tombstone for each, so the deletion reaches
  * other devices (sync never infers a photo deletion from absence: it may be
  * the only copy). Their document links go with them, and one still outstanding

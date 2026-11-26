@@ -893,6 +893,43 @@ test('a bad table is recovered from with nothing left over, and rows are never i
   await pick.setInputFiles([file('trips.csv', good), file('trips.config.json', config(3))]);
   await expect(sheet).toContainText('Priced for 3 travellers');
   await sheet.getByRole('button', { name: 'Start again' }).click();
+  // Another search's settings picked with it are said to be, and price nothing.
+  await pick.setInputFiles([file('trips.csv', good), file('august.config.json', config(4))]);
+  await expect(sheet).toContainText("(august.config.json) is another search's");
+  await expect(sheet).toContainText('priced for 2');
+  await sheet.getByRole('button', { name: 'Start again' }).click();
+  // Renamed, but saying it wrote this table: its own.
+  const wrote = (travellers: number, extra: object = {}) =>
+    Buffer.from(JSON.stringify({ travellers, csv_path: 'outputs/trips.csv', ...extra }));
+  await pick.setInputFiles([file('trips.csv', good), file('settings.json', wrote(3))]);
+  // What it says is its own; what it leaves out is the usual allowance, said so.
+  await expect(sheet).toContainText(
+    "Priced for 3 travellers — the search's own settings; £12 a transfer and £60 a hotel night, the usual allowances, since they do not say.",
+  );
+  await sheet.getByRole('button', { name: 'Start again' }).click();
+  // Nobody to price for is not a party.
+  await pick.setInputFiles([file('trips.csv', good), file('trips.config.json', config(0))]);
+  await expect(sheet).toContainText('could not be read');
+  await expect(sheet).toContainText('priced for 2');
+  await sheet.getByRole('button', { name: 'Start again' }).click();
+  // Settings still being read: nothing can be added on them, and a pick made
+  // meanwhile is never priced by them.
+  await page.evaluate(() => {
+    const text = File.prototype.text;
+    File.prototype.text = async function (this: File) {
+      if (this.name.endsWith('.json')) await new Promise((r) => setTimeout(r, 600));
+      return text.call(this);
+    };
+  });
+  await pick.setInputFiles([file('trips.csv', good), file('trips.config.json', config(3))]);
+  await expect(sheet).toContainText("Reading the search's settings");
+  await expect(sheet.getByRole('button', { name: /^Add/ })).toBeDisabled();
+  await sheet.getByRole('button', { name: 'Start again' }).click();
+  await pick.setInputFiles([file('trips.csv', good)]);
+  await page.waitForTimeout(900);
+  await expect(sheet).toContainText('No settings file came with this');
+  await expect(sheet).not.toContainText('Priced for 3 travellers');
+  await sheet.getByRole('button', { name: 'Start again' }).click();
 
   // Pasted as it copies off a notebook: the header one cell short of its rows.
   const [head, ...rows] = good.toString().split('\n').slice(0, 3);
@@ -1131,7 +1168,46 @@ test('an option can be a link alone, finished by hand whenever the rest is known
   await expect(sheet.getByLabel('Out on')).toHaveValue('2027-03-12');
   await sheet.locator('#out-fare').fill('0');
   await sheet.locator('#back-fare').fill('18.50');
+  // The way home is not known yet: it stays blank, never the day out.
+  await expect(sheet.getByLabel('Back on')).toHaveValue('');
+  // A flight home pasted as the way out is said to be one, not used as the way out.
+  await sheet
+    .locator('#back-link')
+    .fill(
+      'https://www.google.com/travel/flights?q=Flights%20from%20STN%20to%20FAO%20on%202027-03-15',
+    );
+  await expect(sheet.getByText('That link is for a flight out (STN → FAO)')).toBeVisible();
+  await expect(sheet.getByRole('button', { name: /Use STN → FAO, Mon 15 Mar/ })).toHaveCount(0);
+  await sheet.locator('#back-link').fill('');
   await save.click();
   await expect(card.locator('.opt-total')).toHaveText('£18.50 each, fare');
-  await expect(card).toContainText('Fri 12 Mar');
+  await expect(card).toContainText('Fri 12 Mar, return not set');
+  const option = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    return (await db.opportunities.toArray())[0].options[0];
+  });
+  expect([option.outDate, option.backDate, option.outDep]).toEqual(['2027-03-12', '', undefined]);
+  // Made a trip of: the day out is kept without a clock time, and no return is invented.
+  const trip = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { chooseOption } = await import('/src/lib/opportunities.ts');
+    const opp = (await db.opportunities.toArray())[0];
+    const { tripId } = await chooseOption(opp, opp.options[0]);
+    const t = (await db.trips.get(tripId))!;
+    const legs = await db.cities.where('tripId').equals(tripId).toArray();
+    return {
+      startDate: t.startDate,
+      endDate: t.endDate,
+      outbound: { at: t.outbound?.at, day: t.outbound?.day },
+      departure: legs[0]?.departure,
+      homeDay: legs[0]?.exit?.day,
+    };
+  });
+  expect(trip).toEqual({
+    startDate: '2027-03-12',
+    endDate: '2027-03-12',
+    outbound: { at: undefined, day: '2027-03-12' },
+    departure: undefined,
+    homeDay: undefined,
+  });
 });

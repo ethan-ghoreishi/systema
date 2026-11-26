@@ -391,13 +391,65 @@ describe('what a hotel night has cost', () => {
       exp({ tripId: 'h', category: 'Accommodation', subcategory: 'Hotel', amountGBP: 43.2 }),
       exp({ tripId: 'i', category: 'Accommodation', subcategory: 'Hotel', amountGBP: 27.4 }),
     ];
-    // Cairo: £43.20 over two nights = £21.60; Fes: £27.40 for one.
+    // Cairo: £43.20 over two nights = £21.60. Fes has no dates: a stay of
+    // unknown length, so £27.40 is no figure for a night.
     expect(hotelNightCost(trips, legs, rows)).toMatchObject({
-      perPerson: 24.5,
-      samples: 2,
+      perPerson: 21.6,
+      samples: 1,
       low: 21.6,
-      high: 27.4,
+      high: 21.6,
     });
+  });
+
+  it('prices each stay by what was paid for that stay alone', () => {
+    const two = [trip({ id: 't', partySize: 2, accommodation: true })];
+    const night = (id: string, day: string) =>
+      city({
+        id,
+        tripId: 't',
+        name: id,
+        sleep: 'hotel',
+        arrival: `${day}T15:00`,
+        departure: `2026-01-${String(Number(day.slice(-2)) + 1).padStart(2, '0')}T10:00`,
+      });
+    const legs = [night('a', '2026-01-14'), night('b', '2026-01-15')];
+    const room = (over: Partial<Expense>) =>
+      exp({ tripId: 't', category: 'Accommodation', subcategory: 'Hotel', ...over });
+    // £100 for the first night, nothing yet for the second: £100 a night, never £50.
+    expect(hotelNightCost(two, legs, [room({ cityId: 'a', amountGBP: 100 })])).toMatchObject({
+      perPerson: 100,
+      samples: 1,
+    });
+    // Booked through the second's need: that stay's.
+    expect(
+      hotelNightCost(two, legs, [
+        room({ cityId: 'a', amountGBP: 100 }),
+        room({ cityId: null, need: 'hotel:b', amountGBP: 80 }),
+      ]),
+    ).toMatchObject({ perPerson: 90, samples: 2, low: 80, high: 100 });
+    // Money that cannot be told apart between the two stays is neither's.
+    expect(hotelNightCost(two, legs, [room({ cityId: null, amountGBP: 180 })])).toBeNull();
+    // An older trip with no legs, a hotel, and dates: one stay as long as them.
+    const old = [
+      trip({
+        id: 'o',
+        partySize: 2,
+        accommodation: true,
+        startDate: '2024-10-03',
+        endDate: '2024-10-06',
+      }),
+    ];
+    expect(
+      hotelNightCost(old, [], [exp({ tripId: 'o', category: 'Accommodation', amountGBP: 150 })]),
+    ).toMatchObject({ perPerson: 50, samples: 1 });
+    // …and without dates, no length to divide by.
+    expect(
+      hotelNightCost(
+        [trip({ id: 'o', partySize: 2, accommodation: true })],
+        [],
+        [exp({ tripId: 'o', category: 'Accommodation', amountGBP: 150 })],
+      ),
+    ).toBeNull();
   });
 });
 

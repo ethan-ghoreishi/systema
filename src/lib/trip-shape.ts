@@ -86,14 +86,28 @@ function legTimes(cities: City[], only?: 'departure'): string[] {
     .map((x) => x.v);
 }
 
-/** Trip start date ('YYYY-MM-DD'): earliest leg time, else the stored fallback. */
-export function tripStartIso(trip: Trip, cities: City[]): string {
-  return legTimes(cities)[0]?.slice(0, 10) ?? (trip.startDate || '');
+/**
+ * Every day the trip is known to touch: each leg time's, and each departure
+ * whose day is known before its clock time is (DepartPlan.day) — so a flight
+ * known to be on the 12th, time not yet chosen, still dates the trip.
+ */
+function knownDays(trip: Pick<Trip, 'outbound'>, cities: City[]): string[] {
+  const days = [
+    ...legTimes(cities).map((v) => v.slice(0, 10)),
+    ...(trip.outbound?.at ? [] : [trip.outbound?.day]),
+    ...cities.filter((c) => !c.departure).map((c) => c.exit?.day),
+  ];
+  return days.filter((d): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
 }
 
-/** Trip end date ('YYYY-MM-DD'): latest leg time, else the stored fallback. */
+/** Trip start date ('YYYY-MM-DD'): earliest known day, else the stored fallback. */
+export function tripStartIso(trip: Trip, cities: City[]): string {
+  return knownDays(trip, cities)[0] ?? (trip.startDate || '');
+}
+
+/** Trip end date ('YYYY-MM-DD'): latest known day, else the stored fallback. */
 export function tripEndIso(trip: Trip, cities: City[]): string {
-  return legTimes(cities).at(-1)?.slice(0, 10) ?? (trip.endDate || trip.startDate || '');
+  return knownDays(trip, cities).at(-1) ?? (trip.endDate || trip.startDate || '');
 }
 
 /** Countdown target: the last leg departure (local wall-clock), else the stored one. */
@@ -112,12 +126,12 @@ export function derivedTripFields(
   cities: City[],
   lastDateRemoved = false,
 ): Partial<Trip> {
-  const times = legTimes(cities);
+  const days = knownDays(trip, cities);
   const departure = legTimes(cities, 'departure').at(-1);
   const next: Partial<Trip> = {};
-  if (times.length) {
-    next.startDate = times[0].slice(0, 10);
-    next.endDate = times.at(-1)!.slice(0, 10);
+  if (days.length) {
+    next.startDate = days[0];
+    next.endDate = days.at(-1)!;
   } else if (lastDateRemoved) {
     next.startDate = '';
     next.endDate = '';
@@ -143,6 +157,17 @@ export function tripDays(trip: Trip, cities: City[]): number {
   if (!s) return 0;
   const e = tripEndIso(trip, cities) || s;
   return Math.max(1, dayDiff(s, e) + 1);
+}
+
+/**
+ * The nights one stay is known to have lasted: its arrival and its departure
+ * both on the clock. Undefined otherwise — a stay with no dates is a stay of
+ * unknown length, not a night.
+ */
+export function knownStayNights(c: Pick<City, 'arrival' | 'departure' | 'tz'>): number | undefined {
+  if (wallToInstant(c.arrival, c.tz) == null || wallToInstant(c.departure, c.tz) == null)
+    return undefined;
+  return Math.max(1, dayDiff(c.arrival!, c.departure!));
 }
 
 /** Hotel nights: summed from hotel legs when times exist, else inferred from the span. */

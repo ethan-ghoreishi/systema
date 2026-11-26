@@ -60,6 +60,32 @@ describe('what a document is for', () => {
     expect(targetsOf(old, [link('old', 'expense', 'e1')])).toHaveLength(1);
   });
 
+  // An older receipt names its expense on its own row, which is never
+  // rewritten: taking it off (or moving it) is said by a link row of its own.
+  it('takes an older receipt off its own expense, or moves it, by saying so', () => {
+    const off = { ...link('old', 'expense', 'e1'), off: true as const };
+    const moved = [off, link('old', 'expense', 'e2')];
+    const of = (ls: DocLink[], ref: string) =>
+      documentsFor([old], ls, { kind: 'expense', ref }).map((d) => d.id);
+    expect(of([], 'e1')).toEqual(['old']);
+    expect(of([off], 'e1')).toEqual([]);
+    expect(targetsOf(old, [off])).toEqual([]);
+    // Moved: on the new one only, never on both.
+    expect(of(moved, 'e1')).toEqual([]);
+    expect(of(moved, 'e2')).toEqual(['old']);
+    expect(targetsOf(old, moved)).toEqual([{ kind: 'expense', ref: 'e2' }]);
+    // Put back later: a link again over the "taken off".
+    expect(of([link('old', 'expense', 'e1')], 'e1')).toEqual(['old']);
+    // A taken-off row never makes another document be for anything.
+    expect(of([{ ...link('ticket', 'expense', 'e1'), off: true }], 'e1')).toEqual(['old']);
+    expect(
+      documentsFor([ticket], [{ ...link('ticket', 'need', 'k'), off: true }], {
+        kind: 'need',
+        ref: 'k',
+      }),
+    ).toEqual([]);
+  });
+
   it('is never one of the trip’s photographs', () => {
     expect(
       [ticket, doc('p', { kind: 'stop' }), doc('c', { kind: 'cover' })].map(isDocument),

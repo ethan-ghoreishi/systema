@@ -84,7 +84,8 @@
     // No date is made up: one not known yet stays blank, and is asked for by
     // nothing until a trip is made of it.
     outDate: option?.outDate ?? '',
-    backDate: option?.backDate ?? option?.outDate ?? '',
+    // A return day nobody gave stays unknown: never the outbound's.
+    backDate: option?.backDate ?? '',
     nights: String(option?.paidNights ?? 1),
     // Where the night goes, when the dates span one. A row that says nothing
     // about it becomes a trip that sleeps nowhere, which is only right for the
@@ -219,7 +220,7 @@
       id: option?.id ?? newId(),
       ...(isNew ? { source: 'manual' as const } : {}),
       outDate,
-      backDate: backDate || outDate,
+      backDate,
       outRoute: route(out),
       backRoute: route(back),
       outDep: out.dep || undefined,
@@ -280,10 +281,13 @@
       : []),
   ]);
 
+  /** The link is for the other way: a flight home pasted as the way out, or back. */
+  const otherWay = (f: { home?: true }, which: 'out' | 'back') => !!f.home !== (which === 'back');
+
   /** Only ever on request: what the address says, put into the fields for checking. */
   function useLink(leg: Leg, which: 'out' | 'back') {
     const f = flightLinkFacts(leg.link);
-    if (!f) return;
+    if (!f || otherWay(f, which)) return;
     leg.from = f.from;
     leg.to = f.to;
     if (f.date && which === 'out') outDate = f.date;
@@ -365,12 +369,19 @@
           />
           {#if flightLinkFacts(part.leg.link)}
             {@const f = flightLinkFacts(part.leg.link)!}
-            <button
-              type="button"
-              class="btn btn--ghost btn--sm"
-              onclick={() => useLink(part.leg, part.key as 'out' | 'back')}
-              >Use {f.from} → {f.to}{f.date ? `, ${wallLabel(f.date)}` : ''}</button
-            >
+            {#if otherWay(f, part.key as 'out' | 'back')}
+              <p class="hint hint--warn">
+                That link is for {f.home ? 'a flight home' : 'a flight out'} ({f.from} → {f.to}):
+                paste it under the way {f.home ? 'back' : 'out'} to use what it says.
+              </p>
+            {:else}
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                onclick={() => useLink(part.leg, part.key as 'out' | 'back')}
+                >Use {f.from} → {f.to}{f.date ? `, ${wallLabel(f.date)}` : ''}</button
+              >
+            {/if}
           {/if}
         </div>
         <div class="opt-fields">

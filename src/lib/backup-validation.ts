@@ -48,14 +48,16 @@ export function validateBackup(value: unknown): asserts value is Backup {
     (object(v) &&
       optional(
         v,
-        'mode hub terminal number ref transferRef notes from transport at tz transferAt transferArr coveredBy ticketBy link',
+        'mode hub terminal number ref transferRef notes from transport at tz transferAt transferArr coveredBy ticketBy link day',
         'string',
       ) &&
       optionalNumbers(v, 'journeyMin approachMin bufferMin contingencyMin prepareMin') &&
       optional(v, 'checkedIn payOnDay ticketOnDay', 'boolean') &&
       (v.throughTicket === undefined || ['outbound', 'return'].includes(v.throughTicket)));
-  if (!object(value) || value.app !== 'systema' || value.version !== 1)
-    fail('not a version 1 systema backup');
+  // Version 2 is version 1 holding document links, which a reader before
+  // them would drop (see buildZipBackup): only that reader refuses it.
+  if (!object(value) || value.app !== 'systema' || (value.version !== 1 && value.version !== 2))
+    fail('not a version 1 or 2 systema backup');
   const data = value as Record<string, any>;
   const rows = (key: string, idKey: string, check: (r: Record<string, any>) => boolean) => {
     const list = data[key];

@@ -72,11 +72,14 @@ subscription.**
 - **Considering → Compare → Choose → a trip.** Add a destination by hand and
   type an option — a link alone is a start — or, when a finder search looks
   serious, pick the files it saved on Home (its `.csv` and, beside it, its
-  `.config.json`, which says what that run priced for) and tick the trips worth
+  `.config.json`, which says what that run priced for — used only for the table
+  it names or sits beside, and only once it has been read; what it leaves out is
+  called the usual allowance) and tick the trips worth
   comparing. The same table pastes from the file, the notebook or a spreadsheet
   without saying which: a notebook's row numbers, which a copy leaves without a
   heading, are lined up rather than read as a column, and a table that can't be
-  lined up is refused. The search's price map and its older calendar exports
+  lined up is refused — as is one with two headings for one column (`Out date`
+  and `Out Date`) or a time no clock shows. A blank return day stays unknown. The search's price map and its older calendar exports
   share their first four columns with the results, so they are refused by name
   rather than imported as destinations with no flights; a row the search never
   found flights for is left out and counted. Each destination becomes an
@@ -107,7 +110,9 @@ subscription.**
   you, so each figure is **re-priced from your own ledger** (what Stansted has
   really cost you, what you really pay for a hotel night, what a transfer in
   that city came to last time), with every substitution and every assumption
-  left standing spelled out in plain words — no score, no weights. Your history is like with like: a room's price comes from the same size of party,
+  left standing spelled out in plain words — no score, no weights. Your history is like with like: a room's price comes from the same size of party
+  and from one stay at a time, what was paid for it over the nights it is known
+  to have lasted (a stay with no dates is no sample),
   a visit's transfers from both directions, a payment still waiting for its rate
   from nowhere, and a city's name from the country's currency where two places
   share it — with how many payments, their spread and the latest one named.
@@ -525,11 +530,15 @@ tests/
   whole backup. Restore checks every checksum and shows what would be added before
   writing; it only ever adds what the device lacks, and only files whose bytes
   are the ones recorded (the rest are counted and left out; an interrupted restore
-  says what it kept). Older .json backups and NAS
-  snapshot files restore too (a snapshot's photos are fetched from the NAS).
+  says what it kept, and every original it could not store stays listed until it
+  arrives or is given up). Older .json backups and NAS
+  snapshot files restore too (a snapshot's photos are fetched from the NAS). A
+  file holding document links is version 2, which the previous version refuses
+  before writing anything rather than restoring the documents without them.
   One opt-in box, off by default, also fills fields a record here has left
   **blank** (an empty journal, say) from the backup — never over anything
-  already written, so no information can be displaced; the preview counts them.
+  already written, and a group of fields that only mean something together
+  only whole, so no information can be displaced; the preview counts them.
 - **Test connection** tells apart the address, no connection, a CORS block, a
   refused token (or a receiver still on the token it shipped with, which refuses
   everyone) and an upload size limit. **Check NAS copy** verifies the NAS

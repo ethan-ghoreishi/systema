@@ -102,7 +102,7 @@
             <span
               >The link says {facts.from} → {facts.to}{facts.date
                 ? ` on ${wallLabel(facts.date)}`
-                : ''}. Use that.</span
+                : ''}{facts.home ? ' — the flight home' : ''}. Use that.</span
             >
           </label>
         {:else if link.trim()}

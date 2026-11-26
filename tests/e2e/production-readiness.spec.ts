@@ -201,6 +201,8 @@ test('booking currency clears the pound quote and uses the chosen payment date',
       .modify({
         need: 'flight:outbound',
         quote: { amountGBP: 80, note: '£40 each × 2, as quoted' },
+        // A rate date left over from before: it must not stay beside a new rate.
+        fxDate: '2020-01-01',
       });
     return id;
   });
@@ -227,7 +229,25 @@ test('booking currency clears the pound quote and uses the chosen payment date',
     amountGBP: 85,
     currency: 'EUR',
     date: '2026-10-01',
+    fxRate: 0.85,
+    // The day the rate is for, as the rate service gave it: never the old one.
+    fxDate: '2026-11-04',
   });
+  // Saved again with only a reference changed: the recorded rate and its date stay together.
+  await page.getByText('1 already sorted').click();
+  await page.locator('.need', { hasText: 'Ticket out' }).getByRole('button').first().click();
+  await page.getByLabel('Booking reference').fill('ABC123');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  const again = await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    return db.expenses
+      .where('tripId')
+      .equals(id)
+      .filter((e) => e.need === 'flight:outbound')
+      .first();
+  }, id);
+  expect(again).toMatchObject({ amountGBP: 85, fxRate: 0.85, fxDate: '2026-11-04' });
 });
 
 test('unsupported-currency Expenses require a visible GBP amount and retain the saved money', async ({
@@ -846,7 +866,7 @@ test('a flight link is a starting point: kept as it is, read only where it speak
   expect(unconfirmed).toEqual({ outbound: { link: plain }, startDate: '', cities: [] });
   // A day, and two airports. No time, so no departure is counted down to.
   expect(confirmed).toEqual({
-    outbound: { link: plain, mode: 'flight', hub: 'STN' },
+    outbound: { link: plain, mode: 'flight', hub: 'STN', day: '2027-03-12' },
     startDate: '2027-03-12',
     cities: [['TNG', { hub: 'TNG' }]],
   });
@@ -871,4 +891,40 @@ test('a flight link is a starting point: kept as it is, read only where it speak
       return (await db.cities.toArray())[0].exit?.link;
     }),
   ).toBe('https://example.test/back');
+
+  // A link for the flight home is read as the way back: never a trip out to London.
+  const home =
+    'https://www.google.com/travel/flights?q=Flights%20from%20VRN%20to%20STN%20on%202027-03-14';
+  await page.goto('/');
+  await page.goto('/#/new');
+  await page.getByLabel('Where to?').fill('Verona');
+  await link.fill(home);
+  await page
+    .getByLabel('The link says VRN → STN on Sun 14 Mar — the flight home. Use that.')
+    .check();
+  await save.click();
+  await expect(page.getByRole('region', { name: 'What you know so far' })).toBeVisible();
+  const back = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const t = (await db.trips.orderBy('order').toArray()).at(-1)!;
+    const legs = await db.cities.where('tripId').equals(t.id).toArray();
+    return {
+      outbound: t.outbound,
+      startDate: t.startDate,
+      endDate: t.endDate,
+      legs: legs.map((c) => ({ name: c.name, entry: c.entry, exit: c.exit })),
+    };
+  });
+  expect(back).toEqual({
+    outbound: undefined,
+    startDate: '2027-03-14',
+    endDate: '2027-03-14',
+    legs: [
+      {
+        name: 'Verona',
+        entry: undefined,
+        exit: { link: home, mode: 'flight', hub: 'VRN', day: '2027-03-14' },
+      },
+    ],
+  });
 });

@@ -157,7 +157,26 @@ export class FakeNas {
           return json(200, { ok: false, stale: true, error: 'a newer snapshot is already here' });
         }
       }
-      void snapshot;
+      // Version 4 refuses a push that leaves out an original the newest
+      // snapshot lists without recording it as deleted.
+      const newest = [...this.files.keys()].sort().at(-1);
+      if (this.version >= 4 && newest) {
+        const ids = (s: any) =>
+          new Set<string>([
+            ...(s.photosMeta ?? []).map((m: any) => m.id),
+            ...(s.photos ?? []).map((p: any) => p.meta.id),
+          ]);
+        const kept = ids(snapshot);
+        for (const r of snapshot.settings ?? [])
+          if (String(r.key).startsWith('deleted-photo:'))
+            kept.add(r.key.slice('deleted-photo:'.length));
+        const dropped = [...ids(JSON.parse(this.files.get(newest)!))].filter((i) => !kept.has(i));
+        if (dropped.length)
+          return json(200, {
+            ok: false,
+            error: `this push leaves out ${dropped.length} original(s) the NAS lists. Update systema on this device, then sync again`,
+          });
+      }
       if (this.advance) this.second += 1;
       const stamp = new Date(this.second * 1000).toISOString().replace(/[-:]/g, '').slice(0, 15);
       const name = `systema-data-${stamp.replace('T', '-')}.json`;

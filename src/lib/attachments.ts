@@ -41,25 +41,31 @@ export const tripDocLinks = (tripId: string): Promise<DocLink[]> =>
     .toArray()
     .then((rows) => rows.map(docLink).filter((l): l is DocLink => l?.tripId === tripId));
 
+/**
+ * Whether a document is for one booking or payment: a link says so, or — for
+ * a receipt saved before links — its own expense, unless it was taken off.
+ */
+function isFor(doc: Pick<Photo, 'id' | 'expenseId'>, links: DocLink[], t: DocTarget): boolean {
+  const said = links.find((l) => l.docId === doc.id && l.kind === t.kind && l.ref === t.ref);
+  if (said) return !said.off;
+  return t.kind === 'expense' && doc.expenseId === t.ref;
+}
+
 /** The documents serving one booking or payment. */
 export function documentsFor(docs: Photo[], links: DocLink[], target: DocTarget): Photo[] {
-  const ids = new Set(
-    links.filter((l) => l.kind === target.kind && l.ref === target.ref).map((l) => l.docId),
-  );
-  return docs.filter(
-    (d) => ids.has(d.id) || (target.kind === 'expense' && d.expenseId === target.ref),
-  );
+  return docs.filter((d) => isFor(d, links, target));
 }
 
 /** Everything one document is for, with an older receipt's own expense counted. */
 export function targetsOf(doc: Pick<Photo, 'id' | 'expenseId'>, links: DocLink[]): DocTarget[] {
   const out: DocTarget[] = links
-    .filter((l) => l.docId === doc.id)
+    .filter((l) => l.docId === doc.id && !l.off)
     .map(({ kind, ref }) => ({ kind, ref }));
   // Bookings first: what it is, then what was paid for it.
   out.sort((a, b) => Number(a.kind === 'expense') - Number(b.kind === 'expense'));
-  if (doc.expenseId && !out.some((t) => t.kind === 'expense' && t.ref === doc.expenseId))
-    out.push({ kind: 'expense', ref: doc.expenseId });
+  const own: DocTarget | null = doc.expenseId ? { kind: 'expense', ref: doc.expenseId } : null;
+  if (own && isFor(doc, links, own) && !out.some((t) => t.kind === 'expense' && t.ref === own.ref))
+    out.push(own);
   return out;
 }
 
@@ -144,9 +150,19 @@ export async function linkDocument(docId: string, target: DocTarget): Promise<vo
   });
 }
 
-/** Take a document off one booking or payment; the original stays with the trip. */
+/**
+ * Take a document off one booking or payment; the original stays with the
+ * trip. A receipt that names this expense on its own row is taken off by
+ * saying so, since that row is never rewritten.
+ */
 export async function unlinkDocument(docId: string, target: DocTarget): Promise<void> {
-  await db.kv.delete(docLinkKey({ docId, ...target }));
+  await db.transaction('rw', db.photos, db.kv, async () => {
+    const doc = await db.photos.get(docId);
+    if (doc && target.kind === 'expense' && doc.expenseId === target.ref) {
+      const value: DocLink = { docId, tripId: doc.tripId, ...target, at: Date.now(), off: true };
+      await db.kv.put({ key: docLinkKey(value), value });
+    } else await db.kv.delete(docLinkKey({ docId, ...target }));
+  });
 }
 
 /** From one owner to another, with no moment in between when it has neither. */

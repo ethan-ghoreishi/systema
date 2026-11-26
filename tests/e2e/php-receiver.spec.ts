@@ -477,6 +477,44 @@ test('a receiver with no token of its own refuses everyone, and the public check
   expect(snapshots(rx.dir)).toHaveLength(2);
 });
 
+test('a push that would make the receiver forget a listed original is refused, nothing written', async () => {
+  const rx = phpReceiver()!;
+  const push = async (snapshot: object, parent: string) =>
+    (
+      await fetch(`${rx.url}?kind=data&parent=${parent}`, {
+        method: 'POST',
+        headers: { 'X-Systema-Token': 'synthetic' },
+        body: JSON.stringify(snapshot),
+      })
+    ).json();
+  const photo = (id: string) => ({ id, tripId: 't1', kind: 'receipt', createdAt: 1 });
+  const snap = (id: string, photosMeta: object[], settings: object[] = []) => ({
+    app: 'systema',
+    version: 1,
+    settings,
+    photos: [],
+    photosMeta,
+    sync: { id },
+  });
+  expect(await push(snap('s1', [photo('keep'), photo('ticket')]), 'none')).toMatchObject({
+    ok: true,
+  });
+  // Rebuilt from the files one device holds: the ticket is left out, nothing says it was deleted.
+  const refused = await push(snap('s2', [photo('keep')]), 's1');
+  expect(refused).toMatchObject({ ok: false });
+  expect(refused.error).toContain('leaves out 1 original(s)');
+  expect(refused.stale).toBeUndefined();
+  expect(snapshots(rx.dir)).toHaveLength(1);
+  // Listed, or deleted on purpose: either goes through.
+  expect(await push(snap('s3', [photo('keep'), photo('ticket')]), 's1')).toMatchObject({
+    ok: true,
+  });
+  expect(
+    await push(snap('s4', [photo('keep')], [{ key: 'deleted-photo:ticket', value: 2 }]), 's3'),
+  ).toMatchObject({ ok: true });
+  expect(snapshots(rx.dir)).toHaveLength(3);
+});
+
 test('an unset token is named by Test connection, and setting it is all it takes', async ({
   makeContext,
 }) => {

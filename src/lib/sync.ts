@@ -85,6 +85,12 @@ export interface DocLink {
   /** The need key or expense id this document is for. */
   ref: string;
   at: number;
+  /**
+   * Taken off. Only needed where something else still says it is for that:
+   * an older receipt names its expense on its own (write-once) row, so taking
+   * it off is a statement of its own, the way linking one is.
+   */
+  off?: true;
 }
 
 export const docLinkKey = (l: Pick<DocLink, 'docId' | 'kind' | 'ref'>) =>
@@ -102,6 +108,7 @@ export function docLink(row: { key: string; value: unknown }): DocLink | null {
     (v.kind === 'need' || v.kind === 'expense') &&
     typeof v.at === 'number' &&
     Number.isFinite(v.at) &&
+    (v.off === undefined || v.off === true) &&
     docLinkKey(v as DocLink) === row.key
     ? (v as DocLink)
     : null;
@@ -195,7 +202,7 @@ const MONEY = [
  * The line in an expense's notes that states the rate used (see withFxNote).
  * It belongs to the money, not to what the traveller wrote beside it.
  */
-function splitNotes(notes: unknown): { text: string; fx: string | undefined } {
+export function splitNotes(notes: unknown): { text: string; fx: string | undefined } {
   const parts = String(notes ?? '').split(' · ');
   return {
     text: parts.filter((p) => !FX_LINE.test(p.trim())).join(' · '),
@@ -211,7 +218,7 @@ const splitExpense = (row: Row | undefined): Row | undefined => {
 const joinNotes = (text: unknown, fx: unknown) =>
   [String(text ?? ''), fx === undefined ? '' : String(fx)].filter(Boolean).join(' · ');
 
-function coupledGroups(table: SyncTable, rows: (Row | undefined)[]): string[][] {
+export function coupledGroups(table: SyncTable, rows: (Row | undefined)[]): string[][] {
   const groups = COUPLED[table] ?? [];
   if (table !== 'expenses') return groups;
   // The date picks the rate, so it belongs with the money — but not for an
@@ -257,6 +264,8 @@ function mergeFields(
   const pick = (g: string[], from: Row | undefined) => g.map((k) => from?.[k]);
   // Value by value: inside one array, JSON reads a missing field and a null as equal.
   const eq = (x: unknown[], y: unknown[]) => x.every((v, i) => same(v, y[i]));
+  // `x` carries every value `y` carries.
+  const holds = (x: unknown[], y: unknown[]) => y.every((v, i) => v === undefined || same(v, x[i]));
 
   const merged = new Set<string>();
   for (const k of new Set([...Object.keys(l), ...Object.keys(r)])) {
@@ -268,22 +277,22 @@ function mergeFields(
     if (eq(lv, rv)) v = lv;
     else if (attributable && eq(lv, bv)) v = rv;
     else if (b && eq(rv, bv)) v = lv;
-    // Unattributable, and the sides differ only in what one of them has never
-    // carried: take each value from the side that has one. Nothing is
+    // Unattributable, and one side holds everything the other does and more —
+    // what an older version never carried: take that side's. Nothing is
     // displaced, so there is nothing to review. Only a missing field counts —
     // an empty string, null or empty list is a value someone chose, and
-    // replacing it needs asking.
-    else if (
-      !attributable &&
-      g.every((_, i) => lv[i] === undefined || rv[i] === undefined || same(lv[i], rv[i]))
-    )
-      v = g.map((_, i) => (lv[i] === undefined ? rv[i] : lv[i]));
+    // replacing it needs asking. A group is taken whole from one side or
+    // reviewed: two partial versions are never stitched into one neither held.
+    else if (!attributable && (holds(rv, lv) || holds(lv, rv))) v = holds(rv, lv) ? rv : lv;
     else {
       v = localWins ? lv : rv;
       const other = localWins ? rv : lv;
-      g.forEach((m, i) => {
-        if (!QUIET.has(m) && !same(v[i], other[i])) fields[m] = { kept: v[i], other: other[i] };
-      });
+      // The whole group goes on record, so a later choice can check every
+      // part of it is still what it was.
+      if (g.some((m, i) => !QUIET.has(m) && !same(v[i], other[i])))
+        g.forEach((m, i) => {
+          if (!QUIET.has(m)) fields[m] = { kept: v[i], other: other[i] };
+        });
     }
     g.forEach((m, i) => {
       if (v[i] !== undefined) row[m] = v[i];
@@ -371,7 +380,7 @@ export function mergeRecords(
     (l.kind === 'need' || merged.expenses.some((e) => e.id === l.ref));
   for (const r of merged.kv) {
     const l = docLink(r);
-    if (l && dead.has(l.docId) && alive(l)) dead.delete(l.docId);
+    if (l && !l.off && dead.has(l.docId) && alive(l)) dead.delete(l.docId);
   }
   merged.kv = merged.kv.filter(
     (r) => !r.key.startsWith(TOMBSTONE) || dead.has(r.key.slice(TOMBSTONE.length)),

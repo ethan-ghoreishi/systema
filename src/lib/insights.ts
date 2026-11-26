@@ -1,6 +1,12 @@
 import type { City, Expense, Moment, Stop, Trip } from './db';
 import { realExpenses, tripTotalGBP, categorySummary, type CategoryTotal } from './expenses';
-import { tripDays, tripDisplayName, tripHotelNights, tripLegs, tripStartIso } from './trip-shape';
+import {
+  knownStayNights,
+  tripDays,
+  tripDisplayName,
+  tripLegs,
+  tripStartIso,
+} from './trip-shape';
 import { expenseCityId, isShared } from './expense-defaults';
 import { tripDepartures } from './readiness';
 
@@ -442,12 +448,14 @@ export function ukTransferByAirport(
 
 /**
  * What a hotel night has actually cost a party of this size — the figure a
- * flat per-night assumption gets most wrong. Nights come from the legs that
- * slept in a hotel, so a two-night stay divides properly.
+ * flat per-night assumption gets most wrong. One sample per stay: what was
+ * paid for that stay over the nights that stay is known to have lasted, so a
+ * two-night stay divides properly and a stay nobody priced divides nothing.
  *
- * Only like with like: another party's room is another price, and a trip with
- * an accommodation payment still waiting for its rate has a night in it that
- * nobody has priced, so the ones that are would be divided by too many.
+ * Only like with like: another party's room is another price; a stay with no
+ * dates has no known length; money that cannot be told apart between two
+ * stays belongs to neither; and a trip with an accommodation payment still
+ * waiting for its rate has a night in it that nobody has priced.
  */
 export function hotelNightCost(
   trips: Trip[],
@@ -458,15 +466,9 @@ export function hotelNightCost(
   const citiesOf = byTrip(cities);
   const real = realExpenses(expenses);
   const nightly: Sample[] = [];
-  for (const trip of trips) {
-    if (party != null && Math.max(1, trip.partySize || 1) !== party) continue;
-    const legs = citiesOf.get(trip.id) ?? [];
-    const nights = tripHotelNights(trip, legs);
-    if (!nights) continue;
-    const rows = real.filter((e) => e.tripId === trip.id && e.category === 'Accommodation');
-    if (rows.some((e) => e.fxPending)) continue;
+  const sample = (rows: Expense[], nights: number | undefined) => {
     const paid = rows.reduce((a, e) => a + (e.amountGBP || 0), 0);
-    if (paid > 0)
+    if (nights && paid > 0)
       nightly.push({
         value: paid / nights,
         date:
@@ -475,6 +477,30 @@ export function hotelNightCost(
             .sort()
             .at(-1) ?? '',
       });
+  };
+  for (const trip of trips) {
+    if (party != null && Math.max(1, trip.partySize || 1) !== party) continue;
+    const legs = citiesOf.get(trip.id) ?? [];
+    const rows = real.filter((e) => e.tripId === trip.id && e.category === 'Accommodation');
+    if (!rows.length || rows.some((e) => e.fxPending)) continue;
+    const stays = legs.filter((c) => c.sleep === 'hotel');
+    if (!stays.length) {
+      // A trip from before legs (imported from the sheet): one stay, as long
+      // as its own dates say, where it has them.
+      const days = tripDays(trip, legs);
+      if (!legs.length && trip.accommodation && days > 1) sample(rows, days - 1);
+      continue;
+    }
+    // Which stay each payment was for: its leg, its booking, or the one stay.
+    const stayOf = (e: Expense) =>
+      stays.find((c) => e.cityId === c.id || e.need === `hotel:${c.id}`) ??
+      (stays.length === 1 ? stays[0] : undefined);
+    if (rows.some((e) => !stayOf(e))) continue;
+    for (const c of stays)
+      sample(
+        rows.filter((e) => stayOf(e) === c),
+        knownStayNights(c),
+      );
   }
   return measured(nightly);
 }

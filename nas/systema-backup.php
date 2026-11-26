@@ -11,7 +11,9 @@
  * has a newer one the push is refused — "stale", nothing written — and the app
  * merges again, so the newest snapshot here is never one that is missing
  * another device's work. An app that sends no parent is allowed through
- * unchecked.
+ * unchecked. A push that leaves out an original the newest snapshot lists,
+ * without recording it as deleted, is refused too: it would make the NAS
+ * forget that original.
  *
  * Photos are idempotent (same id never written twice, unless the app asks to
  * replace a copy whose size or SHA-256 doesn't match the original). Every
@@ -252,17 +254,55 @@ if ($kind === 'probe') {
 @mkdir($BASE . '/photos', 0770, true);
 protect_folder($BASE);
 
-/** The newest stored snapshot's own id, or '' if there is none to read. */
-function newest_id($dir) {
+/** The newest stored snapshot, decoded, or null if there is none to read. */
+function newest_snapshot($dir) {
   $files = glob($dir . '/systema-data-*.json');
   if (!$files) {
-    return '';
+    return null;
   }
   sort($files);
   $snapshot = json_decode((string) @file_get_contents(end($files)), true);
-  return is_array($snapshot) && isset($snapshot['sync']['id'])
-    ? (string) $snapshot['sync']['id']
-    : '';
+  return is_array($snapshot) ? $snapshot : null;
+}
+
+/** The newest stored snapshot's own id, or '' if there is none to read. */
+function newest_id($dir) {
+  $snapshot = newest_snapshot($dir);
+  return isset($snapshot['sync']['id']) ? (string) $snapshot['sync']['id'] : '';
+}
+
+/** The ids of the originals a snapshot lists, embedded or not. */
+function listed_originals($snapshot) {
+  $ids = [];
+  foreach ((array) ($snapshot['photosMeta'] ?? []) as $m) {
+    if (isset($m['id'])) {
+      $ids[(string) $m['id']] = true;
+    }
+  }
+  foreach ((array) ($snapshot['photos'] ?? []) as $p) {
+    if (isset($p['meta']['id'])) {
+      $ids[(string) $p['meta']['id']] = true;
+    }
+  }
+  return $ids;
+}
+
+/**
+ * How many originals the newest snapshot lists that this one neither lists
+ * nor records as deleted ('deleted-photo:<id>').
+ */
+function dropped_originals($current, $incoming) {
+  if (!is_array($current) || !is_array($incoming)) {
+    return 0;
+  }
+  $kept = listed_originals($incoming);
+  foreach ((array) ($incoming['settings'] ?? []) as $row) {
+    $key = (string) ($row['key'] ?? '');
+    if (strpos($key, 'deleted-photo:') === 0) {
+      $kept[substr($key, strlen('deleted-photo:'))] = true;
+    }
+  }
+  return count(array_diff_key(listed_originals($current), $kept));
 }
 
 if ($kind === 'data') {
@@ -303,6 +343,19 @@ if ($kind === 'data') {
         'error' => 'a newer snapshot is already on the NAS',
       ]);
     }
+  }
+  // An original stays listed until a push records it as deleted. A writer
+  // that rebuilds the list from the files it holds (the app before this
+  // receiver's version, on a device the NAS had no file to give) would make the NAS
+  // forget one, and what it was for with it. Refused, nothing written: that
+  // device keeps its work, and its push goes through once it is updated.
+  $dropped = dropped_originals(newest_snapshot($BASE . '/data'), json_decode($body, true));
+  if ($dropped > 0) {
+    $release();
+    reply(200, [
+      'ok' => false,
+      'error' => 'this push leaves out ' . $dropped . ' original(s) the NAS lists. Update systema on this device, then sync again',
+    ]);
   }
   // Microseconds keep two devices pushing in the same second from overwriting
   // each other; names still sort chronologically. The random tail is what

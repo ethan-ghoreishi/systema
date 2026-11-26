@@ -14,9 +14,11 @@ it('validates backup versions, identities, amounts, photo sources and ownership 
     photos: [],
   };
   expect(() => validateBackup(empty)).not.toThrow();
+  // Version 2: a backup file holding document links (see buildZipBackup).
+  expect(() => validateBackup({ ...empty, version: 2 })).not.toThrow();
   for (const invalid of [
     null,
-    { ...empty, version: 2 },
+    { ...empty, version: 3 },
     { ...empty, stops: {} },
     { ...empty, fxRates: [{ code: 'EUR', rate: 0, date: '2026-09-17', fetchedAt: 0 }] },
     {

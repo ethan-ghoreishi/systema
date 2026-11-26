@@ -89,6 +89,12 @@ export interface DepartPlan {
   ticketOnDay?: boolean;
   /** Where the flight or ticket was found: an ordinary web link, never fetched. */
   link?: string;
+  /**
+   * The day it leaves ('YYYY-MM-DD'), where that is known and its clock time
+   * is not yet. Read only while no time is set (see trip-shape.ts): a time,
+   * once known, says the day itself.
+   */
+  day?: string;
   /** How long before departure to be at the hub. */
   bufferMin?: number;
   /** Slack on top, for the unexpected. */

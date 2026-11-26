@@ -63,6 +63,26 @@ export interface FinderAssumptions {
 }
 
 /**
+ * The results file a search's settings say they wrote (`csv_path`), as a file
+ * name in lower case — how a settings file is matched to its own table and
+ * never to another search's. Undefined where it does not say.
+ */
+export function finderConfigTable(text: string): string | undefined {
+  try {
+    const path = (JSON.parse(text) as { csv_path?: unknown }).csv_path;
+    return typeof path === 'string' && path.trim()
+      ? path.trim().split(/[\\/]/).at(-1)!.toLowerCase()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A party size that can be priced for: a whole number of people, at least one. */
+export const partyOf = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : undefined;
+
+/**
  * Read a search's `<name>.config.json`. Only the figures that decide a
  * re-priced total are taken; the rest of the run's settings are the finder's
  * business.
@@ -76,8 +96,11 @@ export function parseFinderConfig(text: string): FinderAssumptions | null {
   }
   if (!cfg || typeof cfg !== 'object') return null;
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+  // The finder itself refuses fewer than one traveller: a figure 'per person'
+  // for nobody, or for 2.5 people, is no party to price for.
+  if (cfg.travellers !== undefined && partyOf(cfg.travellers) === undefined) return null;
   const out: FinderAssumptions = {
-    travellers: n(cfg.travellers),
+    travellers: partyOf(cfg.travellers),
     destTransferPP: n(cfg.dest_transfer_pp),
     hotelPerNight: n(cfg.hotel_per_night),
     bagStoragePerDay: n(cfg.bag_storage_per_day),
@@ -109,7 +132,12 @@ export interface LinkFacts {
   to: string;
   /** 'YYYY-MM-DD', where it says one. */
   date?: string;
+  /** Into a London airport from elsewhere: the flight home, not the one out. */
+  home?: true;
 }
+
+/** The airports a trip leaves from and comes home to. */
+export const LONDON_AIRPORTS = new Set(['STN', 'LTN', 'LGW', 'LHR', 'LCY', 'SEN']);
 
 /**
  * The airports and date written out in a flight-search address — the kind the
@@ -129,7 +157,12 @@ export function flightLinkFacts(link: string | undefined): LinkFacts | null {
   const to = q.match(/\bto ([A-Z]{3})\b/)?.[1];
   const date = q.match(/\bon (\d{4}-\d{2}-\d{2})\b/)?.[1];
   if (!from || !to || from === to) return null;
-  return { from, to, ...(date && realDate(date) ? { date } : {}) };
+  return {
+    from,
+    to,
+    ...(date && realDate(date) ? { date } : {}),
+    ...(LONDON_AIRPORTS.has(to) && !LONDON_AIRPORTS.has(from) ? { home: true as const } : {}),
+  };
 }
 
 /** A calendar day that exists: 2027-02-30 is a typing mistake, not the 2nd of March. */
@@ -191,8 +224,50 @@ function tableRows(text: string, delimiter: string): string[][] {
 const blankCell = (v: string | undefined) =>
   !v || /^(?:nan|none|nat|<na>|null)$/i.test(v) ? undefined : v;
 
-const isHeader = (r: string[]) =>
-  r.includes('City') && r.some((c) => c === 'Out date' || c === 'Out Date');
+/**
+ * The columns this reads, by the names the finder writes. A heading typed or
+ * re-saved as 'Out Date' or 'out  date' is the same column; two headings that
+ * are the same column are a table that cannot say which one it means.
+ */
+const COLUMNS = [
+  'City',
+  'Country',
+  'Out date',
+  'Back date',
+  'Trip',
+  '£/usable h',
+  'True £pp',
+  'Fare £pp',
+  'Status',
+  'Usable h',
+  'Ground',
+  'Cities',
+  'Overnight',
+  'Paid nights',
+  'Out',
+  'Out flights',
+  'Out £pp',
+  'Back',
+  'Back flights',
+  'Back £pp',
+  'Out link',
+  'Back link',
+  'Checked',
+  'Notes',
+  'In',
+  'Fits',
+  'Price',
+  'Calendar £pp',
+];
+const fold = (c: string) => c.trim().replace(/\s+/g, ' ').toLowerCase();
+const COLUMN = new Map(COLUMNS.map((c) => [fold(c), c]));
+/** A heading as the column it names, where it names one this reads. */
+const column = (c: string) => COLUMN.get(fold(c)) ?? c;
+
+const isHeader = (r: string[]) => {
+  const names = r.map(column);
+  return names.includes('City') && names.includes('Out date');
+};
 
 /**
  * The table and its header, as cells under the columns they belong to.
@@ -220,16 +295,20 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
     throw new OptionParseError(
       'That does not look like a Cheap-Trip Finder table. Paste the table including its header row (City, Country, Out date…), or pick the .csv file the search saved.',
     );
+  const written = head;
+  head = head.map(column);
   if (head.some((c) => /^(?:\.{3}|…)$/.test(c)))
     throw new OptionParseError(
       'That copy left columns out: the notebook hides some of a wide table behind “…”. Pick the .csv file the search saved, which has them all.',
     );
   const named = head.filter(Boolean);
   const twice = named.find((c, i) => named.indexOf(c) !== i);
-  if (twice)
+  if (twice) {
+    const as = [...new Set(written.filter((c, i) => head![i] === twice))];
     throw new OptionParseError(
-      `That table has two columns called “${twice}”, so it cannot be told which is meant. Pick the .csv file the search saved.`,
+      `That table has two columns called “${twice}”${as.length > 1 ? ` (written ${as.map((c) => `“${c}”`).join(' and ')})` : ''}, so it cannot be told which is meant. Pick the .csv file the search saved.`,
     );
+  }
   // A caption under the table ("3 rows × 24 columns") is not a row of it.
   body = body.filter((r) => r.filter(Boolean).length > 1);
   const width = head.length;
@@ -254,6 +333,9 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
 const num = (v: string | undefined): number | undefined =>
   v ? (parseMoney(v) ?? undefined) : undefined;
 
+/** A time of day as it reads on a ticket: 00:00 to 23:59. */
+const CLOCK = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;
+
 /** 'STN→NTE 06:00→08:25' or 'TNG→BCN→LHR 07:30→20:05 (via BCN 8h25)'. */
 function parseLeg(v: string): {
   route: string[];
@@ -263,6 +345,12 @@ function parseLeg(v: string): {
 } {
   const m = v.match(/^([A-Z]{3}(?:→[A-Z]{3})+)\s+(\d{1,2}:\d{2})→(\d{1,2}:\d{2})(\+\d)?/);
   if (!m) return { route: [] };
+  // 29:90 is not a time anything leaves at: refused, never carried into a trip.
+  for (const t of [m[2], m[3]])
+    if (!CLOCK.test(t))
+      throw new OptionParseError(
+        `“${v}”: ${t} is not a time of day. The search writes 06:00; pick the .csv file it saved.`,
+      );
   return {
     route: m[1].split('→'),
     dep: m[2].padStart(5, '0'),
@@ -335,10 +423,11 @@ export function parseFinderCsv(text: string): ParsedSearch {
   let skipped = 0;
   for (const r of body) {
     const city = at(r, 'City');
-    const outDate = at(r, 'Out date') ?? at(r, 'Out Date');
+    const outDate = at(r, 'Out date');
     if (!city || !outDate) continue;
-    const backDate = at(r, 'Back date') ?? at(r, 'Back Date') ?? outDate;
-    for (const d of [outDate, backDate])
+    // A return day the table leaves blank is not known: never the outbound's.
+    const backDate = at(r, 'Back date') ?? '';
+    for (const d of [outDate, backDate].filter(Boolean))
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !realDate(d))
         throw new OptionParseError(
           `${city}: “${d}” is not a date this can read. The search writes 2027-03-12; a spreadsheet may have changed it. Pick the .csv file the search saved.`,
@@ -418,20 +507,23 @@ export function parseGroundHours(v: string | undefined): number | undefined {
  */
 export function blockers(o: TripOption): string[] {
   const out: string[] = [];
-  if (o.backDate && o.outDate && o.backDate < o.outDate)
-    out.push('The return is dated before the outbound.');
+  const reversed = !!o.backDate && !!o.outDate && o.backDate < o.outDate;
+  if (reversed) out.push('The return is dated before the outbound.');
   if (o.groundH != null && o.groundH <= 0) out.push('There is no time on the ground.');
-  if (
-    o.outDate &&
-    o.backDate === o.outDate &&
-    o.outArr &&
-    o.backDep &&
-    !o.outArrDay &&
-    !o.backArrDay &&
-    o.backDep <= o.outArr
-  )
-    out.push('You would leave before you land.');
+  // The actual days: an outbound landing after midnight (+1) is on the next
+  // one, and a return that same morning before it has nothing to leave from.
+  const lands = dated(o.outDate, o.outArr, o.outArrDay);
+  const leaves = dated(o.backDate, o.backDep);
+  if (!reversed && lands && leaves && leaves <= lands) out.push('You would leave before you land.');
   return out;
+}
+
+/** 'YYYY-MM-DDTHH:MM' for a day, a clock time and the days added to it; undefined if either is unknown. */
+function dated(day: string | undefined, hhmm: string | undefined, plus = 0): string | undefined {
+  if (!day || !hhmm || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + plus);
+  return `${d.toISOString().slice(0, 10)}T${hhmm.padStart(5, '0')}`;
 }
 
 // ---- Re-pricing against the ledger ----
@@ -637,9 +729,15 @@ export function priceOption(
   // added up instead: the fares it states, plus the same inputs, measured where
   // the ledger can and named as an allowance where it cannot.
   const parts = o.source === 'manual';
-  const party = Math.max(1, o.finderAssumptions?.travellers ?? facts.partySize);
+  const party = partyOf(o.finderAssumptions?.travellers) ?? Math.max(1, facts.partySize);
   const destWas = o.finderAssumptions?.destTransferPP ?? FINDER_DEST_TRANSFER_PP;
   const hotelWas = o.finderAssumptions?.hotelPerNight ?? FINDER_HOTEL_PER_NIGHT;
+  // Whose figure it is: the search's own settings said it, or the usual
+  // allowance is standing in for what they left out.
+  const destWhose =
+    o.finderAssumptions?.destTransferPP != null ? "this search's" : "the finder's usual";
+  const hotelWhose =
+    o.finderAssumptions?.hotelPerNight != null ? "this search's" : "the finder's usual";
 
   const outHub = o.outRoute[0];
   const backHub = o.backRoute[o.backRoute.length - 1];
@@ -698,7 +796,7 @@ export function priceOption(
       basis: `£${destWas} each, both ways — the usual allowance, nothing here measures it`,
     });
   } else if (cities > 0) {
-    assumed.push(`the transfer in ${city || 'the destination'} at the finder's £${destWas} each`);
+    assumed.push(`the transfer in ${city || 'the destination'} at ${destWhose} £${destWas} each`);
   }
   if (cities > 1) {
     if (parts)
@@ -709,7 +807,7 @@ export function priceOption(
         deltaPP: destWas * (cities - 1),
         basis: `£${destWas} each per city — the search allowance`,
       });
-    else assumed.push(`the second city's transfer at the finder's £${destWas} each`);
+    else assumed.push(`the second city's transfer at ${destWhose} £${destWas} each`);
   }
 
   // The three allowances the finder adds for the party and nothing here can
@@ -772,7 +870,7 @@ export function priceOption(
         basis: `£${hotelWas} a night for the party — the usual allowance, nothing here measures it`,
       });
     } else {
-      assumed.push(`the hotel at the finder's £${hotelWas} a night`);
+      assumed.push(`the hotel at ${hotelWhose} £${hotelWas} a night`);
     }
   }
 
@@ -961,7 +1059,9 @@ export function optionDates(o: TripOption): string {
     `${p.weekday.slice(0, 3)} ${p.day}`;
   const withMonth = (p: NonNullable<ReturnType<typeof wallParts>>) =>
     `${dayOf(p)} ${p.month.slice(0, 3)}`;
-  const b = o.backDate && o.backDate !== o.outDate ? wallParts(o.backDate) : undefined;
+  // Not known is not the same day: a return nobody gave is said to be missing.
+  if (!o.backDate) return `${withMonth(a)}, return not set`;
+  const b = o.backDate !== o.outDate ? wallParts(o.backDate) : undefined;
   if (!b) return withMonth(a);
   return `${a.month === b.month ? dayOf(a) : withMonth(a)} – ${withMonth(b)}`;
 }

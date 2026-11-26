@@ -68,20 +68,33 @@ export interface TripStart {
  */
 export async function startTrip(key: string, start: TripStart): Promise<string> {
   const link = safeLink(start.link);
-  const city = start.city?.trim() || start.facts?.to || '';
+  const f = start.facts;
+  // A link for the flight home describes the way back: the place is where it
+  // leaves from, and the link, airport and day are that departure's.
+  const home = !!f?.home;
+  const city = start.city?.trim() || (f ? (home ? f.from : f.to) : '');
   return db.transaction('rw', db.trips, db.cities, db.expenses, async () => {
     const id = await createTrip(key);
-    if (city) await addCity(id, city, '', start.facts ? { entry: { hub: start.facts.to } } : {});
-    if (link || start.facts)
+    // A day is known, not a time: it goes with its departure, and no clock
+    // time is made up for it (see DepartPlan.day).
+    const flight = (hub: string) => ({ mode: 'flight', hub, ...(f?.date ? { day: f.date } : {}) });
+    if (city)
+      await addCity(
+        id,
+        city,
+        '',
+        !f
+          ? {}
+          : home
+            ? { exit: { ...(link ? { link } : {}), ...flight(f.from) } }
+            : { entry: { hub: f.to } },
+      );
+    if (!home && (link || f))
       await updateTrip(id, {
-        outbound: {
-          ...(link ? { link } : {}),
-          ...(start.facts ? { mode: 'flight', hub: start.facts.from } : {}),
-        },
-        // A day is known, not a time: the day is the trip's, and no departure
-        // is made up for it.
-        ...(start.facts?.date ? { startDate: start.facts.date } : {}),
+        outbound: { ...(link ? { link } : {}), ...(f ? flight(f.from) : {}) },
       });
+    // The known day dates the trip, as a time would.
+    await recomputeTripDerived(id);
     return id;
   });
 }
@@ -116,7 +129,7 @@ export async function addCity(
   extra: Partial<City> = {},
 ): Promise<string> {
   const id = newId();
-  await db.transaction('rw', db.cities, db.expenses, async () => {
+  await db.transaction('rw', db.cities, db.expenses, db.trips, async () => {
     const legs = await db.cities.where('tripId').equals(tripId).toArray();
     // A leg after the last one changes which flight is the flight home.
     await anchorHomeTicket(tripId, legs);
@@ -237,7 +250,14 @@ export async function deleteCity(id: string): Promise<void> {
   const hadDates = city ? await legsHaveDates(city.tripId) : false;
   const tz = city?.tz;
   const legName = city?.name.trim() || undefined;
-  await db.transaction('rw', [db.cities, db.stops, db.expenses, db.moments], async () => {
+  await db.transaction('rw', [db.cities, db.stops, db.expenses, db.moments, db.trips], async () => {
+    // Deleting the last leg makes another one the leg home: what was said
+    // about the ticket out of this one stays with it, and goes with it.
+    if (city)
+      await anchorHomeTicket(
+        city.tripId,
+        await db.cities.where('tripId').equals(city.tripId).toArray(),
+      );
     await db.stops
       .where('cityId')
       .equals(id)
@@ -268,7 +288,7 @@ export async function moveCity(id: string, delta: number): Promise<void> {
   const i = legs.findIndex((c) => c.id === id);
   const j = i + delta;
   if (i < 0 || j < 0 || j >= legs.length) return;
-  await db.transaction('rw', db.cities, db.expenses, async () => {
+  await db.transaction('rw', db.cities, db.expenses, db.trips, async () => {
     await anchorHomeTicket(city.tripId, legs);
     [legs[i], legs[j]] = [legs[j], legs[i]];
     await Promise.all(legs.map((c, idx) => db.cities.update(c.id, { order: idx })));

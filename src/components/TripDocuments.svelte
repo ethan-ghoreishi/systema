@@ -37,8 +37,8 @@
    * to any number of bookings and payments later without being picked again.
    *
    * Three places show the same rows: the trip (everything, with matching and
-   * deleting), one booking (its own, saved as they are added), and an expense
-   * being edited (a draft, saved or dropped with it).
+   * deleting, saved as they are added), and a booking or an expense being
+   * edited (a draft, saved or dropped with it).
    */
   let {
     trip,
@@ -248,14 +248,12 @@
       </span>
     </button>
     {#if target || draft}
-      {#if d.expenseId !== target?.ref}
-        <button
-          class="btn btn--ghost btn--sm"
-          aria-label={`Take off ${title(d)}`}
-          disabled={disabled || busy}
-          onclick={() => takeOff(d)}>Take off</button
-        >
-      {/if}
+      <button
+        class="btn btn--ghost btn--sm"
+        aria-label={`Take off ${title(d)}`}
+        disabled={disabled || busy}
+        onclick={() => takeOff(d)}>Take off</button
+      >
     {:else}
       <button
         class="btn btn--ghost btn--sm"
@@ -270,17 +268,15 @@
       {#each used as t (`${t.kind}:${t.ref}`)}
         <div class="doc-used">
           <span>{targetLabel(t)}</span>
-          {#if !(t.kind === 'expense' && d.expenseId === t.ref)}
-            <button
-              class="btn btn--ghost btn--sm"
-              aria-label={`Take ${title(d)} off ${targetLabel(t)}`}
-              disabled={busy}
-              onclick={() =>
-                act(
-                  async () => (await unlinkDocument(d.id, t), 'Taken off. It stays with the trip.'),
-                )}>Take off</button
-            >
-          {/if}
+          <button
+            class="btn btn--ghost btn--sm"
+            aria-label={`Take ${title(d)} off ${targetLabel(t)}`}
+            disabled={busy}
+            onclick={() =>
+              act(
+                async () => (await unlinkDocument(d.id, t), 'Taken off. It stays with the trip.'),
+              )}>Take off</button
+          >
         </div>
       {/each}
       <label class="label" for={`doc-for-${d.id}`}>What it is for</label>
@@ -317,7 +313,9 @@
         <li class="doc">
           <span class="doc-main">
             <span class="doc-name">{f.name || photoRef(String(i))}</span>
-            <span class="hint">Saved with this expense</span>
+            <span class="hint"
+              >Saved with this {target?.kind === 'need' ? 'booking' : 'expense'}</span
+            >
           </span>
           <button
             class="btn btn--ghost btn--sm"

@@ -1,6 +1,6 @@
 import { db } from './db';
 import type { ConflictRecord } from './nas.svelte';
-import { CONFLICT, same } from './sync';
+import { CONFLICT, coupledGroups, same } from './sync';
 import { recomputeTripDerived } from './trips';
 
 /**
@@ -105,6 +105,18 @@ export async function useOtherVersion(c: Conflict): Promise<void> {
       if (!row)
         throw new StaleConflictError(
           'This was deleted after the two versions were recorded, so there is nothing to put the other one into. Copy what you want from it, then keep things as they are.',
+        );
+      // Recorded before conflicts carried whole groups: a part of one it does
+      // not list may have changed unseen, so any edit since makes it stale.
+      const coupled = new Set(coupledGroups(c.table, [row]).flat());
+      if (
+        !c.whole &&
+        Object.keys(c.fields).some((f) => coupled.has(f)) &&
+        Number(row.updatedAt ?? 0) > c.at &&
+        !Object.entries(c.fields).every(([f, v]) => same(row[f], v.other))
+      )
+        throw new StaleConflictError(
+          'This changed again after the two versions were recorded. What is there now is newer than either, so it stays: copy what you want from the other version, then keep the one in place.',
         );
       const moved = Object.entries(c.fields).filter(([f, v]) => !same(row[f], v.kept));
       // Put back already, by a tap whose answer never arrived: nothing to do but close it.

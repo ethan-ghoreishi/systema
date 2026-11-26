@@ -22,6 +22,8 @@ import {
   sortPriced,
   viewOpportunity,
   explainReversal,
+  flightLinkFacts,
+  finderConfigTable,
   type Facts,
   type PricedOption,
 } from '../../src/lib/options';
@@ -431,6 +433,7 @@ describe('ordering and plain words', () => {
   // Built from the calendar parts, not from Intl: WebKit on Linux words the
   // same request as 'Sat, 12 Dec', and two of those joined by a dash read badly.
   it('labels dates and routes the way a ticket reads, on every engine', () => {
+    expect(optionDates(o('a', { backDate: '' }))).toBe('Fri 11 Dec, return not set');
     expect(optionDates(o('a'))).toBe('Fri 11 – Sat 12 Dec');
     expect(optionDates(o('a', { backDate: '2026-12-11' }))).toBe('Fri 11 Dec');
     expect(optionDates(o('a', { outDate: '2027-01-30', backDate: '2027-02-01' }))).toBe(
@@ -1238,4 +1241,102 @@ it('ranks complete quoted fares independently of accommodation and transfers', (
     r.adjustments.find((x) => x.label === 'transfer in Valencia')!;
   expect(inCity(valencia('Spain'))).toMatchObject({ source: 'history', deltaPP: 5 });
   expect(inCity(valencia()).source).toBe('allowance');
+});
+
+describe('which leg a link or a row describes, and which days it knows', () => {
+  const g = (q: string) => `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}`;
+  it('reads a flight into a London airport as the way home', () => {
+    expect(flightLinkFacts(g('Flights from VRN to STN on 2027-03-14'))).toEqual({
+      from: 'VRN',
+      to: 'STN',
+      date: '2027-03-14',
+      home: true,
+    });
+    expect(flightLinkFacts(g('Flights from STN to VRN on 2027-03-12'))).toEqual({
+      from: 'STN',
+      to: 'VRN',
+      date: '2027-03-12',
+    });
+    // Between two places abroad it is neither end's.
+    expect(flightLinkFacts(g('Flights from VRN to TIA'))).toEqual({ from: 'VRN', to: 'TIA' });
+  });
+
+  it('leaves a return day the table does not give unknown', () => {
+    const row = FARO.split(',');
+    row[3] = '';
+    const { rows } = parseFinderCsv(`${HEAD}\n${row.join(',')}`);
+    expect(rows[0].option).toMatchObject({ outDate: '2026-12-11', backDate: '' });
+  });
+});
+
+it('compares the actual days a flight lands and the return leaves', () => {
+  const opt = (over: Partial<TripOption>): TripOption => ({
+    id: 'x',
+    outDate: '2027-03-01',
+    backDate: '2027-03-02',
+    outRoute: ['STN', 'TIA'],
+    backRoute: ['TIA', 'STN'],
+    ...over,
+  });
+  // Out on the 1st, landing 08:00 on the 2nd; back from there at 07:00 on the 2nd.
+  expect(blockers(opt({ outArr: '08:00', outArrDay: 1, backDep: '07:00' }))).toContain(
+    'You would leave before you land.',
+  );
+  expect(blockers(opt({ outArr: '08:00', outArrDay: 1, backDep: '19:00' }))).toEqual([]);
+  // Same day, still caught; a later day, never.
+  expect(blockers(opt({ backDate: '2027-03-01', outArr: '12:00', backDep: '11:00' }))).toContain(
+    'You would leave before you land.',
+  );
+  expect(blockers(opt({ outArr: '12:00', backDep: '11:00' }))).toEqual([]);
+  // An unknown time or day says nothing either way.
+  expect(blockers(opt({ outArr: '08:00', outArrDay: 1 }))).toEqual([]);
+  expect(blockers(opt({ backDate: '', outArr: '08:00', backDep: '07:00' }))).toEqual([]);
+});
+
+describe('Finder inputs that cannot be read two ways', () => {
+  it('reads a heading however it is cased or spaced, and refuses two for one column', () => {
+    const [head, row] = [HEAD, FARO];
+    const relaxed = head.replace('Out date', 'out  Date').replace('Back date', 'BACK DATE');
+    expect(parseFinderCsv(`${relaxed}\n${row}`).rows[0].option).toMatchObject({
+      outDate: '2026-12-11',
+      backDate: '2026-12-12',
+    });
+    const twice = `${head},Out Date\n${row},2027-01-01`;
+    expect(() => parseFinderCsv(twice)).toThrow(
+      'two columns called “Out date” (written “Out date” and “Out Date”)',
+    );
+  });
+
+  it('refuses a flight time no clock shows', () => {
+    const bad = FARO.replace('LTN→FAO 09:25→12:15', 'LTN→FAO 29:90→12:15');
+    expect(() => parseFinderCsv(`${HEAD}\n${bad}`)).toThrow('29:90 is not a time of day');
+    const late = FARO.replace('FAO→LTN 19:30→22:20', 'FAO→LTN 19:30→24:00');
+    expect(() => parseFinderCsv(`${HEAD}\n${late}`)).toThrow('24:00 is not a time of day');
+  });
+
+  it('takes settings only for a party of whole people, and knows which table they wrote', () => {
+    for (const travellers of [0, -1, 2.5, '2'])
+      expect(parseFinderConfig(JSON.stringify({ travellers, hotel_per_night: 72 }))).toBeNull();
+    expect(parseFinderConfig(JSON.stringify({ travellers: 3 }))).toEqual({ travellers: 3 });
+    expect(finderConfigTable(JSON.stringify({ csv_path: 'outputs/Trips_Nov.csv' }))).toBe(
+      'trips_nov.csv',
+    );
+    expect(finderConfigTable(JSON.stringify({ csv_path: 'C:\\out\\a.csv' }))).toBe('a.csv');
+    expect(finderConfigTable('{}')).toBeUndefined();
+    expect(finderConfigTable('not json')).toBeUndefined();
+  });
+
+  it('prices a stored option for a party it can, whatever an older import kept', () => {
+    const o = (travellers: number): TripOption => ({
+      id: 'x',
+      outDate: '2026-12-11',
+      backDate: '2026-12-12',
+      outRoute: ['STN', 'FAO'],
+      backRoute: ['FAO', 'STN'],
+      finderPP: 100,
+      finderAssumptions: { travellers },
+    });
+    expect(priceOption(o(0), facts(), 'Faro').party).toBe(facts().partySize);
+    expect(priceOption(o(3), facts(), 'Faro').party).toBe(3);
+  });
 });

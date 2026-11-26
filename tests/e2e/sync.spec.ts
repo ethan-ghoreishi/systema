@@ -940,7 +940,7 @@ test('a metadata-only restore to a trip already here is remembered offline and f
   await phone.context().setOffline(true);
   await phone.getByRole('button', { name: 'Restore these records' }).click();
   await expect(phone.locator('#backup').getByRole('status')).toContainText(
-    '2 photo(s) live only on the NAS',
+    '2 photo(s) it lists are not on this device: they are remembered',
   );
   await phone.context().setOffline(false);
   expect(await outstanding(phone)).toEqual([a, b].sort());
@@ -995,7 +995,11 @@ test('what the NAS sends is stored only if it is the original that was saved', a
   const mac = await device(makeContext, nas);
   const first = await sync(mac);
   expect(first.message).toContain('4 photos on the NAS not the original saved');
-  expect((await state(mac)).photos).toEqual([ids[4]]); // unverifiable, so kept
+  // Unverifiable, so kept — and said to be, never counted as proven.
+  expect(first.message).toContain(
+    '1 photo downloaded (1 from before digests were recorded: the right size, the bytes not provable)',
+  );
+  expect((await state(mac)).photos).toEqual([ids[4]]);
   expect(await outstanding(mac)).toEqual(ids.slice(0, 4).sort());
   await mac.evaluate(() => (location.hash = '/settings'));
   await mac.locator('summary', { hasText: '4 photos listed but not here yet' }).click();
@@ -1006,12 +1010,221 @@ test('what the NAS sends is stored only if it is the original that was saved', a
   nas.photos.set(ids[0], Buffer.alloc(good(ids[0]).length, 9));
   const check = await app(phone, (m) => m.nasBackup.check());
   expect(check.message).toContain('1 photo on the NAS not the original that was saved');
+  expect(check.message).toContain(
+    '2 photos from before digests were recorded: the NAS copy is the right size, but its bytes cannot be proven.',
+  );
   await sync(phone);
   expect((await sync(mac)).message).toContain('4 photos downloaded');
   expect((await state(mac)).photos).toEqual([...ids].sort());
 });
 
+test('a different NAS copy is replaced only by bytes a recorded digest proves original', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const { trip } = await seedTrip(phone);
+  const proven = await addJpeg(phone, trip, 1);
+  // From before digests: its size was recorded, and the bytes held here are not the photo.
+  const legacy = 'legacy-0000-0000-0000-000000000001';
+  await app(
+    phone,
+    (m, a) =>
+      m.db.photos.add({
+        id: a.legacy,
+        tripId: a.trip,
+        stopId: null,
+        expenseId: null,
+        kind: 'cover',
+        blob: new Blob([new TextEncoder().encode('BAD!')]),
+        bytes: 4,
+        createdAt: 1,
+      }),
+    { legacy, trip },
+  );
+  const mine = await app(
+    phone,
+    async (m, id) => {
+      const p = await m.db.photos.get(id);
+      return [...new Uint8Array(await p.blob.arrayBuffer())];
+    },
+    proven,
+  );
+  nas.photos.set(legacy, Buffer.from('GOOD'));
+  nas.photos.set(proven, Buffer.alloc(mine.length, 9)); // same size, other bytes
+
+  const first = await sync(phone);
+  expect(first.message).toContain('1 photo from this device not on the NAS yet');
+  expect(nas.photos.get(legacy)!.toString()).toBe('GOOD');
+  expect([...nas.photos.get(proven)!]).toEqual(mine); // proven, so put right
+  // Asking again, after its wait or at once, changes nothing on the NAS.
+  expect((await app(phone, (m) => m.nasBackup.retryFailed())).ok).toBe(false);
+  await sync(phone);
+  expect(nas.photos.get(legacy)!.toString()).toBe('GOOD');
+});
+
+test('giving up an original follows the latest state: a check’s find, bytes that arrived, a late restore', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const { trip } = await seedTrip(phone);
+  const lost = await addJpeg(phone, trip, 1);
+  const back = await addJpeg(phone, trip, 2);
+  await sync(phone);
+  const lostBytes = nas.photos.get(lost)!;
+  const backBytes = nas.photos.get(back)!;
+  // Gone from the NAS, and from this device without anyone deleting it.
+  nas.photos.delete(lost);
+  await app(phone, (m, id) => m.db.photos.delete(id), lost);
+  expect((await app(phone, (m) => m.nasBackup.check())).message).toContain(
+    '1 photo listed but not on the NAS yet',
+  );
+  // Never outstanding here, only found by the check: stopping still records it.
+  expect(await outstanding(phone)).toEqual([]);
+  expect(await app(phone, (m, id) => m.nasBackup.giveUpPhoto(id), lost)).toBe('given-up');
+  expect(
+    await app(phone, async (m, id) => !!(await m.db.kv.get(`deleted-photo:${id}`)), lost),
+  ).toBe(true);
+  await sync(phone);
+  expect(listed(nas)).toEqual([back]);
+
+  // A list shown before the bytes arrived: they are kept.
+  const mac = await device(makeContext, nas);
+  nas.photos.delete(back);
+  await sync(mac);
+  expect(await outstanding(mac)).toEqual([back]);
+  nas.photos.set(back, backBytes);
+  await sync(mac);
+  expect(await app(mac, (m, id) => m.nasBackup.giveUpPhoto(id), back)).toBe('held');
+  expect((await state(mac)).photos).toEqual([back]);
+  await sync(mac);
+  expect(listed(nas)).toEqual([back]);
+
+  // A restore chosen before the deletion arrives after it: the deletion stands.
+  nas.photos.set(lost, lostBytes);
+  const meta = {
+    id: lost,
+    tripId: trip,
+    stopId: null,
+    expenseId: null,
+    kind: 'cover',
+    createdAt: 1,
+  };
+  await app(
+    mac,
+    (m, meta) => m.db.kv.put({ key: 'local:outstandingPhotos', value: { [meta.id]: meta } }),
+    meta,
+  );
+  expect((await app(mac, (m, meta) => m.nasBackup.restorePhotos([meta]), meta)).fetched).toBe(0);
+  await sync(mac);
+  expect((await state(mac)).photos).toEqual([back]);
+  expect(listed(nas)).toEqual([back]);
+});
+
+test('sync status says what reached the NAS, and never “Backed up” with an original missing', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const { trip } = await seedTrip(phone);
+  const lost = await addJpeg(phone, trip, 1);
+  await sync(phone);
+  // The NAS takes the push; recording that here fails.
+  await app(phone, (m, id) => m.updateTrip(id, { planText: 'Sent and taken' }), trip);
+  await app(phone, (m) => {
+    const put = m.db.kv.put.bind(m.db.kv);
+    m.db.kv.put = (row: any, ...rest: any[]) => {
+      if (row?.key === 'local:syncClock') throw new Error('Synthetic storage failure');
+      return put(row, ...rest);
+    };
+    (window as any).heal = () => (m.db.kv.put = put);
+  });
+  const posts = nas.dataPosts;
+  const failed = await sync(phone);
+  expect(nas.dataPosts).toBe(posts + 1);
+  expect(nas.latest().trips[0].planText).toBe('Sent and taken');
+  expect(failed.ok).toBe(false);
+  expect(failed.message).toContain('The NAS took your changes');
+  expect(failed.message).not.toContain('Nothing on the NAS was replaced');
+  await phone.evaluate(() => (location.hash = '/settings'));
+  await expect(phone.locator('.backup-state')).toContainText('The NAS took your changes');
+  await phone.evaluate(() => (window as any).heal());
+
+  // A device that cannot get an original the NAS lists is partly backed up, wherever it looks.
+  nas.photos.delete(lost);
+  const mac = await device(makeContext, nas);
+  const partly = await sync(mac);
+  expect(partly).toMatchObject({ ok: true, partial: true });
+  await mac.evaluate(() => (location.hash = '/settings'));
+  await expect(mac.locator('.backup-state')).toContainText('Partly backed up');
+  await expect(mac.locator('.backup-state')).toContainText(
+    '1 original listed but not on this device',
+  );
+  await mac.evaluate(() => (location.hash = '/'));
+  await expect(mac.locator('.home-notice')).toContainText('1 original not on this device');
+});
+
 // ---- Choosing between two versions, late or twice ----
+
+test('choosing the other version of a pin checks the whole pin, even on an older record', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const mac = await device(makeContext, nas);
+  const { stop } = await seedTrip(phone);
+  await app(phone, (m, id) => m.updateStop(id, { lat: 50, lng: 0 }), stop);
+  await sync(phone);
+  await sync(mac);
+  await app(phone, (m, id) => m.updateStop(id, { lat: 51, lng: 1 }), stop);
+  await app(mac, (m, id) => m.updateStop(id, { lat: 52, lng: 1 }), stop);
+  await sync(phone);
+  await sync(mac);
+  const recorded = await app(mac, async (m) => {
+    const rows = await m.db.kv.where('key').startsWith('conflict:').toArray();
+    return rows.map((r: any) => ({ key: r.key, ...r.value }));
+  });
+  expect(recorded).toHaveLength(1);
+  expect(recorded[0]).toMatchObject({
+    whole: true,
+    fields: { lat: { kept: 52, other: 51 }, lng: { kept: 1, other: 1 } },
+  });
+  // A newer longitude since: the other version's latitude would make a pin nobody set.
+  await app(mac, (m, id) => m.updateStop(id, { lng: 3 }), stop);
+  const tryOther = (c: object) =>
+    app(
+      mac,
+      async (_m, c) => {
+        const { useOtherVersion } = await import(
+          /* @vite-ignore */ '/src/lib/conflicts.ts' as string
+        );
+        return useOtherVersion(c).then(
+          () => 'used',
+          (e: Error) => e.constructor.name,
+        );
+      },
+      c,
+    );
+  expect(await tryOther(recorded[0])).toBe('StaleConflictError');
+  // Recorded before groups were kept whole, naming only the latitude: refused just the same.
+  const older = {
+    ...recorded[0],
+    key: 'conflict:older',
+    whole: undefined,
+    fields: { lat: recorded[0].fields.lat },
+  };
+  await app(mac, (m, c) => m.db.kv.put({ key: c.key, value: { ...c, key: undefined } }), older);
+  expect(await tryOther(older)).toBe('StaleConflictError');
+  const now = await app(mac, (m, id) => m.db.stops.get(id), stop);
+  expect([now.lat, now.lng]).toEqual([52, 3]);
+  expect(
+    await app(
+      mac,
+      async (m) => (await m.db.kv.where('key').startsWith('conflict:').count()) as number,
+    ),
+  ).toBe(2);
+});
 
 test('a conflict is never resolved over something newer, or twice', async ({ makeContext }) => {
   const nas = new FakeNas();

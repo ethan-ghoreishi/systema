@@ -6,6 +6,7 @@
     FINDER_DEST_TRANSFER_PP,
     FINDER_HOTEL_PER_NIGHT,
     OptionParseError,
+    finderConfigTable,
     optionDates,
     optionLeg,
     parseFinderConfig,
@@ -42,6 +43,13 @@
   let picked = $state<string[]>([]);
   /** The settings file came, and could not be read. */
   let badConfig = $state(false);
+  /** Settings files that came with the table and are another search's, by name. */
+  let otherConfig = $state('');
+  /** A settings file is still being read: nothing is priced until it is. */
+  let configPending = $state(false);
+  // Each pick or paste is its own attempt. A file still being read when the
+  // next one starts must not price that one.
+  let attempt = 0;
   const oppsQ = liveQuery(() => db.opportunities.toArray());
   onMount(() => dialogEl.showModal());
 
@@ -51,12 +59,15 @@
   // Every attempt starts clean: settings from a search tried a moment ago must
   // never price the next one.
   function reset() {
+    attempt += 1;
     error = '';
     parsed = null;
     skipped = 0;
     picked = [];
     assumptions = null;
     badConfig = false;
+    otherConfig = '';
+    configPending = false;
   }
 
   function read(source: string) {
@@ -78,7 +89,10 @@
     input.value = '';
     if (!files.length) return;
     reset();
+    const mine = attempt;
+    const current = () => mine === attempt;
     const configs = files.filter((f) => /\.json$/i.test(f.name));
+    configPending = configs.length > 0;
     // A search saves its results, its price map and its settings side by side,
     // and picking all three is the obvious thing to do. The results are
     // whichever table reads as trips, so each is tried rather than trusting the
@@ -92,23 +106,26 @@
     let from = '';
     for (const f of tables) {
       const source = await f.text();
+      if (!current()) return;
       read(source);
       from = f.name;
       if (parsed) break;
     }
-    // The settings beside this table, by name; a single one picked with it
-    // otherwise. Two searches' settings are not mixed.
+    // The settings this table was written with: beside it by name, or saying
+    // it wrote this file. Another search's settings never price it.
     const stem = from.replace(/\.csv$/i, '').toLowerCase();
-    const config =
-      configs.find((f) => f.name.toLowerCase() === `${stem}.config.json`) ??
-      (configs.length === 1 &&
-      tables.length < 2 + Number(tables.some((t) => /_price_map\.csv$/i.test(t.name)))
-        ? configs[0]
-        : undefined);
-    if (config && parsed) {
-      assumptions = parseFinderConfig(await config.text());
+    const texts = await Promise.all(configs.map((f) => f.text()));
+    if (!current()) return;
+    const at = configs.findIndex(
+      (f, i) =>
+        f.name.toLowerCase() === `${stem}.config.json` ||
+        finderConfigTable(texts[i]) === from.toLowerCase(),
+    );
+    if (parsed && at >= 0) {
+      assumptions = parseFinderConfig(texts[at]);
       badConfig = !assumptions;
-    }
+    } else if (parsed && configs.length) otherConfig = configs.map((f) => f.name).join(', ');
+    configPending = false;
     if (!tables.length) error = 'That is the search’s settings on its own. Pick its .csv as well.';
   }
 
@@ -141,6 +158,25 @@
     travellers: assumptions?.travellers ?? DEFAULT_PARTY_SIZE,
     dest: assumptions?.destTransferPP ?? FINDER_DEST_TRANSFER_PP,
     hotel: assumptions?.hotelPerNight ?? FINDER_HOTEL_PER_NIGHT,
+  });
+  // Which of those the search's own settings say, and which are the usual
+  // allowances standing in for what they leave out.
+  const basis = $derived.by(() => {
+    const words = {
+      travellers: `${priced.travellers} travellers`,
+      dest: `${pounds(priced.dest)} a transfer`,
+      hotel: `${pounds(priced.hotel)} a hotel night`,
+    };
+    const has = {
+      travellers: assumptions?.travellers != null,
+      dest: assumptions?.destTransferPP != null,
+      hotel: assumptions?.hotelPerNight != null,
+    };
+    const keys = ['travellers', 'dest', 'hotel'] as const;
+    return {
+      recorded: keys.filter((k) => has[k]).map((k) => words[k]),
+      usual: keys.filter((k) => !has[k]).map((k) => words[k]),
+    };
   });
 
   async function save() {
@@ -185,8 +221,10 @@
         >Cancel</button
       >
       <h2 class="modal-title">From the finder</h2>
-      <button class="btn btn--primary btn--sm" onclick={save} disabled={saving || !chosen.length}
-        >Add {chosen.length || ''}</button
+      <button
+        class="btn btn--primary btn--sm"
+        onclick={save}
+        disabled={saving || configPending || !chosen.length}>Add {chosen.length || ''}</button
       >
     </header>
     <div class="modal-body">
@@ -236,16 +274,20 @@
           </p>
         {/if}
         <p class="hint">
-          {#if assumptions}
-            Priced for {priced.travellers} travellers, {pounds(priced.dest)} a transfer and {pounds(
-              priced.hotel,
-            )} a hotel night — the search's own settings.
+          {#if configPending}
+            Reading the search's settings…
+          {:else if assumptions}
+            Priced for {basis.recorded.join(', ')} — the search's own settings{basis.usual.length
+              ? `; ${basis.usual.join(' and ')}, the usual allowance${basis.usual.length > 1 ? 's' : ''}, since they do not say`
+              : ''}.
           {:else}
             {badConfig
               ? 'The settings file picked with this could not be read'
-              : 'No settings file came with this'}, so these read as priced for {priced.travellers}
-            travellers, {pounds(priced.dest)} a transfer and {pounds(priced.hotel)} a hotel night. Pick
-            the search's <code>.config.json</code> too if its run differed.
+              : otherConfig
+                ? `The settings file picked with this (${otherConfig}) is another search's`
+                : 'No settings file came with this'}, so these read as priced for {priced.travellers}
+            travellers, {pounds(priced.dest)} a transfer and {pounds(priced.hotel)} a hotel night — the
+            usual allowances. Pick the search's <code>.config.json</code> too if its run differed.
           {/if}
         </p>
         {#if error}<p role="alert" class="hint hint--warn">{error}</p>{/if}

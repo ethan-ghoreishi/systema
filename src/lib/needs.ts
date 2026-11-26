@@ -135,6 +135,8 @@ export interface Need {
   docKey?: string;
   /** The payment that settles a ticket, whichever key it was stamped with. */
   paymentId?: string;
+  /** A ticket's waiting row (holding its quote), whichever key it was stamped with. */
+  waitingId?: string;
 }
 
 /** The link target a document for this need is filed under (see attachments.ts). */
@@ -166,7 +168,7 @@ const paid = (
           e.description.trim().toLowerCase() === description.trim().toLowerCase())),
   );
 
-function isPayment(e: Expense): boolean {
+export function isPayment(e: Expense): boolean {
   return !e.skeleton && (e.amountGBP > 0 || (!!e.fxPending && e.amountLocal > 0));
 }
 
@@ -180,7 +182,8 @@ const isHomePayment = (e: Expense) =>
  * says, or the leg has gone — then it is the flight home, whichever that is.
  */
 function homeTicketLeg(e: Expense, legs: City[]): string | undefined {
-  if (e.needLeg) return legs.some((c) => c.id === e.needLeg) ? e.needLeg : undefined;
+  // Stamped for a leg that has since gone: it bought that departure, no other.
+  if (e.needLeg) return e.needLeg;
   const named = legs.filter((c) => {
     const ref = c.exit?.ref?.trim();
     return ref && e.notes.split(' · ').some((s) => s.trim() === `Booking ${ref}`);
@@ -196,19 +199,43 @@ function homeTicketLeg(e: Expense, legs: City[]): string | undefined {
  * or moving a leg keeps each payment with the departure it bought.
  */
 function ticketPayment(expenses: Expense[], leg: City, legs: City[]): Expense | undefined {
-  const last = leg.id === legs[legs.length - 1]?.id;
+  return expenses.find((e) => isPayment(e) && forDeparture(e, leg.id, legs));
+}
+
+/**
+ * A row (paid or waiting) is for the ticket out of this leg: stamped with it,
+ * or stamped for the ticket home while this leg's departure was that.
+ */
+function forDeparture(e: Expense, legId: string, legs: City[]): boolean {
+  const last = legId === legs[legs.length - 1]?.id;
+  return (
+    e.need === `flight:${legId}` ||
+    (isHomePayment(e) && (homeTicketLeg(e, legs) ?? (last ? legId : '')) === legId)
+  );
+}
+
+/** The waiting row (and any quote it holds) for a ticket, wherever its leg now sits. */
+function waitingTicketRow(
+  expenses: Expense[],
+  t: { key: string; departureKey?: string },
+  legs: City[],
+): Expense | undefined {
   return expenses.find(
     (e) =>
-      isPayment(e) &&
-      (e.need === `flight:${leg.id}` ||
-        (isHomePayment(e) && (homeTicketLeg(e, legs) ?? (last ? leg.id : '')) === leg.id)),
+      e.need != null &&
+      !isPayment(e) &&
+      (t.departureKey && t.departureKey !== 'outbound'
+        ? forDeparture(e, t.departureKey, legs)
+        : e.need === t.key),
   );
 }
 
 /**
- * Note which departure an older home ticket was bought for, before an edit
- * that could make another leg the last one. Call inside the caller's
- * transaction (with db.expenses), with the legs as they are before it.
+ * Say which departure each statement about the ticket home was made about,
+ * before an edit that could make another leg the last one — the payment, the
+ * row holding its quote, and any ticket said to be part of it — so each stays
+ * with the flight it was about. Call inside the caller's transaction (with
+ * db.expenses, db.cities and db.trips), with the legs as they are before it.
  */
 export async function anchorHomeTicket(tripId: string, legs: City[]): Promise<void> {
   const ordered = [...legs].sort((a, b) => a.order - b.order);
@@ -216,8 +243,19 @@ export async function anchorHomeTicket(tripId: string, legs: City[]): Promise<vo
   if (!last) return;
   const rows = await db.expenses.where('tripId').equals(tripId).toArray();
   for (const e of rows)
-    if (isPayment(e) && isHomePayment(e) && !homeTicketLeg(e, ordered))
+    if ((e.need === 'flight:inbound' || (isPayment(e) && isHomePayment(e))) && !e.needLeg)
       await db.expenses.update(e.id, { needLeg: last.id });
+  const anchored = (plan: DepartPlan | undefined): DepartPlan | undefined =>
+    plan?.ticketBy === 'flight:inbound' || (!plan?.ticketBy && plan?.throughTicket === 'return')
+      ? { ...plan, ticketBy: `flight:${last.id}` }
+      : undefined;
+  for (const leg of ordered) {
+    const exit = anchored(leg.exit);
+    if (exit) await db.cities.update(leg.id, { exit });
+  }
+  const trip = await db.trips.get(tripId);
+  const outbound = anchored(trip?.outbound);
+  if (outbound) await db.trips.update(tripId, { outbound });
 }
 
 // ---- The services between places ----
@@ -256,6 +294,22 @@ function tickets(trip: Trip, legs: City[], expenses: Expense[]): Ticket[] {
   const last = legs[legs.length - 1];
   const stray = strayTransferRef(last, expenses);
   const serviceOf = (plan: DepartPlan) => SERVICE[plan.mode ?? 'flight'] ?? SERVICE.flight;
+  // Out and home go by whatever the departure says; the words a flight was
+  // always recorded under stay, so its older payments still match.
+  const ends = (plan: DepartPlan, way: 'Outbound' | 'Inbound') => {
+    const service = serviceOf(plan);
+    return {
+      service,
+      description:
+        service === SERVICE.flight
+          ? `${way} flight`
+          : `${service.word} ${way === 'Outbound' ? 'out' : 'home'}`,
+    };
+  };
+  // The ticket home is named by the leg it leaves, so what is said about it
+  // stays with that departure when a leg is added after it (anchorHomeTicket).
+  const by = (k: string | undefined) =>
+    k && last && k === `flight:${last.id}` ? 'flight:inbound' : k;
   const out: Ticket[] = [
     {
       key: 'flight:outbound',
@@ -265,9 +319,8 @@ function tickets(trip: Trip, legs: City[], expenses: Expense[]): Ticket[] {
       ref: ob.ref?.trim(),
       row: paid(expenses, 'flight:outbound', 'Outbound flight'),
       detail: [ob.hub, ob.number].filter(Boolean).join(' ') || 'Leaving London',
-      service: SERVICE.flight,
-      description: 'Outbound flight',
-      by: ob.ticketBy,
+      ...ends(ob, 'Outbound'),
+      by: by(ob.ticketBy),
     },
   ];
   legs.slice(0, -1).forEach((leg, i) => {
@@ -285,14 +338,15 @@ function tickets(trip: Trip, legs: City[], expenses: Expense[]): Ticket[] {
       detail: [plan.hub, plan.number].filter(Boolean).join(' ') || `Leaving ${from}`,
       service,
       description: `${service.word} — ${from} to ${to}`,
-      by:
+      by: by(
         plan.ticketBy ??
-        // The stopover pattern's own way of saying it.
-        (plan.throughTicket === 'outbound'
-          ? 'flight:outbound'
-          : plan.throughTicket === 'return'
-            ? 'flight:inbound'
-            : undefined),
+          // The stopover pattern's own way of saying it.
+          (plan.throughTicket === 'outbound'
+            ? 'flight:outbound'
+            : plan.throughTicket === 'return'
+              ? 'flight:inbound'
+              : undefined),
+      ),
     });
   });
   out.push({
@@ -307,10 +361,9 @@ function tickets(trip: Trip, legs: City[], expenses: Expense[]): Ticket[] {
     detail:
       [last?.exit?.hub, last?.exit?.number].filter(Boolean).join(' ') ||
       (last ? `Leaving ${last.name}` : 'The flight home'),
-    service: SERVICE.flight,
-    description: 'Inbound flight',
+    ...ends(last?.exit ?? {}, 'Inbound'),
     ...(last ? { docKey: `flight:${last.id}` } : {}),
-    by: last?.exit?.ticketBy,
+    by: by(last?.exit?.ticketBy),
   });
   // A ticket can only ride on one that exists, and never on itself round a loop.
   const byKey = new Map(out.map((t) => [t.key, t]));
@@ -348,7 +401,8 @@ function ticketNeeds(trip: Trip, legs: City[], expenses: Expense[]): Need[] {
         : onDay && !covered
           ? 'planned'
           : 'open';
-    const quote = quoted(expenses.find((e) => e.need === t.key && !isPayment(e)));
+    const waiting = waitingTicketRow(expenses, t, legs);
+    const quote = quoted(waiting);
     const carries = all.filter((o) => o !== t && ownerOf(o) === t).map(route);
     const ownerName = owner.label.charAt(0).toLowerCase() + owner.label.slice(1);
     return {
@@ -387,6 +441,7 @@ function ticketNeeds(trip: Trip, legs: City[], expenses: Expense[]): Need[] {
       departureKey: t.departureKey,
       ...(t.docKey ? { docKey: t.docKey } : {}),
       ...(t.row ? { paymentId: t.row.id } : {}),
+      ...(waiting ? { waitingId: waiting.id } : {}),
       ...(covered ? { coveredBy: owner.key } : {}),
     };
   });
@@ -826,7 +881,7 @@ export function expenseForNeed(expenses: Expense[], need: Need): Expense | undef
     // with the same place in the trip, must never be opened and overwritten.
     (need.kind === 'flight'
       ? (expenses.find((e) => e.id === need.paymentId) ??
-        expenses.find((e) => e.need === need.key && !isPayment(e)))
+        expenses.find((e) => e.id === need.waitingId))
       : (paid(
           expenses,
           need.key,
@@ -859,6 +914,11 @@ export interface BookInput {
   amountLocal?: number;
   currency?: string;
   fxRate?: number | null;
+  /**
+   * The day `fxRate` was published for — it travels with the rate. Left out,
+   * the payment has no rate date (a £ amount, or one typed by hand).
+   */
+  fxDate?: string;
   /** The £ was typed by hand, so no later rate may rewrite it. */
   gbpManual?: boolean;
   /** Saved with no £ yet: it prices itself from its own date's rate when online. */
@@ -919,6 +979,11 @@ export async function bookNeed(
     const stops = await db.stops.where('tripId').equals(trip.id).toArray();
     const currentNeed = tripNeeds(trip, legs, expenses, stops).find((n) => n.key === need.key);
     if (!currentNeed?.book) throw new Error('This booking is no longer part of the trip.');
+    // The same key can come to mean another departure (a city added after the
+    // last makes a different flight the one home): what this form was opened
+    // for is not that one.
+    if (currentNeed.departureKey !== need.departureKey)
+      throw new Error('This journey changed since it was opened. Close and reopen it.');
     need = currentNeed;
     const last = legs[legs.length - 1];
     if (need.key === 'flight:inbound' && !last)
@@ -1007,8 +1072,12 @@ export async function bookNeed(
       };
       if (input.ticketBy !== undefined && input.ticketBy !== details.ticketBy) {
         // Its own ticket is a statement too, and clears the older way of saying
-        // otherwise along with the newer one.
-        plan.ticketBy = input.ticketBy || undefined;
+        // otherwise along with the newer one. The ticket home is named by the
+        // leg it leaves (see anchorHomeTicket).
+        plan.ticketBy =
+          input.ticketBy === 'flight:inbound' && last
+            ? `flight:${last.id}`
+            : input.ticketBy || undefined;
         plan.throughTicket = undefined;
       }
       // Bought on its own after all: what it was part of no longer answers for it.
@@ -1124,6 +1193,8 @@ export async function bookNeed(
       ),
       currency: input.currency?.trim().toUpperCase() || 'GBP',
       fxRate: input.fxRate ?? null,
+      // Replaced with the rate, never left beside a different one.
+      fxDate: input.fxRate != null && !input.gbpManual ? input.fxDate : undefined,
       gbpManual: input.gbpManual ?? true,
       fxPending: input.fxPending ?? false,
       ...(spec.shared ? { shared: true } : {}),

@@ -14,7 +14,13 @@
   import { isPast, optionDates, pounds, viewOpportunity } from '../lib/options';
   import { createOpportunity, measuredFacts } from '../lib/opportunities';
   import { nasBackup } from '../lib/nas.svelte';
-  import { clockLabel, homeJourney, nextDeparture, tripDepartures } from '../lib/readiness';
+  import {
+    clockLabel,
+    homeJourney,
+    homeUntil,
+    nextDeparture,
+    tripDepartures,
+  } from '../lib/readiness';
   import { wallLabel } from '../lib/tz';
 
   const tripsQ = liveQuery(() => db.trips.orderBy('order').reverse().toArray());
@@ -44,6 +50,15 @@
     if (!trips.length || !nasBackup.healthLoaded) return '';
     const failed = Object.keys(nasBackup.failures).length;
     if (failed) return `${failed} photo${failed > 1 ? 's' : ''} not backed up — review`;
+    // Listed, and on neither this device nor (as far as anything says) the NAS.
+    const away = nasBackup.notHere;
+    if (away) return `${away} original${away > 1 ? 's' : ''} not on this device — review`;
+    const lastFile = nasBackup.lastFileBackupAt ?? 0;
+    if (
+      nasBackup.fileBackupLeftOut &&
+      lastFile >= Math.max(nasBackup.lastSyncAt ?? 0, nasBackup.lastDataAt ?? 0)
+    )
+      return `Last backup file is missing ${nasBackup.fileBackupLeftOut} original${nasBackup.fileBackupLeftOut > 1 ? 's' : ''} — review`;
     // lastDataAt: devices upgraded from the push-only version have only this.
     const last = Math.max(
       nasBackup.lastSyncAt ?? 0,
@@ -66,7 +81,12 @@
     const d = nextDeparture(tripDepartures(trip, citiesFor(trip)), now);
     if (!d) {
       const home = homeJourney(trip);
-      return home && home.landsAt > now ? `Lands home ${wallLabel(home.landsWall)}` : '';
+      if (!home || homeUntil(home) <= now) return '';
+      return home.landsAt > now
+        ? `Lands home ${wallLabel(home.landsWall)}`
+        : home.rideAt && home.rideAt > now
+          ? `Ride home at ${clockLabel(home.rideAt, home.tz, now)}`
+          : `Home about ${clockLabel(home.homeAt!, home.tz, now)}`;
     }
     if (d.leaveBy - now > 36 * 3_600_000) return '';
     return d.leaveBy <= now

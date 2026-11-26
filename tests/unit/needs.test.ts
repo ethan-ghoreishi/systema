@@ -797,13 +797,17 @@ it('derives separate middle ticket needs and recognises through coverage', () =>
   // or from before stamps, by the words the preset wrote.
   for (const row of [
     { ...home, needLeg: undefined },
-    { ...home, needLeg: 'deleted-leg' },
     { ...home, needLeg: undefined, need: undefined },
   ])
     expect(ticketStates(all(two, [row]))).toMatchObject({
       'flight:ver': 'open',
       'flight:inbound': 'paid',
     });
+  // Stamped for a leg that has gone, it bought that departure: no other one.
+  expect(ticketStates(all(two, [{ ...home, needLeg: 'deleted-leg' }]))).toMatchObject({
+    'flight:ver': 'open',
+    'flight:inbound': 'open',
+  });
   expect(
     ticketStates(all(two, [expense({ need: undefined, description: 'Outbound flight' })])),
   ).toMatchObject({ 'flight:outbound': 'paid', 'flight:ver': 'open', 'flight:inbound': 'open' });
@@ -816,4 +820,61 @@ it('derives separate middle ticket needs and recognises through coverage', () =>
   );
   expect(todo(stopover)).toEqual(['flight:inbound']);
   expect(needWords('flight:ver')).toBe('a ticket between two places');
+});
+
+it('keeps a ticket’s payment, quote, coverage and mode with the departure they were about', () => {
+  const verona = (over: Partial<City> = {}) =>
+    leg({ id: 'ver', name: 'Verona', order: 0, sleep: 'none', exit: { hub: 'VRN' }, ...over });
+  const tirana = (over: Partial<City> = {}) =>
+    leg({ id: 'tia', name: 'Tirana', order: 1, sleep: 'none', exit: { hub: 'TIA' }, ...over });
+  const athens = leg({ id: 'ath', name: 'Athens', order: 2, sleep: 'none', exit: { hub: 'ATH' } });
+  const all = (cities: City[], rows: Expense[] = [], t = trip()) =>
+    tripNeeds(t, cities, rows, [], NOW);
+  const of = (needs: Need[], key: string) => needs.find((n) => n.key === key)!;
+  // The quote for the flight home, and the hop said to be on it, as they are
+  // once anchored to the leg the flight home left from (anchorHomeTicket).
+  const quote = expense({
+    id: 'q',
+    need: 'flight:inbound',
+    needLeg: 'tia',
+    skeleton: true,
+    amountGBP: 0,
+    description: 'Inbound flight',
+    quote: { amountGBP: 74, note: '£37 each × 2' },
+  });
+  const onHome = verona({ exit: { hub: 'VRN', ticketBy: 'flight:tia' } });
+  const before = all([onHome, tirana()], [quote]);
+  expect(of(before, 'flight:ver').coveredBy).toBe('flight:inbound');
+  expect(of(before, 'flight:inbound').detail).toContain('historical quote £74');
+  // Athens added after Tirana: the quote and the coverage stay with Tirana's flight.
+  const after = all([onHome, tirana(), athens], [quote]);
+  expect(of(after, 'flight:ver').coveredBy).toBe('flight:tia');
+  expect(of(after, 'flight:tia').detail).toContain('historical quote £74');
+  expect(of(after, 'flight:inbound').detail).not.toContain('quote');
+  expect(expenseForNeed([quote], of(after, 'flight:tia'))?.id).toBe('q');
+  expect(expenseForNeed([quote], of(after, 'flight:inbound'))).toBeUndefined();
+
+  // Tirana deleted: its stamped £60 pays for nothing that is left.
+  const sixty = expense({ id: 'p60', need: 'flight:inbound', needLeg: 'tia', amountGBP: 60 });
+  expect(of(all([verona(), athens], [sixty]), 'flight:inbound').state).toBe('open');
+  // Its middle-ticket stamp likewise.
+  const hop = expense({ id: 'hop', need: 'flight:tia', amountGBP: 60 });
+  expect(of(all([verona(), athens], [hop]), 'flight:inbound').state).toBe('open');
+  // The leg after it deleted instead: Tirana's ticket is the one home now, paid.
+  expect(of(all([verona(), tirana()], [hop]), 'flight:inbound').state).toBe('paid');
+
+  // A train home bought on the day is a train, planned — not an open flight.
+  const train = all([verona(), tirana({ exit: { mode: 'train', ticketOnDay: true } })]);
+  expect(of(train, 'flight:inbound')).toMatchObject({
+    state: 'planned',
+    done: true,
+    book: { subcategory: 'Regional Train (Abroad)', description: 'Train home' },
+  });
+  const trainOut = all([verona()], [], trip({ outbound: { mode: 'train', ticketOnDay: true } }));
+  expect(of(trainOut, 'flight:outbound')).toMatchObject({
+    state: 'planned',
+    book: { subcategory: 'Regional Train (Abroad)', description: 'Train out' },
+  });
+  // A flight keeps the words its older payments were recorded under.
+  expect(of(all([verona()]), 'flight:inbound').book!.description).toBe('Inbound flight');
 });
