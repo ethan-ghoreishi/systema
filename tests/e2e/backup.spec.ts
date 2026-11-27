@@ -773,3 +773,43 @@ test('weaker manifests cannot replace a known digest or undo deletion with size 
   expect(result.rejected).toEqual(Array(2).fill([0, 1, proof]));
   expect(result).toMatchObject({ stored: 1, again: 0, bytes: 'GOOD', hash: proof, waiting: {} });
 });
+
+test('a large restore previews and retains only the missing original identities', async ({
+  page,
+}) => {
+  await load(page);
+  const fixture = await page.evaluate(async () => {
+    const m = (window as any).m;
+    const tripId = await m.createTrip('custom');
+    const [original] = await m.preparePhotos([new Blob(['GOOD'])], { tripId, kind: 'cover' });
+    const { id, sha256 } = original;
+    await m.db.photos.add({ ...original, sha256: undefined });
+    for (let i = 1; i < 150; i++)
+      await m.addPhoto(new Blob([`photo ${i}`]), { tripId, kind: 'cover' });
+    const data = await m.buildDataBackup();
+    data.photosMeta.find((p: any) => p.id === id).sha256 = sha256;
+    return { id, data };
+  });
+  await load(page);
+  const result = await page.evaluate(async ({ id, data }) => {
+    const m = (window as any).m;
+    const preview = await m.importBackup(data, new Map(), { dryRun: true });
+    const afterPreview = await m.db.photos.get(id);
+    const restored = await m.importBackup(data);
+    const again = await m.importBackup(data);
+    return {
+      counts: [preview.strongerIdentities, restored.strongerIdentities, again.strongerIdentities],
+      photos: await m.db.photos.count(),
+      previewHash: afterPreview.sha256,
+    };
+  }, fixture);
+  expect(result.counts).toEqual([1, 1, 0]);
+  expect(result.photos).toBe(150);
+  expect(result.previewHash).toBeUndefined();
+  await load(page);
+  const held = await page.evaluate(async (id) => {
+    const photo = await (window as any).m.db.photos.get(id);
+    return { hash: photo.sha256, bytes: await photo.blob.text() };
+  }, fixture.id);
+  expect(held).toEqual({ hash: createHash('sha256').update('GOOD').digest('hex'), bytes: 'GOOD' });
+});

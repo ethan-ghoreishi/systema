@@ -197,34 +197,45 @@ test('a damaged copy on this device never overwrites a good copy on the NAS', as
 }) => {
   const nas = new FakeNas();
   const phone = await device(makeContext, nas);
-  const { ids } = await tripWithPhotos(phone, [500, 600]);
-  await sync(phone);
-  const good = [Buffer.from(nas.photos.get(ids[0])!), Buffer.from(nas.photos.get(ids[1])!)];
+  const { ids } = await tripWithPhotos(phone, [500, 600, 700]);
+  // The third original predates recorded sizes and digests on both devices.
+  await app(
+    phone,
+    (m, id) => m.db.photos.update(id, { sha256: undefined, bytes: undefined }),
+    ids[2],
+  );
+  expect(await sync(phone)).toMatchObject({ ok: true });
+  const good = [Buffer.alloc(500, 1), Buffer.alloc(600, 2), Buffer.alloc(700, 3)];
+  expect(ids.map((id) => nas.photos.get(id))).toEqual(good);
+  const posts = nas.photoPosts;
 
-  // Both local copies go bad (as WebKit storage has done); the second is an
-  // older photo with no recorded size or hash. A check then asks for both again.
+  // The second loses its local identity, but the NAS still knows its digest.
   await app(
     phone,
     async (m, ids: string[]) => {
       await m.db.photos.update(ids[0], { blob: new Blob(['damaged'], { type: 'image/png' }) });
-      const old = await m.db.photos.get(ids[1]);
-      delete old.sha256;
-      delete old.bytes;
-      await m.db.photos.put({ ...old, blob: new Blob(['damaged too'], { type: 'image/png' }) });
+      await m.db.photos.update(ids[1], {
+        blob: new Blob([new Uint8Array(600)]),
+        sha256: undefined,
+        bytes: undefined,
+      });
+      await m.db.photos.update(ids[2], { blob: new Blob(['damaged too']) });
       await m.db.kv.put({
         key: 'local:nasPhotoState',
-        value: { [ids[0]]: 'redo', [ids[1]]: 'redo' },
+        value: Object.fromEntries(ids.map((id) => [id, 'redo'])),
       });
     },
     ids,
   );
   const outcome = await sync(phone);
   expect(outcome.partial).toBe(true);
-  expect([nas.photos.get(ids[0]), nas.photos.get(ids[1])]).toEqual(good); // untouched
+  expect(ids.map((id) => nas.photos.get(id))).toEqual(good);
+  expect(nas.photoPosts - posts).toBe(1); // only the original without a recorded identity was sent
   const failures = await app(phone, (m) => m.nasBackup.failures);
   expect(failures[ids[0]].kind).toBe('unreadable'); // not sent at all
-  expect(failures[ids[1]]).toMatchObject({ kind: 'verify' });
-  expect(failures[ids[1]].error).toContain('the NAS copy is left as it is');
+  expect(failures[ids[1]].kind).toBe('unreadable');
+  expect(failures[ids[2]]).toMatchObject({ kind: 'verify' });
+  expect(failures[ids[2]].error).toContain('the NAS copy is left as it is');
 });
 
 test('oversized photos at the front of the queue never hold back the data', async ({

@@ -269,14 +269,15 @@ test('150 photos sync to a second device', async ({ makeContext }) => {
     },
     trip,
   );
-  expect((await sync(phone)).ok).toBe(true);
+  const sent = await sync(phone);
+  expect(sent.ok, sent.message).toBe(true);
   const mac = await device(makeContext, nas);
   expect((await sync(mac)).message).toContain('150 photos downloaded');
   expect((await state(mac)).photos).toHaveLength(150);
   const bytes = await app(mac, async (m) =>
     (await Promise.all((await m.db.photos.toArray()).map((p: any) => p.blob.text()))).sort(),
   );
-  expect(bytes).toContain('photo 149');
+  expect(bytes).toEqual(Array.from({ length: 150 }, (_, i) => `photo ${i}`).sort());
 });
 
 test('a deleted photo stays deleted on the other device', async ({ makeContext }) => {

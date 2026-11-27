@@ -9,6 +9,7 @@ import {
   giveUpOriginal,
   outstandingPhotos,
   setOutstanding,
+  originalIdentityPatch,
   retainOriginalIdentity,
   settleOriginals,
   sha256Hex,
@@ -1090,7 +1091,9 @@ class NasBackup {
           const before = new Map(local.photosMeta.map((m) => [m.id, m]));
           for (const m of result.merged.photosMeta) {
             const old = before.get(m.id);
-            if (held.has(m.id) && old) await retainOriginalIdentity(old, m);
+            if (!held.has(m.id) || !old) continue;
+            const patch = originalIdentityPatch(old, m);
+            if (patch) await retainOriginalIdentity(m.id, patch);
           }
           await setOutstanding(
             Object.fromEntries(

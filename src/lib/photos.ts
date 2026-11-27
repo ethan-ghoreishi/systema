@@ -1,3 +1,4 @@
+import Dexie from 'dexie';
 import { db, type Photo, type PhotoKind } from './db';
 import { newId } from './ids';
 import { DOC_LINK, TOMBSTONE, originalIdentity, same, type PhotoMeta } from './sync';
@@ -248,16 +249,22 @@ export async function rememberOriginals(metas: PhotoMeta[]): Promise<void> {
   await setOutstanding(waiting);
 }
 
-/** Retain newly learned identity for a held original. Publication checks its bytes against these facts. */
+/** Compare reconciled identities synchronously so unchanged rows never yield the transaction. */
+export function originalIdentityPatch(held: PhotoMeta, { bytes, sha256 }: PhotoMeta) {
+  if (held.bytes !== bytes || held.sha256 !== sha256) return { bytes, sha256 };
+}
+
+/** WebKit can lose an IndexedDB-backed Blob when its own row is rewritten. */
 export async function retainOriginalIdentity(
-  held: PhotoMeta,
-  incoming: PhotoMeta,
-  dryRun = false,
-): Promise<boolean> {
-  const { bytes, sha256 } = originalIdentity(held, incoming);
-  const changed = held.bytes !== bytes || held.sha256 !== sha256;
-  if (changed && !dryRun) await db.photos.update(held.id, { bytes, sha256 });
-  return changed;
+  id: string,
+  patch: Pick<PhotoMeta, 'bytes' | 'sha256'>,
+) {
+  const photo = await db.photos.get(id);
+  if (!photo) throw new Error('The stored original is missing.');
+  const buf = await Dexie.waitFor(photo.blob.arrayBuffer());
+  if (buf.byteLength !== photo.blob.size)
+    throw new Error('The stored original could not be read in full.');
+  await db.photos.put({ ...photo, ...patch, blob: new Blob([buf], { type: photo.blob.type }) });
 }
 
 /** Off the list: stored here now. Call inside a transaction on db.kv. */

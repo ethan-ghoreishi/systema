@@ -8,6 +8,7 @@ import {
   photoRefs,
   photoTime,
   rememberOriginals,
+  originalIdentityPatch,
   retainOriginalIdentity,
   settleOriginals,
 } from './photos';
@@ -926,12 +927,15 @@ export async function importBackup(
       const waiting = await outstandingPhotos();
       const here = new Set(local.photosMeta.filter((m) => !waiting[m.id]).map((m) => m.id));
       for (const m of described.values()) {
-        const current = originalIdentity(m, localMeta.get(m.id) ?? waiting[m.id]);
         const held = localMeta.get(m.id);
-        if (held && !waiting[m.id] && (await retainOriginalIdentity(held, m, dryRun)))
-          result.strongerIdentities++;
+        const current = originalIdentity(m, held ?? waiting[m.id]);
         if (current.sha256 !== m.sha256 || current.bytes !== m.bytes)
           throw new Error('The recorded original changed during restore. Choose the file again.');
+        if (!held || waiting[m.id]) continue;
+        const patch = originalIdentityPatch(held, current);
+        if (!patch) continue;
+        result.strongerIdentities++;
+        if (!dryRun) await retainOriginalIdentity(m.id, patch);
       }
 
       async function addMissing<T extends object>(
