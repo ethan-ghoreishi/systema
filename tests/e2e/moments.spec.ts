@@ -701,6 +701,9 @@ test('both journal photographs open enlarged, the right one each time, and close
     const open = page.getByRole('button', { name: label });
     await open.scrollIntoViewIfNeeded();
     await expect(open.locator('img')).toBeVisible();
+    // A lazy thumbnail can change the button's height before the tap.
+    await open.locator('img').evaluate((img: HTMLImageElement) => img.decode());
+    await open.scrollIntoViewIfNeeded();
     const at = await scroll();
     expect(at).toBeGreaterThan(0);
     // With the keyboard as well as a tap.

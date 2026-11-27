@@ -153,10 +153,13 @@ test('Test connection tells a wrong token, a size limit, CORS and no connection 
 
   expect((await test()).ok).toBe(true);
 
-  await app(phone, (m) => (m.settingsStore.current.nasToken = 'wrong-token-value'));
+  const wrongToken = await app(
+    phone,
+    (m) => (m.settingsStore.current.nasToken = crypto.randomUUID()),
+  );
   const bad = await test();
   expect(bad.checks.find((c: any) => c.label === 'Token')).toMatchObject({ ok: false });
-  expect(JSON.stringify(bad)).not.toContain('wrong-token-value');
+  expect(JSON.stringify(bad)).not.toContain(wrongToken);
   await app(phone, (m) => (m.settingsStore.current.nasToken = 'synthetic'));
 
   nas.version = 1;
