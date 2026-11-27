@@ -594,3 +594,8 @@ weather, a configurable scoring model for options, a separate saved-places
 library. Also parked: strict JSON itinerary import, an accreting lens library, a configurable template
 engine, AI-assisted candidate sorting, logistics beyond the countdown, journal
 import, and photo-to-lens tagging. Deliberately not built — kept simple.
+
+
+When a backup describes a photo more precisely than the device can verify, the
+existing copy stays in place while Restore or Sync looks for verified bytes.
+After a verified replacement, Settings offers the previous local copy for download.

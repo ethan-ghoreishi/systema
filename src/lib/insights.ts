@@ -400,36 +400,49 @@ function measured(samples: Sample[]): MeasuredCost | null {
  * keyed by IATA code. The median keeps a voucher or a taxi from standing in
  * for the usual fare.
  *
- * Two things are never guessed. A row only counts as both directions when it
- * says so in so many words — "(Return)", the way the spending sheet wrote it
- * and the way booking a return ticket records it. "Airport transfer (UK) —
- * return" is the ride home, one journey, and is not halved. And a row is only
- * attributed to an airport it names, or to the one its own journey used: the
- * way out left from `outbound.hub`, the ride home arrives at `homeward.hub`,
- * which may be a different airport entirely.
- * ponytail: an unstamped row that names no airport is still taken as the
- * departure one — right whenever the route is symmetric, which it usually is,
- * and the only way the imported spending sheet can be read at all.
+ * Use the directions the purchase covers. Older ledger rows may give the
+ * direction in their description, or only name the airport.
  */
 export function ukTransferByAirport(
   trips: Trip[],
   expenses: Expense[],
 ): Record<string, MeasuredCost> {
-  const party = new Map(trips.map((t) => [t.id, Math.max(1, t.partySize || 1)]));
-  const hubOf = new Map(trips.map((t) => [t.id, t.outbound?.hub?.trim().toUpperCase() ?? '']));
-  const backHubOf = new Map(trips.map((t) => [t.id, t.homeward?.hub?.trim().toUpperCase() ?? '']));
+  const byTrip = new Map(trips.map((t) => [t.id, t]));
   const byHub: Record<string, Sample[]> = {};
   for (const e of realExpenses(expenses)) {
     if (e.subcategory !== UK_TRANSFER || e.fxPending || !(e.amountGBP > 0)) continue;
     const text = `${e.description} ${e.notes}`.toLowerCase();
     const named = Object.entries(LONDON_HUBS).find(([name]) => text.includes(name))?.[1];
+    const trip = byTrip.get(e.tripId);
+    const out = trip?.outbound?.hub?.trim().toUpperCase();
+    const back = trip?.homeward?.hub?.trim().toUpperCase();
+    const backKey = 'transfer-uk:back';
+    const outKey = 'transfer-uk:out';
+    const direction =
+      e.need === backKey || (!e.need && /[—–-]\s*return\s*$/i.test(e.description))
+        ? backKey
+        : e.need === outKey || (!e.need && /[—–-]\s*outbound\s*$/i.test(e.description))
+          ? outKey
+          : undefined;
+    const covered =
+      direction === outKey
+        ? trip?.homeward?.coveredBy === outKey
+        : direction === backKey && trip?.outbound?.coveredBy === backKey;
+    const both = covered || /\(return\)/i.test(e.description);
+    // A combined price for different airports does not identify either fare.
     const hub =
-      named ??
-      (e.need === 'transfer-uk:back' ? backHubOf.get(e.tripId) : hubOf.get(e.tripId)) ??
-      '';
+      both && out && back && out !== back
+        ? undefined
+        : (named ??
+          (direction === backKey
+            ? back
+            : direction === outKey
+              ? out
+              : back && out !== back && !both
+                ? undefined
+                : out || back));
     if (!hub) continue;
-    const both = /\(return\)/i.test(e.description);
-    const perPerson = e.amountGBP / (party.get(e.tripId) ?? 1) / (both ? 2 : 1);
+    const perPerson = e.amountGBP / Math.max(1, trip?.partySize || 1) / (both ? 2 : 1);
     (byHub[hub] ??= []).push({ value: perPerson, date: e.date });
   }
   const out: Record<string, MeasuredCost> = {};

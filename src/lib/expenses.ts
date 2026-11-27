@@ -1,7 +1,7 @@
-import { db, type Expense, type Trip } from './db';
+import { db, requireTrip, requireSameTrip, type Expense, type Trip } from './db';
 import { presetFor } from './presets';
 import { isShared } from './expense-defaults';
-import { FX_LINE, same } from './sync';
+import { FX_LINE, bookingTarget, same } from './sync';
 import { newId } from './ids';
 import { getRateForDate } from './fx';
 import { dropExpenseLinks } from './attachments';
@@ -33,18 +33,32 @@ export interface ExpenseInput {
   needLeg?: string;
 }
 
+async function checkExpenseRefs(
+  tripId: string,
+  input: Pick<Partial<Expense>, 'cityId' | 'need' | 'needLeg'>,
+): Promise<void> {
+  const target = bookingTarget(input.need);
+  if (input.cityId) requireSameTrip(tripId, await db.cities.get(input.cityId));
+  if (input.needLeg) requireSameTrip(tripId, await db.cities.get(input.needLeg));
+  if (target) requireSameTrip(tripId, await db[target.table].get(target.id));
+}
+
 export async function addExpense(tripId: string, input: ExpenseInput): Promise<string> {
   const id = newId();
-  const order = await db.expenses.where('tripId').equals(tripId).count();
-  const expense: Expense = {
-    id,
-    tripId,
-    ...input,
-    skeleton: false,
-    order,
-    createdAt: Date.now(),
-  };
-  await db.expenses.add(expense);
+  await db.transaction('rw', db.trips, db.cities, db.stops, db.expenses, async () => {
+    await requireTrip(tripId);
+    await checkExpenseRefs(tripId, input);
+    const order = await db.expenses.where('tripId').equals(tripId).count();
+    const expense: Expense = {
+      id,
+      tripId,
+      ...input,
+      skeleton: false,
+      order,
+      createdAt: Date.now(),
+    };
+    await db.expenses.add(expense);
+  });
   return id;
 }
 
@@ -53,7 +67,7 @@ export async function updateExpense(
   patch: Partial<Expense>,
   expected?: Expense,
 ): Promise<void> {
-  await db.transaction('rw', db.expenses, async () => {
+  await db.transaction('rw', db.expenses, db.cities, db.stops, async () => {
     const current = await db.expenses.get(id);
     if (!current) throw new Error('This expense no longer exists.');
     if (expected && !same(current, expected))
@@ -80,6 +94,8 @@ export async function updateExpense(
           isShared({ ...current, ...patch }) !== isShared(current)));
     // An empty key means deliberately detached; an absent key permits legacy matching.
     // Unless this very edit says what it pays for now.
+    requireSameTrip(current.tripId, patch.tripId ? { tripId: patch.tripId } : undefined);
+    await checkExpenseRefs(current.tripId, patch);
     await db.expenses.update(id, {
       ...patch,
       ...(moved && !('need' in patch) ? { need: '', needLeg: undefined } : {}),
@@ -101,36 +117,39 @@ export async function deleteExpense(id: string): Promise<void> {
 
 /** Seed the preset's skeleton rows for a trip, unless it already has expenses. */
 export async function seedSkeleton(trip: Trip): Promise<number> {
-  const existing = await db.expenses.where('tripId').equals(trip.id).count();
-  if (existing > 0) return 0;
+  return db.transaction('rw', db.trips, db.expenses, async () => {
+    trip = await requireTrip(trip.id);
+    const existing = await db.expenses.where('tripId').equals(trip.id).count();
+    if (existing > 0) return 0;
 
-  const preset = presetFor(trip);
-  if (preset.skeleton.length === 0) return 0;
+    const preset = presetFor(trip);
+    if (preset.skeleton.length === 0) return 0;
 
-  const now = Date.now();
-  const rows: Expense[] = preset.skeleton.map((s, i) => ({
-    id: newId(),
-    tripId: trip.id,
-    cityId: null,
-    date: '',
-    destination: '',
-    category: s.category,
-    subcategory: s.subcategory,
-    description: s.description,
-    ...(s.need ? { need: s.need } : {}),
-    paymentMethod: '',
-    amountGBP: 0,
-    amountLocal: 0,
-    notes: '',
-    currency: '',
-    fxRate: null,
-    skeleton: true,
-    order: i,
-    createdAt: now,
-  }));
+    const now = Date.now();
+    const rows: Expense[] = preset.skeleton.map((s, i) => ({
+      id: newId(),
+      tripId: trip.id,
+      cityId: null,
+      date: '',
+      destination: '',
+      category: s.category,
+      subcategory: s.subcategory,
+      description: s.description,
+      ...(s.need ? { need: s.need } : {}),
+      paymentMethod: '',
+      amountGBP: 0,
+      amountLocal: 0,
+      notes: '',
+      currency: '',
+      fxRate: null,
+      skeleton: true,
+      order: i,
+      createdAt: now,
+    }));
 
-  await db.expenses.bulkAdd(rows);
-  return rows.length;
+    await db.expenses.bulkAdd(rows);
+    return rows.length;
+  });
 }
 
 /**

@@ -648,3 +648,15 @@ for (const table of [
     'updatedAt' in (mods as object) ? undefined : { updatedAt: Date.now() },
   );
 }
+
+/** Check the parent inside the same transaction that writes its child. */
+export async function requireTrip(id: string): Promise<Trip> {
+  const trip = await db.trips.get(id);
+  if (!trip) throw new Error('This trip no longer exists.');
+  return trip;
+}
+
+/** Unresolved historical references can survive; a resolved reference has one owning trip. */
+export function requireSameTrip(tripId: string, target?: { tripId: string }): void {
+  if (target && target.tripId !== tripId) throw new Error('That record belongs to another trip.');
+}

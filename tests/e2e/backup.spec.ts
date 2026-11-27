@@ -813,3 +813,125 @@ test('a large restore previews and retains only the missing original identities'
   }, fixture.id);
   expect(held).toEqual({ hash: createHash('sha256').update('GOOD').digest('hex'), bytes: 'GOOD' });
 });
+
+test('a stronger manifest keeps suspect bytes pending until a verified ZIP or embedded original arrives', async ({
+  page,
+}) => {
+  await load(page);
+  const result = await page.evaluate(async () => {
+    const m = (window as any).m;
+    const tripId = await m.createTrip('custom');
+    const bad = new Blob(['BAD!']);
+    const good = new Blob(['GOOD']);
+    const [zip, json] = await m.preparePhotos([bad, bad], { tripId, kind: 'cover' });
+    await m.db.photos.bulkAdd([zip, json].map((photo) => ({ ...photo, sha256: undefined })));
+    const manifest = await m.buildDataBackup();
+    const proof = await m.sha256Hex(await good.arrayBuffer());
+    for (const photo of manifest.photosMeta) photo.sha256 = proof;
+    const preview = await m.importBackup(manifest, new Map(), { dryRun: true });
+    const pending = await m.importBackup(manifest);
+    const snapshot = await m.readBackupFile(await m.buildZipBackup());
+    const actual = {
+      preview: preview.recoveryNeeded,
+      pending: pending.outstanding.length,
+      omitted: snapshot.files.size,
+      before: await (await m.db.photos.get(zip.id)).blob.text(),
+    };
+    const embedded = {
+      meta: manifest.photosMeta.find((p: any) => p.id === json.id),
+      dataUrl: 'data:image/png;base64,' + btoa('GOOD'),
+    };
+    const recovered = await m.importBackup(
+      { ...manifest, photos: [embedded] },
+      new Map([[zip.id, good]]),
+    );
+    return {
+      ...actual,
+      recovered: recovered.photos,
+      waiting: Object.keys(await m.outstandingPhotos()),
+      ids: [zip.id, json.id],
+    };
+  });
+  expect(result).toMatchObject({
+    preview: 2,
+    pending: 2,
+    omitted: 0,
+    before: 'BAD!',
+    recovered: 2,
+    waiting: [],
+  });
+  await load(page);
+  const copies = await page.evaluate(async (ids) => {
+    const { db } = (window as any).m;
+    return Promise.all(
+      ids.map(async (id) => [
+        await (await db.photos.get(id)).blob.text(),
+        await (await db.kv.get('local:previous-original:' + id)).value.text(),
+      ]),
+    );
+  }, result.ids);
+  expect(copies).toEqual([
+    ['GOOD', 'BAD!'],
+    ['GOOD', 'BAD!'],
+  ]);
+});
+
+test('an off-only backup can be confirmed and an older restore cannot undo decisions', async ({
+  page,
+  makeContext,
+}) => {
+  await load(page);
+  const fixture = await page.evaluate(async () => {
+    const m = (window as any).m;
+    const tripId = await m.createTrip('custom');
+    const id = await m.addPhoto(new Blob(['original']), { tripId, kind: 'receipt' });
+    const old = await m.buildDataBackup();
+    const off = {
+      key: 'doc-link:' + id + ':expense:old',
+      value: { docId: id, tripId, kind: 'expense', ref: 'old', off: true, at: 10 },
+    };
+    const conflict = {
+      key: 'conflict:example',
+      value: {
+        table: 'trips',
+        recordId: tripId,
+        tripId,
+        label: 'Plan',
+        fields: { planText: { kept: '', other: 'Other plan' } },
+        at: 11,
+        keptDevice: 'Here',
+        otherDevice: 'There',
+      },
+    };
+    const tomb = { key: 'deleted-photo:' + id, value: 12 };
+    return { old, off, conflict, tomb };
+  });
+  const receiver = await freshDevice(makeContext);
+  await receiver.evaluate(async (old) => (window as any).m.importBackup(old), {
+    ...fixture.old,
+    photosMeta: [],
+  });
+  const json = (settings: unknown[]) =>
+    Buffer.from(JSON.stringify({ ...fixture.old, photosMeta: [], settings }));
+  await chooseBackup(receiver, json([fixture.off]), 'systema-data.json');
+  await receiver.getByRole('button', { name: 'Restore these records' }).click();
+  await expect(receiver.locator('#backup').getByRole('status')).toContainText('1 document link(s)');
+  const result = await receiver.evaluate(async ({ old, conflict, tomb, off }) => {
+    const m = (window as any).m;
+    await m.importBackup({ ...old, photosMeta: [], settings: [conflict, tomb] });
+    const { keepCurrent } = await import(/* @vite-ignore */ '/src/lib/conflicts.ts' as string);
+    await keepCurrent({ ...conflict.value, key: conflict.key } as any);
+    await m.importBackup({
+      ...old,
+      settings: [conflict, { ...off, value: { ...off.value, off: undefined, at: 1 } }],
+    });
+    return {
+      waiting: Object.keys(await m.outstandingPhotos()),
+      tomb: await m.db.kv.get(tomb.key),
+      link: await m.db.kv.get(off.key),
+      conflict: await m.db.kv.get(conflict.key),
+    };
+  }, fixture);
+  expect(result).toMatchObject({ waiting: [], tomb: fixture.tomb, link: fixture.off });
+  expect(result.conflict).toBeUndefined();
+});

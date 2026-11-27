@@ -99,50 +99,43 @@ function knownSpan(
   return start || end || hasLegDates(cities) ? { start, end } : undefined;
 }
 
-/** Trip start date ('YYYY-MM-DD'): the earliest known day, '' if only its end is known; else the stored fallback. */
-export function tripStartIso(trip: Trip, cities: City[]): string {
+/** The inputs that currently supply each separately recorded endpoint. */
+export function tripDateSources(trip: Trip, cities: City[]) {
   const span = knownSpan(trip, cities);
-  return span ? span.start : trip.startDate || '';
+  const last = [...cities].sort((a, b) => a.order - b.order).at(-1);
+  return {
+    startDate: span?.start || '',
+    endDate: span?.end || '',
+    returnFlightAt: timedInstant(last?.departure, last?.tz) != null ? last!.departure! : '',
+  };
 }
 
-/** Trip end date ('YYYY-MM-DD'): the latest known day, '' if only its start is known; else the stored fallback. */
+export function tripStartIso(trip: Trip, cities: City[]): string {
+  return knownSpan(trip, cities)?.start || trip.startDate || '';
+}
+
 export function tripEndIso(trip: Trip, cities: City[]): string {
   const span = knownSpan(trip, cities);
-  return span ? span.end : trip.endDate || trip.startDate || '';
+  return span?.end || trip.endDate || (span ? '' : trip.startDate) || '';
 }
 
-/** Countdown target: the last leg departure (local wall-clock), else the stored one. */
 export function tripDepartureLocal(trip: Trip, cities: City[]): string {
-  const last = [...cities].sort((a, b) => a.order - b.order).at(-1);
-  return timedInstant(last?.departure, last?.tz) != null
-    ? last!.departure!
-    : knownSpan(trip, cities)
-      ? ''
-      : trip.returnFlightAt;
+  return tripDateSources(trip, cities).returnFlightAt || trip.returnFlightAt;
 }
 
-/**
- * The stored trip fields that mirror the legs, as a patch of only what changed.
- * Legacy/imported trips whose legs carry no dates keep their stored dates —
- * unless `lastDateRemoved`, i.e. this edit cleared the last leg date, in which
- * case the now-stale dates and countdown are cleared too.
- */
+/** Only the source that supplied a cached value can clear it. */
 export function derivedTripFields(
   trip: Trip,
   cities: City[],
-  lastDateRemoved = false,
+  before: ReturnType<typeof tripDateSources>[] = [],
 ): Partial<Trip> {
-  const span = knownSpan(trip, cities);
-  const departure = tripDepartureLocal(trip, cities);
+  const sources = tripDateSources(trip, cities);
   const next: Partial<Trip> = {};
-  if (span) {
-    next.startDate = span.start;
-    next.endDate = span.end;
-  } else if (lastDateRemoved) {
-    next.startDate = '';
-    next.endDate = '';
+  for (const key of ['startDate', 'endDate', 'returnFlightAt'] as const) {
+    if (sources[key]) next[key] = sources[key];
+    else if (before.some((previous) => previous[key] && previous[key] === trip[key]))
+      next[key] = '';
   }
-  if (span || lastDateRemoved) next.returnFlightAt = span ? departure : '';
   if (cities.some((c) => c.arrival || c.departure || (c.sleep && c.sleep !== 'none'))) {
     next.accommodation = cities.some((c) => c.sleep === 'hotel');
   }

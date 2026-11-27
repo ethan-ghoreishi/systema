@@ -320,7 +320,7 @@
                   {#if o.overnight}· {o.overnight}{/if}
                   {#if row.status && row.status !== 'OK'}· {row.status}{/if}
                 </span>
-                {#if listedOption($oppsQ ?? [], row)}
+                {#if listedOption($oppsQ ?? [], row, chosen.length ? chosen : parsed)}
                   <span class="finder-meta">Already listed: adding it refreshes that one.</span>
                 {/if}
               </span>

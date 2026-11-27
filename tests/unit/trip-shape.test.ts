@@ -10,6 +10,7 @@ import {
   tripEndIso,
   tripCityNames,
   derivedTripFields,
+  tripDateSources,
   stopoverShape,
   stopoverNotes,
   legOrderProblem,
@@ -291,7 +292,17 @@ describe('derivedTripFields — stored trip dates mirror the legs', () => {
       endDate: '2026-10-06',
       returnFlightAt: '2026-10-06T07:30',
     });
-    expect(derivedTripFields(stale, [city({ name: 'Vienna' })], true)).toEqual({
+    expect(
+      derivedTripFields(
+        stale,
+        [city({ name: 'Vienna' })],
+        [
+          tripDateSources(stale, [
+            city({ arrival: '2026-10-02T10:00', departure: '2026-10-06T07:30' }),
+          ]),
+        ],
+      ),
+    ).toEqual({
       startDate: '',
       endDate: '',
       returnFlightAt: '',
@@ -300,9 +311,8 @@ describe('derivedTripFields — stored trip dates mirror the legs', () => {
 
   it('starts on a lone arrival and leaves the end unknown until a departure says', () => {
     const legs = [city({ arrival: '2026-10-02T09:00' })];
-    expect(derivedTripFields(trip({ endDate: '2026-10-02' }), legs)).toEqual({
+    expect(derivedTripFields(trip(), legs)).toEqual({
       startDate: '2026-10-02',
-      endDate: '',
     });
     expect(tripDays(trip(), legs)).toBe(0);
   });
@@ -548,7 +558,11 @@ it('uses only an itinerary end to date that end and only a clock to time an aler
     tripDays(t, [last, first]),
   ]).toEqual(['2027-03-12', '', 0]);
   expect(
-    derivedTripFields({ ...t, returnFlightAt: first.departure! }, [last, first]),
+    derivedTripFields(
+      { ...t, returnFlightAt: first.departure! },
+      [last, first],
+      [tripDateSources(t, [first])],
+    ),
   ).toMatchObject({ returnFlightAt: '' });
   expect(tripShape(t, [last]).label).toBe('city break');
   expect(journeyRhythm([last])[0].part).toBe('hotel stay');

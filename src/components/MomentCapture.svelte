@@ -188,14 +188,18 @@
       };
       const addedPhotos = await preparePhotos(files, { tripId: trip.id, kind: 'stop', stopId, tz });
       let writtenId: string | undefined;
-      await db.transaction('rw', db.moments, db.photos, db.stops, db.cities, async () => {
-        if (savedId) await updateMoment(savedId, fields, original ?? undefined);
-        else writtenId = await addMoment({ tripId: trip.id, ...fields });
-        if (addedPhotos.length)
-          await db.photos.bulkAdd(
-            addedPhotos.map((p) => ({ ...p, momentId: savedId ?? writtenId! })),
-          );
-      });
+      await db.transaction(
+        'rw',
+        [db.trips, db.moments, db.photos, db.stops, db.cities, db.kv],
+        async () => {
+          if (savedId) await updateMoment(savedId, fields, original ?? undefined);
+          else writtenId = await addMoment({ tripId: trip.id, ...fields });
+          if (addedPhotos.length)
+            await db.photos.bulkAdd(
+              addedPhotos.map((p) => ({ ...p, momentId: savedId ?? writtenId! })),
+            );
+        },
+      );
       savedId = savedId ?? writtenId;
       files = [];
       dialogEl.close();

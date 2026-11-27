@@ -948,3 +948,26 @@ it('resolves the actual departure and ledger row from every booking entry point'
   expect(expenseForNeed([arrival], of(both, 'transfer-out:ver'))).toBeUndefined();
   expect(expenseForNeed([arrival], of(both, 'transfer-in:ver'))?.id).toBe('arr');
 });
+
+it('only empty skeleton rows wait for new payments across booking types', () => {
+  const legs = [leg(), leg({ id: 'c2', order: 1 })];
+  const needs = tripNeeds(trip(), legs, [], [stop({ bookAhead: 'Reserve ahead' })], NOW);
+  const bookable = needs.filter((need) => need.book);
+  expect(bookable.map((need) => need.kind)).toEqual(
+    expect.arrayContaining(['flight', 'transfer-uk', 'transfer', 'hotel', 'book']),
+  );
+  for (const need of bookable) {
+    const refund = expense({ need: need.key, amountGBP: -25 });
+    const zero = expense({ id: 'zero', need: need.key, amountGBP: 0 });
+    const waiting = expense({ id: 'waiting', need: need.key, amountGBP: 0, skeleton: true });
+    const target = tripNeeds(
+      trip(),
+      legs,
+      [refund, zero, waiting],
+      [stop({ bookAhead: 'Reserve ahead' })],
+      NOW,
+    ).find((item) => item.key === need.key)!;
+    expect(expenseForNeed([refund, zero], target)).toBeUndefined();
+    expect(expenseForNeed([refund, zero, waiting], target)?.id).toBe('waiting');
+  }
+});

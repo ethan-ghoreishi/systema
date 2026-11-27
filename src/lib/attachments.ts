@@ -1,4 +1,4 @@
-import { db, type Photo } from './db';
+import { db, requireTrip, requireSameTrip, type Photo } from './db';
 import {
   PhotoBatchError,
   deletePhotosWhere,
@@ -7,7 +7,7 @@ import {
   type PhotoTarget,
 } from './photos';
 import { photoFormat } from './photo-format';
-import { DOC_LINK, docLink, docLinkKey, type DocLink } from './sync';
+import { DOC_LINK, bookingTarget, docLink, docLinkKey, type DocLink } from './sync';
 
 /**
  * Tickets, receipts and screenshots: kept with the trip first, matched to what
@@ -97,14 +97,25 @@ export async function prepareDocuments(tripId: string, files: Blob[]): Promise<P
   return preparePhotos(files, documentTarget(tripId));
 }
 
-/** Write prepared documents and what they are for. Call inside a transaction on db.photos and db.kv. */
+/** Write prepared documents and their links inside the caller's transaction. */
 export async function putDocuments(docs: Photo[], targets: DocTarget[] = []): Promise<void> {
   if (!docs.length) return;
+  for (const tripId of new Set(docs.map((d) => d.tripId))) await requireTrip(tripId);
   await db.photos.bulkAdd(docs);
   for (const d of docs) for (const t of targets) await putLink(d, t);
 }
 
-const putLink = (doc: Pick<Photo, 'id' | 'tripId'>, t: DocTarget) => {
+const putLink = async (doc: Pick<Photo, 'id' | 'tripId'>, t: DocTarget) => {
+  const target = t.kind === 'need' ? bookingTarget(t.ref) : undefined;
+  const owned =
+    t.kind === 'expense'
+      ? await db.expenses.get(t.ref)
+      : target?.table === 'cities'
+        ? await db.cities.get(target.id)
+        : target
+          ? await db.stops.get(target.id)
+          : undefined;
+  requireSameTrip(doc.tripId, owned);
   const value: DocLink = { docId: doc.id, tripId: doc.tripId, ...t, at: Date.now() };
   return db.kv.put({ key: docLinkKey(value), value });
 };
@@ -135,10 +146,14 @@ export async function addDocuments(
         ...d,
         createdAt: now + n,
       }));
-      await db.transaction('rw', db.photos, db.kv, db.trips, async () => {
-        if (!(await db.trips.get(tripId))) throw new Error('This trip no longer exists.');
-        await putDocuments(docs, targets);
-      });
+      await db.transaction(
+        'rw',
+        [db.photos, db.kv, db.trips, db.expenses, db.cities, db.stops],
+        async () => {
+          await requireTrip(tripId);
+          await putDocuments(docs, targets);
+        },
+      );
       ids.push(docs[0].id);
     } catch (err) {
       throw new PhotoBatchError(ids, files.slice(n), err);
@@ -149,13 +164,9 @@ export async function addDocuments(
 
 /** Say what a stored document is for. The bytes are not copied. */
 export async function linkDocument(docId: string, target: DocTarget): Promise<void> {
-  await db.transaction('rw', db.photos, db.kv, db.expenses, async () => {
+  await db.transaction('rw', [db.photos, db.kv, db.expenses, db.cities, db.stops], async () => {
     const doc = await db.photos.get(docId);
     if (!doc) throw new Error('This document was deleted.');
-    // A payment of another trip: every copy of the data would refuse the link.
-    const expense = target.kind === 'expense' ? await db.expenses.get(target.ref) : undefined;
-    if (expense && expense.tripId !== doc.tripId)
-      throw new Error('That payment belongs to another trip.');
     await putLink(doc, target);
   });
 }
@@ -180,7 +191,7 @@ export async function unlinkDocument(docId: string, target: DocTarget): Promise<
 
 /** From one owner to another, with no moment in between when it has neither. */
 export async function moveDocument(docId: string, from: DocTarget, to: DocTarget): Promise<void> {
-  await db.transaction('rw', db.photos, db.kv, db.expenses, async () => {
+  await db.transaction('rw', [db.photos, db.kv, db.expenses, db.cities, db.stops], async () => {
     await linkDocument(docId, to);
     if (from.kind !== to.kind || from.ref !== to.ref) await unlinkDocument(docId, from);
   });

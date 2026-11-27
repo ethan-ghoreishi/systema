@@ -9,7 +9,7 @@
   import { connectivity } from '../lib/connectivity.svelte';
   import { nasBackup, type PhotoFailure } from '../lib/nas.svelte';
   import { backoffMs } from '../lib/nas-diagnostics';
-  import { OUTSTANDING_KEY, photoRef } from '../lib/photos';
+  import { OUTSTANDING_KEY, RECOVERY_COPY, photoRef } from '../lib/photos';
   import { tripDisplayName } from '../lib/trip-shape';
   import { liveQuery } from 'dexie';
   import {
@@ -121,7 +121,7 @@
     ) &&
     run('Updating…', async () =>
       (await nasBackup.giveUpPhoto(id)) === 'held'
-        ? `${photoRef(id)} arrived meanwhile, so it is kept.`
+        ? `A local copy of ${photoRef(id)} is held, so it is kept.`
         : `${photoRef(id)} is no longer looked for.`,
     );
 
@@ -131,23 +131,34 @@
   const outstandingQ = liveQuery(async () =>
     Object.values(((await db.kv.get(OUTSTANDING_KEY))?.value ?? {}) as Record<string, PhotoMeta>),
   );
+  const recoveredCopies = liveQuery(() =>
+    db.kv.where('key').startsWith(RECOVERY_COPY).primaryKeys(),
+  );
+  const heldPhotos = liveQuery(() => db.photos.toCollection().primaryKeys());
   const notHere = $derived.by(() => {
+    const held = new Set($heldPhotos ?? []);
     const said = nasBackup.missing?.items ?? [];
     const waiting = ($outstandingQ ?? []).filter((m) => !said.some((x) => x.id === m.id));
     return [
       ...said.map((m) => ({
         id: m.id,
         tripId: m.tripId,
-        why: m.damaged
-          ? "The NAS has a file for it, but not the original's bytes."
-          : 'The NAS has no file for it.',
+        canGiveUp: !m.unchecked && !held.has(m.id),
+        why: m.unchecked
+          ? 'The NAS could not confirm this file. Check again later.'
+          : m.damaged
+            ? "The NAS has a file for it, but not the original's bytes."
+            : 'The NAS has no file for it.',
       })),
       ...waiting.map((m) => ({
         id: m.id,
         tripId: m.tripId,
-        why: nasBackup.configured
-          ? 'Not on this device yet; every sync looks for it.'
-          : 'Not on this device: a backup file that holds it can bring it back.',
+        canGiveUp: !held.has(m.id),
+        why: held.has(m.id)
+          ? 'The local copy is kept. A verified original is still needed.'
+          : nasBackup.configured
+            ? 'Not on this device yet; every sync looks for it.'
+            : 'Not on this device: a backup file that holds it can bring it back.',
       })),
     ];
   });
@@ -261,6 +272,7 @@
     r.photos +
     r.links +
     r.strongerIdentities +
+    r.decisions +
     r.filled;
   const describe = (r: ImportResult, preview: boolean) =>
     changes(r) === 0
@@ -300,7 +312,12 @@
       const got = metas.length
         ? await nasBackup.restorePhotos(metas)
         : { fetched: 0, unproven: 0, missing: [] };
-      return `${describe(r, false)}${got.fetched ? ` ${got.fetched} photo(s) fetched from the NAS.` : ''}${got.unproven ? ` ${got.unproven} photo(s) fetched from the NAS without a verified digest.` : ''}${got.missing.length ? ` ${got.missing.length} photo(s) this backup lists are not on the NAS — listed under Backup.` : ''}${got.stopped ? ` Fetching its photos from the NAS stopped (${got.stopped}). What arrived is kept; the rest are remembered, and come down on the next sync.` : ''}`;
+      const missing =
+        nasBackup.missing?.items.filter((item) => got.missing.some((m) => m.id === item.id)) ?? [];
+      const damaged = missing.filter((m) => m.damaged).length;
+      const unchecked = missing.filter((m) => m.unchecked).length;
+      const absent = missing.length - damaged - unchecked;
+      return `${describe(r, false)}${got.fetched ? ` ${got.fetched} photo(s) fetched from the NAS.` : ''}${got.unproven ? ` ${got.unproven} photo(s) fetched from the NAS without a verified digest.` : ''}${absent ? ` ${absent} photo(s) this backup lists are absent from the NAS.` : ''}${damaged ? ` ${damaged} photo(s) on the NAS do not match the recorded originals.` : ''}${unchecked ? ` ${unchecked} photo(s) could not be verified and are still awaiting recovery.` : ''}${got.stopped ? ` Fetching its photos from the NAS stopped (${got.stopped}). What arrived is kept; the rest are remembered, and come down on the next sync.` : ''}`;
     });
 
   async function onImportFile(e: Event): Promise<void> {
@@ -377,6 +394,24 @@
           below.
         </p>
       {/if}
+      {#if $recoveredCopies?.length}
+        <details>
+          <summary>Previous copies kept after photo recovery</summary>
+          {#each $recoveredCopies as key (key)}
+            <button
+              class="btn btn--ghost btn--sm"
+              onclick={async () => {
+                const saved = await db.kv.get(key);
+                if (saved?.value instanceof Blob)
+                  downloadBlob(
+                    `previous-${photoRef(key.slice(RECOVERY_COPY.length))}.bin`,
+                    saved.value,
+                  );
+              }}>Save previous copy of {photoRef(key.slice(RECOVERY_COPY.length))}</button
+            >
+          {/each}
+        </details>
+      {/if}
       {#if notHere.length}
         <details class="backup-list">
           <summary>
@@ -385,18 +420,20 @@
           </summary>
           <p class="hint">
             {nasBackup.missing ? `Last looked for ${when(nasBackup.missing.at)}. ` : ''}They stay
-            listed, in every sync and every backup file, until they arrive or you stop looking. Open
-            systema on the device that took them and sync, or restore them from a backup file.
+            listed until recovered or deliberately given up. If you still have the device that took
+            them, check it. A backup file with the originals can also bring them back.
           </p>
           {#each notHere as m (m.id)}
             <div class="backup-item">
               <span class="backup-item-head">{photoRef(m.id)} · {tripName(m.tripId)}</span>
               <span class="hint">{m.why}</span>
-              <button
-                class="btn btn--ghost btn--sm"
-                disabled={busy || nasBackup.running}
-                onclick={() => giveUp(m.id)}>Stop looking for {photoRef(m.id)}</button
-              >
+              {#if m.canGiveUp}
+                <button
+                  class="btn btn--ghost btn--sm"
+                  disabled={busy || nasBackup.running}
+                  onclick={() => giveUp(m.id)}>Stop looking for {photoRef(m.id)}</button
+                >
+              {/if}
             </div>
           {/each}
         </details>

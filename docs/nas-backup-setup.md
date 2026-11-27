@@ -469,3 +469,9 @@ _Restore from a backup file_ — the trip's photos come back from the NAS too.
   every device on the tailnet. Keys, certificates and `.bak` copies of a
   receiver (which would hand over `$TOKEN` as plain text) have no business
   there.
+
+
+An unanswered photo check is shown separately from an absent or damaged file.
+If the device holds bytes that do not match a newly recorded digest, Sync keeps
+them and waits for a verified original. After recovery, the previous copy can be
+downloaded from Backup on that device.

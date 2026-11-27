@@ -85,6 +85,7 @@ export function isLocalKey(key: string): boolean {
 
 export const TOMBSTONE = 'deleted-photo:';
 export const CONFLICT = 'conflict:';
+export const RESOLVED_CONFLICT = 'resolved-conflict:';
 /**
  * One document serving one booking or one payment (see attachments.ts). A kv
  * row per link, so links made and undone on two devices are separate records
@@ -106,6 +107,19 @@ export interface DocLink {
    * it off is a statement of its own, the way linking one is.
    */
   off?: true;
+}
+
+export function bookingTarget(ref?: string): { table: 'cities' | 'stops'; id: string } | undefined {
+  const match = /^(flight|hotel|transfer|transfer-in|transfer-out|book|plan|checkin):(.+)$/.exec(
+    ref ?? '',
+  );
+  if (
+    !match ||
+    (['inbound', 'outbound'].includes(match[2]) &&
+      (match[1] === 'flight' || match[1] === 'checkin'))
+  )
+    return undefined;
+  return { table: match[1] === 'book' ? 'stops' : 'cities', id: match[2] };
 }
 
 export const docLinkKey = (l: Pick<DocLink, 'docId' | 'kind' | 'ref'>) =>
@@ -423,7 +437,13 @@ export function mergeRecords(
     )
       dead.delete(l.docId);
   }
+  const resolutions = new Set(
+    merged.kv
+      .filter((r) => r.key.startsWith(RESOLVED_CONFLICT))
+      .map((r) => r.key.slice(RESOLVED_CONFLICT.length)),
+  );
   merged.kv = merged.kv.filter((r) => {
+    if (r.key.startsWith(CONFLICT) && resolutions.has(r.key.slice(CONFLICT.length))) return false;
     const link = docLink(r);
     return link
       ? !dead.has(link.docId)
@@ -432,6 +452,7 @@ export function mergeRecords(
   const photos = new Map((remote?.photosMeta ?? []).map((p) => [p.id, p]));
   for (const p of local.photosMeta) photos.set(p.id, originalIdentity(p, photos.get(p.id)));
   merged.photosMeta = [...photos.values()].filter((p) => !dead.has(p.id));
+  alignMomentPhotos(merged);
 
   // A record may outlive its trip (added on one device while the trip was
   // deleted on another). Keep the trip rather than orphan the new data.
@@ -460,6 +481,14 @@ export function mergeRecords(
  * has and `a` lacks don't count: photos are union-only, so lacking one is
  * never something to push (it may just be unfetchable from the NAS).
  */
+export function alignMomentPhotos(records: Pick<SyncRecords, 'moments' | 'photosMeta'>): void {
+  const moments = new Map(records.moments?.map((m) => [m.id, m]));
+  records.photosMeta = records.photosMeta.map((photo) => {
+    const moment = photo.momentId ? moments.get(photo.momentId) : undefined;
+    return moment && moment.tripId === photo.tripId ? { ...photo, stopId: moment.stopId } : photo;
+  });
+}
+
 export function countDifferences(a: SyncRecords, b: SyncRecords | null, toSend = false): number {
   let n = 0;
   for (const table of [...SYNC_TABLES, 'photosMeta'] as const) {

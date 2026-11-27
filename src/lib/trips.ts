@@ -1,8 +1,8 @@
-import { db, type City, type DepartPlan, type OutboundPlan, type Trip } from './db';
+import { db, requireTrip, type City, type DepartPlan, type OutboundPlan, type Trip } from './db';
 import { presetByKey } from './presets';
 import { newId } from './ids';
 import { seedSkeleton } from './expenses';
-import { deletePhotosWhere } from './photos';
+import { deletePhotosWhere, outstandingPhotos } from './photos';
 import { tripDocLinks } from './attachments';
 import { anchorHomeTicket } from './needs';
 import { legExit } from './readiness';
@@ -10,8 +10,7 @@ import { safeLink, type LinkFacts } from './options';
 import { docLinkKey, same } from './sync';
 import {
   derivedTripFields,
-  hasLegDates,
-  hasTripDates,
+  tripDateSources,
   legOrderProblem,
   scenarioPattern,
   type StopoverScenario,
@@ -48,9 +47,10 @@ export async function createTrip(key: string): Promise<string> {
     updatedAt: now,
   };
 
-  await db.trips.add(trip);
-  // Pre-seed this trip's skeleton expense rows so only the variable items remain.
-  await seedSkeleton(trip);
+  await db.transaction('rw', db.trips, db.expenses, async () => {
+    await db.trips.add(trip);
+    await seedSkeleton(trip);
+  });
   return id;
 }
 
@@ -102,11 +102,20 @@ export async function startTrip(key: string, start: TripStart): Promise<string> 
 }
 
 export async function updateTrip(id: string, patch: Partial<Trip>): Promise<void> {
-  await db.transaction('rw', db.trips, db.cities, async () => {
+  const cover = patch.coverPhotoId;
+  const tables = cover ? [db.trips, db.cities, db.photos, db.kv] : [db.trips, db.cities];
+  await db.transaction('rw', tables, async () => {
+    if (cover) {
+      const photo = (await db.photos.get(cover)) ?? (await outstandingPhotos())[cover];
+      if (photo && photo.tripId !== id) throw new Error('That cover belongs to another trip.');
+    }
     const before = await db.trips.get(id);
+    const dates =
+      before && ('outbound' in patch || 'homeward' in patch)
+        ? await storedTripDateSources(before.id)
+        : [];
     await db.trips.update(id, { ...patch, updatedAt: Date.now() });
-    if (before && ('outbound' in patch || 'homeward' in patch))
-      await recomputeTripDerived(id, hasTripDates(before, []));
+    if (dates.length) await recomputeTripDerived(id, dates);
   });
 }
 
@@ -137,25 +146,23 @@ export async function addCity(
 ): Promise<string> {
   const id = newId();
   await db.transaction('rw', db.cities, db.expenses, db.trips, async () => {
+    await requireTrip(tripId);
+    const dates = await storedTripDateSources(tripId);
     const legs = await db.cities.where('tripId').equals(tripId).toArray();
     // A leg after the last one changes which flight is the flight home.
     await anchorHomeTicket(tripId, legs);
     await db.cities.add({
-      id,
-      tripId,
       name,
       currency,
       order: legs.length,
       sleep: 'none',
       ...extra,
+      id,
+      tripId,
     });
+    await recomputeTripDerived(tripId, dates);
   });
-  await recomputeTripDerived(tripId);
   return id;
-}
-
-async function legsHaveDates(tripId: string): Promise<boolean> {
-  return hasLegDates(await db.cities.where('tripId').equals(tripId).toArray());
 }
 
 /** A save refused because the result wouldn't make sense; `message` says how to repair it. */
@@ -171,17 +178,17 @@ export async function updateCity(id: string, patch: Partial<City>): Promise<void
   // Check and write in one transaction: two edits in flight (an arrival and a
   // departure changed in quick succession) are serialised, so the second is
   // checked against the first instead of both passing on the old leg.
-  const { city, hadDates } = await db.transaction('rw', db.cities, async () => {
+  await db.transaction('rw', db.trips, db.cities, async () => {
     const city = await db.cities.get(id);
     if (city) {
       const problem = legOrderProblem({ ...city, ...patch });
       if (problem) throw new LegError(problem);
     }
-    const hadDates = city ? await legsHaveDates(city.tripId) : false;
-    await db.cities.update(id, patch);
-    return { city, hadDates };
+    if (!city) return;
+    const dates = await storedTripDateSources(city.tripId);
+    await db.cities.update(id, { ...patch, tripId: city.tripId });
+    await recomputeTripDerived(city.tripId, dates);
   });
-  if (city) await recomputeTripDerived(city.tripId, hadDates);
 }
 
 /**
@@ -257,7 +264,6 @@ export async function saveDeparture(
     );
     await updateCity(key, { departure, exit });
   });
-  await recomputeTripDerived(tripId);
 }
 
 /**
@@ -276,6 +282,8 @@ export async function applyStopoverScenario(
   const [first, second] =
     pattern.order === 'stopover-first' ? [stopover, destination] : [destination, stopover];
   await db.transaction('rw', db.cities, db.trips, db.expenses, async () => {
+    await requireTrip(tripId);
+    const dates = await storedTripDateSources(tripId);
     const legs = await db.cities.where('tripId').equals(tripId).sortBy('order');
     await anchorHomeTicket(tripId, legs);
     const find = (name: string) =>
@@ -299,8 +307,8 @@ export async function applyStopoverScenario(
     await db.cities.bulkPut(rows);
     await Promise.all(others.map((c, i) => db.cities.update(c.id, { order: 2 + i })));
     await db.trips.update(tripId, { preset: 'two-city' });
+    await recomputeTripDerived(tripId, dates);
   });
-  await recomputeTripDerived(tripId);
 }
 
 /** How many of a trip's records point at one leg (for the delete confirmation). */
@@ -329,11 +337,12 @@ export async function cityReferences(
  * this leg, not the one it came from.
  */
 export async function deleteCity(id: string): Promise<void> {
-  const city = await db.cities.get(id);
-  const hadDates = city ? await legsHaveDates(city.tripId) : false;
-  const tz = city?.tz;
-  const legName = city?.name.trim() || undefined;
   await db.transaction('rw', [db.cities, db.stops, db.expenses, db.moments, db.trips], async () => {
+    const city = await db.cities.get(id);
+    if (!city) return;
+    const dates = await storedTripDateSources(city.tripId);
+    const tz = city.tz;
+    const legName = city.name.trim() || undefined;
     // Deleting the last leg makes another one the leg home: what was said
     // about the ticket out of this one stays with it, and goes with it.
     if (city)
@@ -359,39 +368,48 @@ export async function deleteCity(id: string): Promise<void> {
         if (legName) m.legName = legName;
       });
     await db.cities.delete(id);
+    await recomputeTripDerived(city.tripId, dates);
   });
-  if (city) await recomputeTripDerived(city.tripId, hadDates);
 }
 
 /** Reorder a trip's legs so `id` moves by `delta` (-1 up, +1 down). */
 export async function moveCity(id: string, delta: number): Promise<void> {
-  const city = await db.cities.get(id);
-  if (!city) return;
-  const legs = await db.cities.where('tripId').equals(city.tripId).sortBy('order');
-  const i = legs.findIndex((c) => c.id === id);
-  const j = i + delta;
-  if (i < 0 || j < 0 || j >= legs.length) return;
   await db.transaction('rw', db.cities, db.expenses, db.trips, async () => {
+    const city = await db.cities.get(id);
+    if (!city) return;
+    const legs = await db.cities.where('tripId').equals(city.tripId).sortBy('order');
+    const i = legs.findIndex((c) => c.id === id);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= legs.length) return;
+    const dates = await storedTripDateSources(city.tripId);
     await anchorHomeTicket(city.tripId, legs);
     [legs[i], legs[j]] = [legs[j], legs[i]];
     await Promise.all(legs.map((c, idx) => db.cities.update(c.id, { order: idx })));
+    await recomputeTripDerived(city.tripId, dates);
   });
-  await recomputeTripDerived(city.tripId);
 }
 
 /**
  * Keep the trip's stored startDate / endDate / returnFlightAt / accommodation in
  * step with its legs, so the rest of the app (countdown, exports, backups,
  * sorting) reads consistent values without every screen re-deriving them.
- * `hadLegDates`: whether the legs carried dates before this edit — if the edit
- * removed the last one, the stale derived dates are cleared.
  */
-export async function recomputeTripDerived(tripId: string, hadLegDates = false): Promise<void> {
+export async function storedTripDateSources(tripId: string) {
+  const trip = await db.trips.get(tripId);
+  return trip
+    ? [tripDateSources(trip, await db.cities.where('tripId').equals(tripId).toArray())]
+    : [];
+}
+
+export async function recomputeTripDerived(
+  tripId: string,
+  before: ReturnType<typeof tripDateSources>[] = [],
+): Promise<void> {
   const [trip, cities] = await Promise.all([
     db.trips.get(tripId),
     db.cities.where('tripId').equals(tripId).sortBy('order'),
   ]);
   if (!trip) return;
-  const patch = derivedTripFields(trip, cities, hadLegDates);
+  const patch = derivedTripFields(trip, cities, before);
   if (Object.keys(patch).length) await db.trips.update(tripId, { ...patch, updatedAt: Date.now() });
 }

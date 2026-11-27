@@ -294,3 +294,9 @@ old backup to resolve it.
 If anything fails, note the device, Safari or installed mode, Settings Version,
 step number and exact message. For the clipped navigation fault, take a
 screenshot before closing the app, including whether the keyboard was just open.
+
+
+For independent review, save the results of both production Chromium tests from
+`npm run test:pwa` alongside the full Prismatica Check. Record the commit before
+and after the PWA run so a reviewer can match the two-build update and cold
+offline tests to the reviewed patch.

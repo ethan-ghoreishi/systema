@@ -1582,3 +1582,89 @@ test('preview, restore and sync refuse a newly resolved cross-trip expense in bo
     expect(nas.latest()).toEqual(backup);
   }
 });
+
+test('conflict choices clear only derived dates and preserve historical endpoints', async ({
+  makeContext,
+}) => {
+  const page = await device(makeContext, new FakeNas());
+  const { trip } = await seedTrip(page);
+  const dates = await app(
+    page,
+    async (m, id) => {
+      const { useOtherVersion } = await import(
+        /* @vite-ignore */ '/src/lib/conflicts.ts' as string
+      );
+      await m.updateTrip(id, { endDate: '2027-03-17', returnFlightAt: '2027-03-17T19:30' });
+      const outbound = { day: '2027-03-12' };
+      await m.updateTrip(id, { outbound });
+      const get = async () => {
+        const { startDate, endDate, returnFlightAt } = await m.db.trips.get(id);
+        return [startDate, endDate, returnFlightAt];
+      };
+      const afterAdd = await get();
+      const conflict = {
+        key: 'conflict:out',
+        table: 'trips',
+        recordId: id,
+        tripId: id,
+        fields: { outbound: { kept: outbound } },
+        at: 1,
+        whole: true,
+      };
+      await m.db.kv.put({ key: conflict.key, value: conflict });
+      await useOtherVersion(conflict as any);
+      return [afterAdd, await get()];
+    },
+    trip,
+  );
+  expect(dates).toEqual([
+    ['2027-03-12', '2027-03-17', '2027-03-17T19:30'],
+    ['', '2027-03-17', '2027-03-17T19:30'],
+  ]);
+});
+
+test('stale captures and resolved cross-trip references cannot commit', async ({ makeContext }) => {
+  const page = await device(makeContext, new FakeNas());
+  const result = await app(page, async (m) => {
+    const a = await m.createTrip('custom');
+    const b = await m.createTrip('custom');
+    const leg = await m.addCity(b, 'Oslo', 'NOK');
+    const cover = await m.addPhoto(new Blob(['image']), { kind: 'cover', tripId: b });
+    const doc = await m.addPhoto(new Blob(['ticket']), { kind: 'receipt', tripId: a });
+    const snapshot = await m.buildDataBackup();
+    const edited = structuredClone(snapshot);
+    edited.trips = [{ ...edited.trips.find((t: any) => t.id === a), coverPhotoId: cover }];
+    edited.cities = [];
+    edited.photosMeta = [];
+    const refusal = async (op: Promise<unknown>) =>
+      op.then(
+        () => '',
+        (err: Error) => err.message,
+      );
+    const references = [
+      await refusal(m.updateTrip(a, { coverPhotoId: cover })),
+      await refusal(m.linkDocument(doc, { kind: 'need', ref: 'hotel:' + leg })),
+      await refusal(m.importBackup(edited, new Map(), { dryRun: true, fillEmpty: true })),
+      await refusal(m.importBackup(edited, new Map(), { fillEmpty: true })),
+    ];
+    await m.deleteTrip(a);
+    const stale = await Promise.all(
+      [
+        m.addCity(a, 'Faro', 'EUR'),
+        m.addStop(a, 'Harbour'),
+        m.addMoment({ tripId: a, cityId: null, title: 'An old draft' }),
+        m.addPhoto(new Blob(['image']), { kind: 'cover', tripId: a }),
+        m.addExpense(a, {}),
+      ].map(refusal),
+    );
+    const count = await Promise.all(
+      [m.db.cities, m.db.stops, m.db.moments, m.db.photos, m.db.expenses].map((table) =>
+        table.where('tripId').equals(a).count(),
+      ),
+    );
+    return { references, stale, count };
+  });
+  expect(result.references).toEqual(Array(4).fill(expect.stringContaining('another trip')));
+  expect(result.stale).toEqual(Array(5).fill(expect.stringContaining('trip no longer exists')));
+  expect(result.count).toEqual([0, 0, 0, 0, 0]);
+});

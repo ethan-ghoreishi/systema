@@ -1,5 +1,14 @@
 import type { Backup } from './export';
-import { DOC_LINK, docLink, type SyncRecords } from './sync';
+import {
+  CONFLICT,
+  RESOLVED_CONFLICT,
+  TOMBSTONE,
+  SYNC_TABLES,
+  DOC_LINK,
+  bookingTarget,
+  docLink,
+  type SyncRecords,
+} from './sync';
 import { isIsoDay } from './tz';
 
 /**
@@ -242,7 +251,20 @@ export function validateBackup(value: unknown): asserts value is Backup {
     'key',
     (r) =>
       'value' in r &&
-      (!r.key.startsWith(DOC_LINK) || docLink(r as { key: string; value: unknown }) !== null),
+      (!r.key.startsWith(DOC_LINK) || docLink(r as { key: string; value: unknown }) !== null) &&
+      (![TOMBSTONE, RESOLVED_CONFLICT].some((prefix) => r.key.startsWith(prefix)) ||
+        Number.isFinite(r.value)) &&
+      (!r.key.startsWith(CONFLICT) ||
+        r.value === null ||
+        (object(r.value) &&
+          SYNC_TABLES.includes(r.value.table) &&
+          strings(r.value, 'recordId label keptDevice otherDevice') &&
+          numbers(r.value, 'at') &&
+          object(r.value.fields) &&
+          Object.entries(r.value.fields).every(
+            ([field, choice]) =>
+              !['__proto__', 'constructor', 'prototype'].includes(field) && object(choice),
+          ))),
   );
   const photoMeta = (r: Record<string, any>) =>
     strings(r, 'id tripId kind') &&
@@ -327,7 +349,28 @@ export function validateTripOwnership(sets: SyncRecords[], sources = sets): void
   ) => {
     if (id && map.has(id) && map.get(id) !== trip) invalid(label);
   };
+  const booking = (ref: string | undefined, trip: string, label: string) => {
+    const target = bookingTarget(ref);
+    if (target) check(target.table === 'cities' ? cities : stops, target.id, trip, label);
+  };
   for (const s of sets) {
+    for (const trip of s.trips) {
+      check(photos, trip.coverPhotoId, trip.id, 'trip cover');
+      for (const plan of [trip.outbound, trip.homeward]) {
+        booking(plan?.coveredBy, trip.id, 'transfer coverage');
+        booking(plan?.ticketBy, trip.id, 'ticket coverage');
+      }
+    }
+    for (const city of s.cities) {
+      for (const plan of [city.entry, city.exit]) {
+        booking(plan?.coveredBy, city.tripId, 'transfer coverage');
+        booking(plan?.ticketBy, city.tripId, 'ticket coverage');
+      }
+    }
+    for (const expense of s.expenses) {
+      booking(expense.need, expense.tripId, 'payment booking');
+      check(cities, expense.needLeg, expense.tripId, 'payment departure');
+    }
     for (const row of [...s.stops, ...s.expenses, ...(s.moments ?? [])])
       check(cities, row.cityId, row.tripId, row.id);
     for (const m of s.moments ?? []) check(stops, m.stopId, m.tripId, `moment ${m.id}`);
@@ -342,6 +385,7 @@ export function validateTripOwnership(sets: SyncRecords[], sources = sets): void
         check(photos, link.docId, link.tripId, `document ${link.docId}`);
         if (link.kind === 'expense')
           check(expenses, link.ref, link.tripId, `document ${link.docId}`);
+        else booking(link.ref, link.tripId, `document ${link.docId}`);
       }
     }
   }

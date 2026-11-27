@@ -794,3 +794,32 @@ describe('documents and what they are for', () => {
       expect(docLink({ key: good.key, value })).toBeNull();
   });
 });
+
+it('follows the merged Moment in either device order while retaining the original identity', () => {
+  const original = {
+    ...photo('p1'),
+    kind: 'stop' as const,
+    momentId: 'm1',
+    stopId: 'a',
+    bytes: 4,
+    sha256: 'digest',
+  };
+  const before = recs({
+    trips: [trip()],
+    moments: [moment({ stopId: 'a' })],
+    photosMeta: [original],
+  });
+  const moved = recs({
+    ...before,
+    moments: [moment({ stopId: 'b' })],
+    photosMeta: [{ ...original, stopId: 'b', sha256: undefined }],
+  });
+  for (const [local, remote] of [
+    [before, moved],
+    [moved, before],
+  ]) {
+    expect(mergeRecords(before, local, remote, true).merged.photosMeta).toEqual([
+      { ...original, stopId: 'b' },
+    ]);
+  }
+});

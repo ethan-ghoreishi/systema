@@ -1279,3 +1279,56 @@ test('editing a Finder note preserves its source row and respects concurrent far
     }
   }
 });
+
+test('ambiguous Finder cities keep each country and a rebased edit cannot reverse the dates', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const result = await page.evaluate(
+    async (csv) => {
+      const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+      const { parseFinderCsv } = await import(/* @vite-ignore */ '/src/lib/options.ts');
+      const { addFinderRows, createOpportunity, putOption } = await import(
+        /* @vite-ignore */ '/src/lib/opportunities.ts'
+      );
+      const [first, second] = parseFinderCsv(csv).rows;
+      await createOpportunity('Valencia');
+      const chosen = [
+        { ...first, city: 'Valencia', country: 'Spain' },
+        { ...second, city: 'Valencia', country: 'Venezuela' },
+      ];
+      const added = await addFinderRows(chosen);
+      const refreshed = await addFinderRows([...chosen].reverse());
+      const spain = (await db.opportunities.toArray()).find((o) => o.country === 'Spain');
+      const original = { ...spain.options[0], outDate: '2027-03-12', backDate: '2027-03-16' };
+      await putOption(spain.id, original);
+      await putOption(spain.id, { ...original, outDate: '2027-03-15' }, original);
+      const error = await putOption(
+        spain.id,
+        { ...original, backDate: '2027-03-13' },
+        original,
+      ).then(
+        () => '',
+        (err: Error) => err.message,
+      );
+      const trips = await db.opportunities.toArray();
+      return {
+        added,
+        refreshed,
+        error,
+        destinations: trips.map((o) => [o.country ?? '', o.options.length]).sort(),
+        dates: trips.find((o) => o.id === spain.id).options.map((o) => [o.outDate, o.backDate]),
+      };
+    },
+    HEAD + '\n' + ROWS,
+  );
+  expect(result.added).toEqual({ opportunities: 2, added: 2, refreshed: 0 });
+  expect(result.refreshed).toEqual({ opportunities: 0, added: 0, refreshed: 2 });
+  expect(result.destinations).toEqual([
+    ['', 0],
+    ['Spain', 1],
+    ['Venezuela', 1],
+  ]);
+  expect(result.error).toContain('return is dated before');
+  expect(result.dates).toEqual([['2027-03-15', '2027-03-16']]);
+});

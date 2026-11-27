@@ -541,3 +541,31 @@ describe('what a transfer in a city has really cost', () => {
     expect(destTransferByCity(trips, cities, [], [])).toEqual({});
   });
 });
+
+it('uses booked coverage independently of supplier wording and attributes legacy returns', () => {
+  const there = trip({
+    id: 'both',
+    partySize: 2,
+    outbound: { hub: 'STN' },
+    homeward: { hub: 'STN', coveredBy: 'transfer-uk:out' },
+  });
+  const different = trip({
+    id: 'different',
+    partySize: 2,
+    outbound: { hub: 'LTN' },
+    homeward: { hub: 'LGW' },
+  });
+  const transfer = (tripId: string, description: string, amountGBP: number, need?: string) =>
+    exp({ tripId, description, amountGBP, subcategory: 'Airport Transfer (UK)', need });
+  const facts = ukTransferByAirport(
+    [there, different],
+    [
+      transfer(there.id, 'National Express', 24, 'transfer-uk:out'),
+      transfer(different.id, 'Airport transfer (UK) — return', 28),
+      transfer(different.id, 'Airport transfer (UK) (Return)', 80),
+    ],
+  );
+  expect(facts.STN?.perPerson).toBe(6);
+  expect(facts.LGW?.perPerson).toBe(14);
+  expect(facts.LTN).toBeUndefined();
+});

@@ -15,6 +15,7 @@ import { scenarioPattern, type StopoverScenario } from './trip-shape';
 import { isIsoDay, suggestTz, HOME_TZ } from './tz';
 import {
   accommodationUndecided,
+  blockers,
   invalidateOptionEstimates,
   partyOf,
   safeLink,
@@ -66,18 +67,23 @@ export async function putOption(
     const options = [...opp.options];
     const i = options.findIndex((o) => o.id === option.id);
     if (opened && i < 0) throw new Error('This option was removed since you opened it.');
-    if (i < 0) options.push(option);
-    else
-      options[i] = invalidateOptionEstimates(
-        opened
-          ? rebaseEdit(opened, option, options[i], [
-              ['outFarePP', 'outFareCcy', 'outFareLocal'],
-              ['backFarePP', 'backFareCcy', 'backFareLocal'],
-              ['overnight', 'paidNights'],
-            ])
-          : option,
-        options[i],
-      );
+    const next =
+      i < 0
+        ? option
+        : invalidateOptionEstimates(
+            opened
+              ? rebaseEdit(opened, option, options[i], [
+                  ['outFarePP', 'outFareCcy', 'outFareLocal'],
+                  ['backFarePP', 'backFareCcy', 'backFareLocal'],
+                  ['overnight', 'paidNights'],
+                ])
+              : option,
+            options[i],
+          );
+    const problems = blockers(next);
+    if (problems.length) throw new Error(problems.join(' '));
+    if (i < 0) options.push(next);
+    else options[i] = next;
     await db.opportunities.update(opp.id, { options });
   });
 }
@@ -102,20 +108,25 @@ export async function deleteOpportunity(id: string): Promise<void> {
   await db.opportunities.delete(id);
 }
 
-/**
- * Which destination a row belongs to. The country counts: Valencia in Spain
- * and Valencia in Venezuela are not one place, and nor are the two Tripolis.
- * A destination filed before countries were kept (or a row that names none)
- * still matches on the city alone — otherwise the next import would duplicate
- * every destination already here.
- */
-function sameDestination(
-  a: { city: string; country?: string },
-  b: { city: string; country?: string },
-): boolean {
-  if (a.city.trim().toLowerCase() !== b.city.trim().toLowerCase()) return false;
-  const [ca, cb] = [a.country?.trim().toLowerCase(), b.country?.trim().toLowerCase()];
-  return !ca || !cb || ca === cb;
+const destinationName = (value?: string) => value?.trim().toLowerCase() ?? '';
+
+function destinationFor(
+  opps: Opportunity[],
+  row: ParsedRow,
+  context: ParsedRow[],
+): Opportunity | undefined {
+  const city = destinationName(row.city);
+  const candidates = opps.filter((o) => destinationName(o.city) === city);
+  const country = destinationName(row.country);
+  const exact = candidates.find((o) => destinationName(o.country) === country);
+  if (exact) return exact;
+  const countries = new Set(
+    [...candidates, ...context.filter((r) => destinationName(r.city) === city)]
+      .map((r) => destinationName(r.country))
+      .filter(Boolean),
+  );
+  if (countries.size !== 1) return undefined;
+  return country ? candidates.find((o) => !destinationName(o.country)) : candidates[0];
 }
 
 /** Two options describe the same trip when their dates and airports match. */
@@ -131,10 +142,12 @@ function sameConfiguration(a: TripOption, b: TripOption): boolean {
 }
 
 /** The option already here that a search's row is a newer look at, if there is one. */
-export function listedOption(opps: Opportunity[], row: ParsedRow): TripOption | undefined {
-  return opps
-    .find((o) => sameDestination(o, row))
-    ?.options.find((o) => sameConfiguration(o, row.option));
+export function listedOption(
+  opps: Opportunity[],
+  row: ParsedRow,
+  context = [row],
+): TripOption | undefined {
+  return destinationFor(opps, row, context)?.options.find((o) => sameConfiguration(o, row.option));
 }
 
 export interface AddResult {
@@ -160,7 +173,7 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
   await db.transaction('rw', db.opportunities, async () => {
     const existing = await db.opportunities.toArray();
     for (const group of byCity.values()) {
-      let opp = existing.find((o) => sameDestination(o, group[0]));
+      let opp = destinationFor(existing, group[0], rows);
       if (!opp) {
         opp = {
           id: newId(),
@@ -184,7 +197,9 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
           result.refreshed += 1;
         }
       }
-      await db.opportunities.put({ ...opp, options, updatedAt: Date.now() });
+      opp.options = options;
+      if (!opp.country && group[0].country?.trim()) opp.country = group[0].country.trim();
+      await db.opportunities.put({ ...opp, updatedAt: Date.now() });
     }
   });
   return result;

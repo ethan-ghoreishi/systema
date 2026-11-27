@@ -190,6 +190,9 @@ export function isPayment(e: Expense): boolean {
   return !e.skeleton && (e.amountGBP > 0 || (!!e.fxPending && e.amountLocal > 0));
 }
 
+export const isWaitingExpense = (e: Expense): boolean =>
+  !!e.skeleton && e.amountGBP === 0 && e.amountLocal === 0 && !e.fxPending;
+
 const isHomePayment = (e: Expense) =>
   e.need === 'flight:inbound' ||
   (e.need == null &&
@@ -245,7 +248,7 @@ function waitingTicketRow(
   return expenses.find(
     (e) =>
       e.need != null &&
-      !isPayment(e) &&
+      isWaitingExpense(e) &&
       (t.departureKey && t.departureKey !== 'outbound'
         ? forDeparture(e, t.departureKey, legs)
         : e.need === t.key),
@@ -939,13 +942,13 @@ export function expenseForNeed(expenses: Expense[], need: Need): Expense | undef
     // A ticket's payment is the one for that flight. Another flight's, stamped
     // with the same place in the trip, must never be opened and overwritten.
     expenses.find((e) => e.id === need.paymentId) ??
-    expenses.find((e) => e.id === need.waitingId) ??
+    expenses.find((e) => e.id === need.waitingId && isWaitingExpense(e)) ??
     (need.kind !== 'flight'
-      ? expenses.find((e) => !isPayment(e) && needForRow([need], e))
+      ? expenses.find((e) => isWaitingExpense(e) && needForRow([need], e))
       : undefined) ??
     expenses.find(
       (e) =>
-        e.skeleton &&
+        isWaitingExpense(e) &&
         e.need == null &&
         e.category === spec.category &&
         e.subcategory === spec.subcategory &&

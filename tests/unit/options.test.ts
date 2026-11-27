@@ -1135,12 +1135,12 @@ it('ranks complete quoted fares independently of accommodation and transfers', (
     });
   const pending = { fxPending: true, amountGBP: 0, amountLocal: 30, currency: 'EUR' };
   const ukFacts = ukTransferByAirport(
-    [trip('t1'), trip('t2', { partySize: 1 })],
+    [trip('t1'), trip('t2', { partySize: 1, homeward: { hub: 'STN' } })],
     [
       uk('t1'), // £10 each to Stansted
-      uk('t1', {
+      uk('t2', {
         description: 'Airport transfer (UK) (Return)',
-        amountGBP: 48,
+        amountGBP: 24,
         date: '2026-09-09',
       }), // £12 each way
       uk('t1', {
