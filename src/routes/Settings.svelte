@@ -137,6 +137,7 @@
   const heldPhotos = liveQuery(() => db.photos.toCollection().primaryKeys());
   const notHere = $derived.by(() => {
     const held = new Set($heldPhotos ?? []);
+    const queued = new Set(($outstandingQ ?? []).map((m) => m.id));
     const said = nasBackup.missing?.items ?? [];
     const waiting = ($outstandingQ ?? []).filter((m) => !said.some((x) => x.id === m.id));
     return [
@@ -144,6 +145,7 @@
         id: m.id,
         tripId: m.tripId,
         held: held.has(m.id),
+        localRecovery: held.has(m.id) && queued.has(m.id),
         canGiveUp: !m.unchecked && !held.has(m.id),
         why: m.unchecked
           ? 'The NAS could not confirm this file. Check again later.'
@@ -155,6 +157,7 @@
         id: m.id,
         tripId: m.tripId,
         held: held.has(m.id),
+        localRecovery: held.has(m.id),
         canGiveUp: !held.has(m.id),
         why: held.has(m.id)
           ? 'The local copy is kept. A verified original is still needed.'
@@ -165,7 +168,8 @@
     ];
   });
   const missingHere = $derived(notHere.filter((m) => !m.held).length);
-  const heldForRecovery = $derived(notHere.length - missingHere);
+  const heldForRecovery = $derived(notHere.filter((m) => m.localRecovery).length);
+  const nasToCheck = $derived(notHere.length - missingHere - heldForRecovery);
   const testConnection = () =>
     run('Testing the connection…', async () => {
       const r = await nasBackup.testConnection();
@@ -206,6 +210,7 @@
           heldForRecovery
             ? `; ${heldForRecovery} held original${heldForRecovery === 1 ? '' : 's'} awaiting recovery`
             : '',
+          nasToCheck ? `; ${nasToCheck} NAS file${nasToCheck === 1 ? '' : 's'} to check` : '',
         ].join('')}.`,
       };
     return { tone: 'ok', text: `Backed up ${when(a.at)}.` };
@@ -432,6 +437,10 @@
             {#if heldForRecovery}
               {missingHere ? ' · ' : ''}{heldForRecovery}
               held original{heldForRecovery === 1 ? '' : 's'} awaiting recovery
+            {/if}
+            {#if nasToCheck}
+              {missingHere || heldForRecovery ? ' · ' : ''}{nasToCheck}
+              NAS file{nasToCheck === 1 ? '' : 's'} to check
             {/if}
           </summary>
           <p class="hint">

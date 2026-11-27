@@ -481,6 +481,16 @@ test('held verification and recovery agree even when the recorded hashes already
   expect(saved.original).toBe('GOOD');
   expect(saved.previous).toEqual(['BAD!', 'NOPE']);
   expect(saved.failures?.value).toEqual({});
+
+  nas.metaDown = true;
+  const remoteOnly = await app(phone, (m) => m.nasBackup.check());
+  expect(remoteOnly.ok).toBe(false);
+  expect(remoteOnly.message).toContain('1 photo could not be checked');
+  expect(remoteOnly.message).not.toContain('held original');
+  await expect(phone.getByText('1 NAS file to check', { exact: true })).toBeVisible();
+  await expect(phone.getByText('1 held original awaiting recovery', { exact: true })).toHaveCount(
+    0,
+  );
 });
 
 test('a deleted trip comes back, photos included, from an older NAS snapshot file', async ({
