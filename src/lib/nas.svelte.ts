@@ -1497,10 +1497,11 @@ class NasBackup {
         await Promise.all(Array.from({ length: 6 }, worker));
       }
 
-      // Recovery: what this device holds goes up again on the next sync.
+      // A held copy awaiting verification cannot be offered as a source.
       const problem = [...absent, ...damaged];
       const local = await db.photos.bulkGet(problem.map((m) => m.id));
-      const requeue = local.filter((p): p is NonNullable<typeof p> => !!p);
+      const waiting = await outstandingPhotos();
+      const requeue = local.filter((p): p is NonNullable<typeof p> => !!p && !waiting[p.id]);
       await this.setPhotoState(
         requeue.map((p) => p.id),
         'redo',

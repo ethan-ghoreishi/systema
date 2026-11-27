@@ -230,6 +230,12 @@ test('a damaged copy on this device never overwrites a good copy on the NAS', as
     },
     ids,
   );
+  nas.serve.set(ids[1], Buffer.alloc(600, 9));
+  expect((await sync(phone)).message).toContain('not the original saved');
+  const checked = await app(phone, (m) => m.nasBackup.check());
+  expect(checked.message).toContain('not the original that was saved');
+  expect(checked.message).not.toContain('will upload again');
+  nas.serve.clear();
   const outcome = await sync(phone);
   expect(outcome.partial).toBe(true);
   expect(ids.map((id) => nas.photos.get(id))).toEqual(good);

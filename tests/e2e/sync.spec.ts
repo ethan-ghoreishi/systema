@@ -1604,6 +1604,9 @@ test('conflict choices clear only derived dates and preserve historical endpoint
       const afterAdd = await get();
       const conflict = {
         key: 'conflict:out',
+        label: 'Leaving home',
+        keptDevice: 'Here',
+        otherDevice: 'There',
         table: 'trips',
         recordId: id,
         tripId: id,
