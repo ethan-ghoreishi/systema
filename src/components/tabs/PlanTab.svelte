@@ -14,7 +14,8 @@
   import TripDocuments from '../TripDocuments.svelte';
   import { safeLink } from '../../lib/options';
   import { tripDepartures } from '../../lib/readiness';
-  import { shortDateSpan } from '../../lib/trip-shape';
+  import { shortDateSpan, tripEndIso, tripStartIso } from '../../lib/trip-shape';
+  import { wallLabel } from '../../lib/tz';
 
   let { trip }: { trip: Trip } = $props();
 
@@ -32,6 +33,10 @@
   // A trip with no time on it yet: what is known so far, and the way to add more.
   const isDraft = $derived(
     trip.status === 'planning' && !!$citiesQ && tripDepartures(trip, cities).length === 0,
+  );
+  const start = $derived(tripStartIso(trip, cities));
+  const dateLabel = $derived(
+    start && !tripEndIso(trip, cities) ? wallLabel(start) : shortDateSpan(trip, cities),
   );
   const places = $derived(
     cities
@@ -172,7 +177,7 @@
         {[
           places || 'No place yet',
           trip.outbound?.hub ? `from ${trip.outbound.hub}` : '',
-          shortDateSpan(trip, cities) || 'no dates yet',
+          dateLabel || 'no dates yet',
         ]
           .filter(Boolean)
           .join(' · ')}
