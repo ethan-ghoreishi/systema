@@ -2,6 +2,7 @@ import {
   db,
   requireTrip,
   requireSameTrip,
+  requireTripTarget,
   type ChecklistItem,
   type City,
   type Stop,
@@ -47,7 +48,7 @@ export async function addStop(
   const id = newId();
   await db.transaction('rw', db.trips, db.stops, db.cities, async () => {
     await requireTrip(tripId);
-    requireSameTrip(tripId, cityId ? await db.cities.get(cityId) : undefined);
+    await requireTripTarget(tripId, 'cities', cityId);
     const others = await db.stops.where('tripId').equals(tripId).sortBy('order');
     const cities = await db.cities.where('tripId').equals(tripId).toArray();
     const stop: Stop = {
@@ -114,6 +115,8 @@ export async function updateStop(
     const city = patch.cityId ? await db.cities.get(patch.cityId) : undefined;
     const changed = await db.stops.update(id, (s) => {
       checkDraft(s, expected);
+      if (patch.cityId && patch.cityId !== s.cityId && !city)
+        throw new Error('That leg no longer exists.');
       requireSameTrip(s.tripId, city);
       requireSameTrip(s.tripId, patch.tripId ? { tripId: patch.tripId } : undefined);
       Object.assign(s, patch);

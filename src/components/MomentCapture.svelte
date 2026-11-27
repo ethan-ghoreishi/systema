@@ -12,7 +12,7 @@
   } from '../lib/moments';
   import { liveQuery } from 'dexie';
   import { db } from '../lib/db';
-  import { preparePhotos, photoTime } from '../lib/photos';
+  import { originalAtCurrentMoment, preparePhotos, photoTime } from '../lib/photos';
   import { hasPin } from '../lib/maps';
   import PhotoGallery from './PhotoGallery.svelte';
   import { activeLegId } from '../lib/trip-shape';
@@ -196,7 +196,11 @@
           else writtenId = await addMoment({ tripId: trip.id, ...fields });
           if (addedPhotos.length)
             await db.photos.bulkAdd(
-              addedPhotos.map((p) => ({ ...p, momentId: savedId ?? writtenId! })),
+              await Promise.all(
+                addedPhotos.map((p) =>
+                  originalAtCurrentMoment({ ...p, momentId: savedId ?? writtenId! }),
+                ),
+              ),
             );
         },
       );

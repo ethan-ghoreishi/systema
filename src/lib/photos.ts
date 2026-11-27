@@ -1,7 +1,7 @@
 import Dexie from 'dexie';
-import { db, requireTrip, requireSameTrip, type Photo, type PhotoKind } from './db';
+import { db, requireTrip, requireTripTarget, type Photo, type PhotoKind } from './db';
 import { newId } from './ids';
-import { DOC_LINK, TOMBSTONE, originalIdentity, same, type PhotoMeta } from './sync';
+import { DOC_LINK, TOMBSTONE, docLink, originalIdentity, same, type PhotoMeta } from './sync';
 import { exifTime } from './exif';
 import { wallToInstant } from './tz';
 import { photoFormat, type PhotoFormat } from './photo-format';
@@ -164,16 +164,10 @@ export async function addPhotos(files: Blob[], target: PhotoTarget): Promise<str
         db.moments,
         async () => {
           await requireTrip(row.tripId);
-          requireSameTrip(row.tripId, row.stopId ? await db.stops.get(row.stopId) : undefined);
-          requireSameTrip(
-            row.tripId,
-            row.expenseId ? await db.expenses.get(row.expenseId) : undefined,
-          );
-          requireSameTrip(
-            row.tripId,
-            row.momentId ? await db.moments.get(row.momentId) : undefined,
-          );
-          await db.photos.add(row);
+          await requireTripTarget(row.tripId, 'stops', row.stopId);
+          await requireTripTarget(row.tripId, 'expenses', row.expenseId);
+          await requireTripTarget(row.tripId, 'moments', row.momentId);
+          await db.photos.add(row.momentId ? await originalAtCurrentMoment(row) : row);
         },
       );
       ids.push(row.id);
@@ -254,19 +248,10 @@ export async function setOutstanding(next: Record<string, PhotoMeta>): Promise<v
     await db.kv.put({ key: OUTSTANDING_KEY, value: next });
 }
 
-/**
- * Keep these listed until their bytes are stored here or they are given up.
- * Call inside a transaction on db.photos and db.kv, before any of them is
- * fetched or written, so an interruption leaves the rest remembered.
- */
-export async function rememberOriginals(metas: PhotoMeta[]): Promise<void> {
-  if (!metas.length) return;
-  const waiting = await outstandingPhotos();
-  const held = await db.photos.bulkGet(metas.map((m) => m.id));
-  metas.forEach((m, i) => {
-    if (!held[i]) waiting[m.id] = originalIdentity(m, waiting[m.id]);
-  });
-  await setOutstanding(waiting);
+export async function originalAtCurrentMoment<T extends PhotoMeta>(photo: T): Promise<T> {
+  if (!photo.momentId) return photo;
+  const moment = await db.moments.get(photo.momentId);
+  return moment?.tripId === photo.tripId ? { ...photo, stopId: moment.stopId } : photo;
 }
 
 /** Compare reconciled identities synchronously so unchanged rows never yield the transaction. */
@@ -284,33 +269,39 @@ export async function ownStoredPhoto(photo: Photo): Promise<Blob> {
   return new Blob([buf], { type: photo.blob.type });
 }
 
-/** Check a newly learnt identity against the bytes we already hold, inside the write transaction. */
+/** Check the held bytes inside the write transaction, irrespective of matching metadata. */
 export async function retainOriginalIdentity(
   id: string,
-  patch: Pick<PhotoMeta, 'bytes' | 'sha256'>,
+  expected: PhotoMeta,
   dryRun = false,
 ): Promise<boolean> {
   const photo = await db.photos.get(id);
   if (!photo) return false;
-  const blob = await ownStoredPhoto(photo).catch(() => null);
-  if (!blob) return false;
-  const checked = await Dexie.waitFor(blob.arrayBuffer().then((buf) => checkOriginal(buf, patch)));
-  if (checked !== 'ok' && (checked !== 'unverified' || patch.sha256)) return false;
-  if (!dryRun) await db.photos.put({ ...photo, ...patch, blob });
+  const patch = originalIdentityPatch(photo, expected);
+  const buf = await Dexie.waitFor(photo.blob.arrayBuffer()).catch(() => null);
+  if (!buf || buf.byteLength !== photo.blob.size) return false;
+  const checked = await Dexie.waitFor(checkOriginal(buf, expected));
+  if (damagedCopy(checked) || (checked === 'unverified' && patch?.sha256)) return false;
+  if (patch && !dryRun)
+    await db.photos.put({ ...photo, ...patch, blob: new Blob([buf], { type: photo.blob.type }) });
   return true;
 }
 
 /** A verified recovery can take the active slot after the previous bytes are saved separately. */
 export async function storeRecoveredPhoto(photo: Photo, existing?: Photo): Promise<void> {
   if (!existing) {
-    await db.photos.add(photo);
+    await db.photos.add(photo.momentId ? await originalAtCurrentMoment(photo) : photo);
     return;
   }
   const key = RECOVERY_COPY + existing.id;
-  const blob = await ownStoredPhoto(existing);
-  await db.kv.add({ key, value: blob });
+  const blob = await ownStoredPhoto(existing).catch(() => null);
+  if (blob)
+    await db.kv.add({
+      key: (await db.kv.where('key').equals(key).count()) ? `${key}:${newId()}` : key,
+      value: blob,
+    });
   await db.photos.put({
-    ...existing,
+    ...(existing.momentId ? await originalAtCurrentMoment(existing) : existing),
     bytes: photo.bytes,
     sha256: photo.sha256,
     blob: photo.blob,
@@ -318,15 +309,39 @@ export async function storeRecoveredPhoto(photo: Photo, existing?: Photo): Promi
   });
 }
 
+export async function deletePreviousOriginals(ids: string[]): Promise<void> {
+  const keys = ids.map((id) => RECOVERY_COPY + id);
+  await db.kv.bulkDelete(keys);
+  await db.kv
+    .where('key')
+    .startsWithAnyOf(keys.map((key) => key + ':'))
+    .delete();
+}
+
+/** Active links go with the original. Explicit unlinks still govern older restores. */
+async function deleteActiveDocumentLinks(id: string): Promise<void> {
+  await db.kv
+    .where('key')
+    .startsWith(`${DOC_LINK}${id}:`)
+    .filter((r) => !docLink(r)?.off)
+    .delete();
+}
+
 /** Keep a Moment's resolved placement in step for both held and waiting originals. */
 export async function placeMomentPhotos(
   moment: Pick<import('./db').Moment, 'id' | 'tripId' | 'stopId'>,
 ): Promise<void> {
   const photos = await db.photos.where('momentId').equals(moment.id).toArray();
-  for (const photo of photos)
-    if (photo.tripId === moment.tripId && photo.stopId !== moment.stopId)
-      await db.photos.put({ ...photo, stopId: moment.stopId, blob: await ownStoredPhoto(photo) });
   const waiting = await outstandingPhotos();
+  for (const photo of photos) {
+    if (photo.tripId !== moment.tripId || photo.stopId === moment.stopId) continue;
+    const blob = await ownStoredPhoto(photo).catch(() => null);
+    if (blob) await db.photos.put({ ...photo, stopId: moment.stopId, blob });
+    else {
+      const { blob: _bytes, ...meta } = photo;
+      waiting[photo.id] = originalIdentity(meta, waiting[photo.id]);
+    }
+  }
   for (const photo of Object.values(waiting))
     if (photo.tripId === moment.tripId && photo.momentId === moment.id)
       photo.stopId = moment.stopId;
@@ -353,7 +368,8 @@ export async function giveUpOriginal(id: string): Promise<'given-up' | 'held'> {
       return 'held' as const;
     }
     await db.kv.put({ key: `${TOMBSTONE}${id}`, value: Date.now() });
-    await db.kv.where('key').startsWith(`${DOC_LINK}${id}:`).delete();
+    await deleteActiveDocumentLinks(id);
+    await deletePreviousOriginals([id]);
     await settleOriginals([id]);
     return 'given-up' as const;
   });
@@ -382,8 +398,8 @@ export async function deletePhotosWhere(
   const at = Date.now();
   await db.kv.bulkPut(all.map((id) => ({ key: `${TOMBSTONE}${id}`, value: at })));
   await db.photos.bulkDelete(ids);
-  await db.kv.bulkDelete(all.map((id) => RECOVERY_COPY + id));
-  for (const id of all) await db.kv.where('key').startsWith(`${DOC_LINK}${id}:`).delete();
+  await deletePreviousOriginals(all);
+  for (const id of all) await deleteActiveDocumentLinks(id);
   if (given.length) {
     for (const m of given) delete waiting[m.id];
     await setOutstanding(waiting);

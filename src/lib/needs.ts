@@ -6,7 +6,6 @@ import { withFxNote } from './expenses';
 import { researchCities } from './prompt';
 import { legExit, tripDepartures } from './readiness';
 import { safeLink } from './options';
-import { recomputeTripDerived } from './trips';
 import { todayIso } from './sheet';
 import { same } from './sync';
 
@@ -1218,8 +1217,6 @@ export async function bookNeed(
         ...(input.ref !== undefined ? { bookingRef: ref || undefined } : {}),
       });
     }
-    if (need.kind === 'flight' || need.kind === 'transfer') await recomputeTripDerived(trip.id);
-
     // --- The ledger half ---
     // Nothing paid, nothing to record. A charge in a currency with no rate yet
     // still counts: it has an amount, just not a £ one.

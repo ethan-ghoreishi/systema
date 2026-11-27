@@ -663,9 +663,32 @@ test('the previous writer retains offline edits until it can restore and sync li
       await m.updateTrip(id, { planText: 'Unsent on the previous release' });
       return id;
     });
+    const legacyPhoto = await old.evaluate(
+      async (tripId) =>
+        (window as any).m.addPhoto(new Blob(['before upgrade'], { type: 'image/jpeg' }), {
+          tripId,
+          kind: 'cover',
+        }),
+      local,
+    );
     const previousFile = await old.evaluate(async () =>
       Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
     );
+    const rollback = await device(makeContext, nas, prior!.url);
+    const reopened = await rollback.evaluate(
+      async ({ previousFile, local, legacyPhoto }) => {
+        const m = (window as any).m;
+        const file = await m.readBackupFile(new Blob([new Uint8Array(previousFile)]));
+        await m.importBackup(file.backup, file.files);
+        return [
+          file.backup.version,
+          (await m.db.trips.get(local)).planText,
+          await (await m.db.photos.get(legacyPhoto)).blob.text(),
+        ];
+      },
+      { previousFile, local, legacyPhoto },
+    );
+    expect(reopened).toEqual([1, 'Unsent on the previous release', 'before upgrade']);
     const restore = (bytes: number[]) =>
       old.evaluate(async (bytes) => {
         const m = (window as any).m;

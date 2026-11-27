@@ -50,7 +50,8 @@
     if (!trips.length || !nasBackup.healthLoaded) return '';
     const failed = Object.keys(nasBackup.failures).length;
     if (failed) return `${failed} photo${failed > 1 ? 's' : ''} not backed up — review`;
-    // Listed, and on neither this device nor (as far as anything says) the NAS.
+    const held = nasBackup.heldForRecovery;
+    if (held) return `${held} held original${held > 1 ? 's' : ''} awaiting recovery — review`;
     const away = nasBackup.notHere;
     if (away) return `${away} original${away > 1 ? 's' : ''} not on this device — review`;
     const lastFile = nasBackup.lastFileBackupAt ?? 0;

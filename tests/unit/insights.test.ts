@@ -280,7 +280,7 @@ describe('what the London airports have cost', () => {
   // spending sheet wrote it — ever meant both.
   it('never halves a transfer the app stamped, whatever its description says', () => {
     const by = ukTransferByAirport(
-      [trip({ id: 'e', partySize: 2, outbound: { hub: 'STN' } })],
+      [trip({ id: 'e', partySize: 2, outbound: { hub: 'STN' }, homeward: { hub: 'STN' } })],
       [
         exp({
           tripId: 'e',
@@ -299,7 +299,7 @@ describe('what the London airports have cost', () => {
   // not £12. The app records a return ticket the way the sheet always has.
   it('halves a return ticket the app recorded as one', () => {
     const by = ukTransferByAirport(
-      [trip({ id: 'g', partySize: 2, outbound: { hub: 'STN' } })],
+      [trip({ id: 'g', partySize: 2, outbound: { hub: 'STN' }, homeward: { hub: 'STN' } })],
       [
         exp({
           tripId: 'g',
@@ -324,6 +324,7 @@ describe('what the London airports have cost', () => {
           subcategory: 'Airport Transfer (UK)',
           description: 'Airport transfer (UK) — return',
           need: 'transfer-uk:back',
+          notes: 'Outbound was Stansted',
           amountGBP: 30,
         }),
       ],
@@ -347,6 +348,22 @@ describe('what the London airports have cost', () => {
       ],
     );
     expect(by).toEqual({});
+  });
+
+  it('keeps a combined fare out when only one airport is recorded', () => {
+    const onlyOut = trip({ id: 'f', partySize: 2, outbound: { hub: 'STN' } });
+    const combined = exp({
+      tripId: onlyOut.id,
+      subcategory: 'Airport Transfer (UK)',
+      description: 'Coach (Return)',
+      notes: 'Outbound was Stansted',
+      amountGBP: 24,
+    });
+    expect(ukTransferByAirport([onlyOut], [combined])).toEqual({});
+    expect(ukTransferByAirport([onlyOut], [{ ...combined, need: 'transfer-uk:out' }])).toEqual({});
+    expect(
+      ukTransferByAirport([onlyOut], [{ ...combined, description: 'Luton and Gatwick coach' }]),
+    ).toEqual({});
   });
 
   it('takes the middle, so a voucher or a taxi does not become the usual fare', () => {

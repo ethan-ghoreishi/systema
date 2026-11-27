@@ -1,4 +1,4 @@
-import { db, requireTrip, requireSameTrip, type Expense, type Trip } from './db';
+import { db, requireTrip, requireSameTrip, requireTripTarget, type Expense, type Trip } from './db';
 import { presetFor } from './presets';
 import { isShared } from './expense-defaults';
 import { FX_LINE, bookingTarget, same } from './sync';
@@ -36,11 +36,13 @@ export interface ExpenseInput {
 async function checkExpenseRefs(
   tripId: string,
   input: Pick<Partial<Expense>, 'cityId' | 'need' | 'needLeg'>,
+  current?: Expense,
 ): Promise<void> {
   const target = bookingTarget(input.need);
-  if (input.cityId) requireSameTrip(tripId, await db.cities.get(input.cityId));
-  if (input.needLeg) requireSameTrip(tripId, await db.cities.get(input.needLeg));
-  if (target) requireSameTrip(tripId, await db[target.table].get(target.id));
+  if (input.cityId !== current?.cityId) await requireTripTarget(tripId, 'cities', input.cityId);
+  if (input.needLeg !== current?.needLeg) await requireTripTarget(tripId, 'cities', input.needLeg);
+  if (target && input.need !== current?.need)
+    await requireTripTarget(tripId, target.table, target.id);
 }
 
 export async function addExpense(tripId: string, input: ExpenseInput): Promise<string> {
@@ -95,7 +97,7 @@ export async function updateExpense(
     // An empty key means deliberately detached; an absent key permits legacy matching.
     // Unless this very edit says what it pays for now.
     requireSameTrip(current.tripId, patch.tripId ? { tripId: patch.tripId } : undefined);
-    await checkExpenseRefs(current.tripId, patch);
+    await checkExpenseRefs(current.tripId, patch, current);
     await db.expenses.update(id, {
       ...patch,
       ...(moved && !('need' in patch) ? { need: '', needLeg: undefined } : {}),

@@ -1,4 +1,4 @@
-import { db, requireTrip, requireSameTrip, type Photo } from './db';
+import { db, requireTrip, requireTripTarget, type Photo } from './db';
 import {
   PhotoBatchError,
   deletePhotosWhere,
@@ -107,15 +107,8 @@ export async function putDocuments(docs: Photo[], targets: DocTarget[] = []): Pr
 
 const putLink = async (doc: Pick<Photo, 'id' | 'tripId'>, t: DocTarget) => {
   const target = t.kind === 'need' ? bookingTarget(t.ref) : undefined;
-  const owned =
-    t.kind === 'expense'
-      ? await db.expenses.get(t.ref)
-      : target?.table === 'cities'
-        ? await db.cities.get(target.id)
-        : target
-          ? await db.stops.get(target.id)
-          : undefined;
-  requireSameTrip(doc.tripId, owned);
+  if (t.kind === 'expense') await requireTripTarget(doc.tripId, 'expenses', t.ref);
+  else if (target) await requireTripTarget(doc.tripId, target.table, target.id);
   const value: DocLink = { docId: doc.id, tripId: doc.tripId, ...t, at: Date.now() };
   return db.kv.put({ key: docLinkKey(value), value });
 };

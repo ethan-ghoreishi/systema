@@ -8,7 +8,7 @@ import {
   photoRef,
   photoRefs,
   photoTime,
-  rememberOriginals,
+  originalAtCurrentMoment,
   originalIdentityPatch,
   placeMomentPhotos,
   retainOriginalIdentity,
@@ -34,13 +34,7 @@ import {
 import { formatDateRange } from './format';
 import { formatSheetDate } from './sheet';
 import { realExpenses, tripTotalGBP, categorySummary } from './expenses';
-import {
-  derivedTripFields,
-  legOrderProblem,
-  tripDateSources,
-  tripDisplayName,
-  tripShape,
-} from './trip-shape';
+import { legOrderProblem, tripDisplayName, tripShape } from './trip-shape';
 import { formatGBP } from './money';
 import {
   CONFLICT,
@@ -969,15 +963,13 @@ export async function importBackup(
         if (current.sha256 !== m.sha256 || current.bytes !== m.bytes)
           throw new Error('The recorded original changed during restore. Choose the file again.');
         if (!held || !here.has(m.id)) continue;
-        const patch = waiting[m.id] ? current : originalIdentityPatch(held, current);
-        if (!patch) continue;
-        if (await retainOriginalIdentity(m.id, patch, dryRun)) {
-          result.strongerIdentities++;
+        if (await retainOriginalIdentity(m.id, current, dryRun)) {
+          if (waiting[m.id] || originalIdentityPatch(held, current)) result.strongerIdentities++;
           delete waiting[m.id];
         } else {
           repair.add(m.id);
           here.delete(m.id);
-          waiting[m.id] = current;
+          waiting[m.id] = await originalAtCurrentMoment(current);
           result.recoveryNeeded++;
         }
       }
@@ -1084,6 +1076,8 @@ export async function importBackup(
         (m) => !here.has(m.id) && tripsHere.has(m.tripId) && !restoredTombs.has(m.id),
       );
       const wanted = missing.filter((m) => newTrips.has(m.tripId) || !tombs.has(m.id));
+      for (const [i, m] of wanted.entries())
+        if (m.momentId) wanted[i] = await originalAtCurrentMoment(m);
       const restoredEmbedded = legacy.filter(
         (p) =>
           tripsHere.has(p.tripId) &&
@@ -1114,23 +1108,21 @@ export async function importBackup(
             .filter((m) => newTrips.has(m.tripId) && !restoredTombs.has(m.id))
             .map((m) => `${TOMBSTONE}${m.id}`),
         );
+        for (const m of wanted) waiting[m.id] = originalIdentity(m, waiting[m.id]);
         await setOutstanding(waiting);
-        await rememberOriginals(wanted);
       }
       // Embedded copies are already proven (or left out, above): each is the
       // original, so storing it un-deletes it, here and (via sync) elsewhere.
-      for (const p of restoredEmbedded) {
-        if (!p.momentId) continue;
-        const moment = await db.moments.get(p.momentId);
-        if (moment) p.stopId = moment.stopId;
-      }
+      const placedEmbedded: Photo[] = [];
+      for (const p of restoredEmbedded)
+        placedEmbedded.push(p.momentId ? await originalAtCurrentMoment(p) : p);
       const repairingEmbedded = restoredEmbedded.filter((p) => repair.has(p.id));
       if (!dryRun)
         for (const p of repairingEmbedded) await storeRecoveredPhoto(p, await db.photos.get(p.id));
       const added = [
         ...(await addMissing(
           db.photos,
-          restoredEmbedded.filter((p) => !repair.has(p.id)),
+          placedEmbedded.filter((p) => !repair.has(p.id)),
           (r) => r.id,
           { compare: false },
         )),
@@ -1161,29 +1153,6 @@ export async function importBackup(
       const stored = new Set([...added, ...(dryRun ? zipToAdd : [])].map((p) => p.id));
       result.outstanding = wanted.filter((m) => !stored.has(m.id));
       if (!dryRun) {
-        const changedTrips = new Set([
-          ...data.trips.map((t) => t.id),
-          ...data.cities.map((c) => c.tripId),
-        ]);
-        for (const id of changedTrips) {
-          const trip = await db.trips.get(id);
-          if (!trip) continue;
-          const previous = local.trips.find((t) => t.id === id);
-          const before = previous
-            ? [
-                tripDateSources(
-                  previous,
-                  local.cities.filter((c) => c.tripId === id),
-                ),
-              ]
-            : [];
-          const patch = derivedTripFields(
-            trip,
-            await db.cities.where('tripId').equals(id).toArray(),
-            before,
-          );
-          if (Object.keys(patch).length) await db.trips.update(id, patch);
-        }
         const importedMoments = await db.moments.bulkGet((data.moments ?? []).map((m) => m.id));
         for (const m of importedMoments) if (m) await placeMomentPhotos(m);
       }
@@ -1235,13 +1204,11 @@ export async function importBackup(
         const repaired: Photo[] = [];
         for (const p of fresh) {
           if (!(await db.trips.get(p.tripId))) continue;
-          const moment = p.momentId ? await db.moments.get(p.momentId) : undefined;
-          if (moment?.tripId === p.tripId) p.stopId = moment.stopId;
           const held = repair.has(p.id) ? await db.photos.get(p.id) : undefined;
           if (held) {
             await storeRecoveredPhoto(p, held);
             repaired.push(p);
-          } else added.push(p);
+          } else added.push(p.momentId ? await originalAtCurrentMoment(p) : p);
         }
         if (added.length) await db.photos.bulkAdd(added);
         const stored = [...added, ...repaired];

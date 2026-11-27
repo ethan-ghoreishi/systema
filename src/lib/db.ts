@@ -660,3 +660,15 @@ export async function requireTrip(id: string): Promise<Trip> {
 export function requireSameTrip(tripId: string, target?: { tripId: string }): void {
   if (target && target.tripId !== tripId) throw new Error('That record belongs to another trip.');
 }
+
+/** Assigning a reference now requires a live target. Reading an older row can leave it unresolved. */
+export async function requireTripTarget(
+  tripId: string,
+  table: 'cities' | 'stops' | 'expenses' | 'moments',
+  id?: string | null,
+): Promise<void> {
+  if (!id) return;
+  const target = await db[table].get(id);
+  if (!target) throw new Error('That record no longer exists.');
+  requireSameTrip(tripId, target);
+}

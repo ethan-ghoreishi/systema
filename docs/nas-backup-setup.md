@@ -425,8 +425,9 @@ with no type; they are intact, and show wherever that browser can decode HEIC.
 3. **Paste from clipboard:** a `.json` backup copied on the Mac (Universal
    Clipboard) — same check and preview.
 
-Restoring only adds records this device doesn't have — safe over existing data,
-and safe to run twice. To move edits between devices, use NAS sync. A file in the
+Add-only restore keeps existing travel dates and other recorded fields. It adds
+missing records and can recover an original with verified bytes. To move edits
+between devices, use NAS sync. A file in the
 backup that is not the original recorded for it (the wrong bytes, cut short,
 empty) is counted and left out, even when the ZIP's own checksum is right. Every
 original a restore means to bring back and cannot store — absent from the file,
@@ -470,8 +471,16 @@ _Restore from a backup file_ — the trip's photos come back from the NAS too.
   receiver (which would hand over `$TOKEN` as plain text) have no business
   there.
 
+**Check NAS copy** compares snapshots and checks their files separately. It
+keeps a damaged held copy and queues it for recovery. **Sync now** also checks
+held originals listed on the NAS and tries to fetch verified replacements.
+After recovery, readable previous copies are available in Backup on that device.
+Automatic sync retries known gaps without scanning every held file.
 
-An unanswered photo check is shown separately from an absent or damaged file.
-If the device holds bytes that do not match a newly recorded digest, Sync keeps
-them and waits for a verified original. After recovery, the previous copy can be
-downloaded from Backup on that device.
+**Recovery around an upgrade.** Before a release that writes version 2, keep a
+verified pre-upgrade ZIP outside the app and retain the matching NAS snapshot
+and originals. Keep sync paused if you need to revert the app. The previous
+release can restore that version-1 ZIP in a separate app origin. If version 2
+has been written, keep newer device edits and the newer backup too. Reopen
+or restore those with a version-2-compatible build before resuming sync.
+Check both devices for unsent edits before choosing a recovery point.

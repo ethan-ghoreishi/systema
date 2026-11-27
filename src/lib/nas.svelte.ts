@@ -4,13 +4,14 @@ import { newId } from './ids';
 import { settingsStore } from './settings.svelte';
 import {
   OUTSTANDING_KEY,
-  RECOVERY_COPY,
   checkOriginal,
   damagedCopy,
+  deletePreviousOriginals,
   giveUpOriginal,
   outstandingPhotos,
   setOutstanding,
   originalIdentityPatch,
+  originalAtCurrentMoment,
   retainOriginalIdentity,
   ownStoredPhoto,
   storeRecoveredPhoto,
@@ -268,7 +269,7 @@ async function applyMerge(local: SyncRecords, merged: SyncRecords): Promise<numb
   const gone = local.photosMeta.map((p) => p.id).filter((id) => !keep.has(id));
   if (gone.length) {
     await db.photos.bulkDelete(gone);
-    await db.kv.bulkDelete(gone.map((id) => RECOVERY_COPY + id));
+    await deletePreviousOriginals(gone);
   }
   return changes + gone.length;
 }
@@ -365,6 +366,7 @@ class NasBackup {
   fileBackupLeftOut = $state(0);
   /** Originals listed (by the NAS, or a restore) that this device does not hold yet. */
   waitingIds = $state<string[]>([]);
+  private heldIds = $state.raw<Record<string, true>>({});
   /** The timestamps above have been read from storage. */
   healthLoaded = $state(false);
   /** Why the last sync failed ('' after a success). */
@@ -387,9 +389,14 @@ class NasBackup {
   /** The last push was refused because another device pushed first. */
   private pushedStale = false;
 
-  /** Originals something lists that are not on this device: outstanding, or found missing. */
+  /** Originals listed elsewhere whose files are absent on this device. */
   get notHere(): number {
-    return new Set([...this.waitingIds, ...(this.missing?.items ?? []).map((m) => m.id)]).size;
+    const listed = new Set([...this.waitingIds, ...(this.missing?.items ?? []).map((m) => m.id)]);
+    return [...listed].filter((id) => !this.heldIds[id]).length;
+  }
+
+  get heldForRecovery(): number {
+    return this.waitingIds.filter((id) => this.heldIds[id]).length;
   }
 
   get configured(): boolean {
@@ -422,8 +429,8 @@ class NasBackup {
         if (missing?.value) this.missing = missing.value as MissingPhotos;
         if (test?.value) this.lastTest = test.value as ConnectionTest;
         this.healthLoaded = true;
+        return this.refreshCounts();
       });
-    void this.refreshCounts();
 
     window.addEventListener('online', () => this.schedule(2_000));
 
@@ -475,7 +482,7 @@ class NasBackup {
   schedule(delay = DEBOUNCE_MS): void {
     if (!this.configured) return;
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.sync(), delay);
+    this.timer = setTimeout(() => void this.sync(false), delay);
   }
 
   private async photoState(): Promise<PhotoState> {
@@ -504,17 +511,28 @@ class NasBackup {
 
   async refreshCounts(): Promise<void> {
     const state = await this.photoState();
-    const seen: Record<string, true> = {};
+    const waiting = await outstandingPhotos();
+    const seen: Record<string, true> = Object.create(null);
+    const pending: string[] = [];
     let total = 0;
     let backed = 0;
     await db.photos.each((p) => {
       seen[p.id] = true;
       total += 1;
+      if (waiting[p.id]) return;
       if (isBacked(p, state)) backed += 1;
+      else pending.push(p.id);
     });
+    this.heldIds = seen;
     this.photosTotal = total;
     this.photosBacked = backed;
-    this.waitingIds = Object.keys(await outstandingPhotos());
+    this.waitingIds = Object.keys(waiting);
+    const pendingIds = new Set(pending);
+    const obsolete = Object.keys(this.failures).filter((id) => !pendingIds.has(id));
+    if (obsolete.length) {
+      for (const id of obsolete) delete this.failures[id];
+      await this.saveFailures();
+    }
     // Forget photos deleted since.
     const stale = Object.keys(state).filter((id) => !seen[id]);
     if (stale.length)
@@ -895,12 +913,12 @@ class NasBackup {
     // Own bytes, not a network-backed Blob: WebKit can store those unreadably.
     const got = await ownBytes(res, meta);
     if (!got) return 'damaged';
-    return db.transaction('rw', db.photos, db.kv, async () => {
+    return db.transaction('rw', db.photos, db.moments, db.kv, async () => {
       const held = await db.photos.get(meta.id);
       if (await db.kv.get(`${TOMBSTONE}${meta.id}`)) return 'gone' as const;
       const current = (await outstandingPhotos())[meta.id];
       if (!current) return 'gone' as const;
-      const strongest = originalIdentity(meta, current);
+      const strongest = originalIdentity(current, meta);
       if (strongest.sha256 !== meta.sha256 || strongest.bytes !== meta.bytes)
         throw new Error('The recorded original changed during download. Retry to verify it.');
       if (held && !got.proven) return 'unchecked' as const;
@@ -1034,8 +1052,16 @@ class NasBackup {
     await db.kv.put({ key: ATTEMPT_KEY, value: a }).catch(() => {});
   }
 
+  private async mergeForSync(local: SyncRecords, remote: Backup | null) {
+    const { base, descends } = await this.baseFor(remote);
+    const incoming = remote ? toRecords(remote) : null;
+    const result = mergeRecords(base ? toRecords(base) : null, local, incoming, descends);
+    validateTripOwnership([result.merged], incoming ? [local, incoming] : [local]);
+    return { ...result, incoming };
+  }
+
   /** Sync now. Never throws; the outcome says what happened. */
-  async sync(): Promise<SyncOutcome> {
+  async sync(verifyHeld = true): Promise<SyncOutcome> {
     if (!this.configured) return { ok: false, message: 'Set the receiver URL and token first.' };
     if (!online()) return { ok: false, message: explain('offline') };
     const busy = { ok: false, message: 'A sync is already running.' };
@@ -1044,9 +1070,9 @@ class NasBackup {
     // saving constantly still finish.
     const run = async (): Promise<SyncOutcome> => {
       const progress = { uploaded: 0, fetched: 0, unproven: 0, changes: 0, conflicts: 0 };
-      const first = await this.syncOnce(progress);
+      const first = await this.syncOnce(progress, verifyHeld);
       // A refusal retries the snapshot. Any originals already transferred still count.
-      const outcome = this.pushedStale ? await this.syncOnce(progress) : first;
+      const outcome = this.pushedStale ? await this.syncOnce(progress, false) : first;
       if (this.pushedStale) this.schedule();
       return outcome;
     };
@@ -1058,13 +1084,16 @@ class NasBackup {
     return run();
   }
 
-  private async syncOnce(progress: {
-    uploaded: number;
-    fetched: number;
-    unproven: number;
-    changes: number;
-    conflicts: number;
-  }): Promise<SyncOutcome> {
+  private async syncOnce(
+    progress: {
+      uploaded: number;
+      fetched: number;
+      unproven: number;
+      changes: number;
+      conflicts: number;
+    },
+    verifyHeld: boolean,
+  ): Promise<SyncOutcome> {
     if (this.running) return { ok: false, message: 'A sync is already running.' };
     this.running = true;
     this.lastError = '';
@@ -1096,10 +1125,8 @@ class NasBackup {
         ],
         async () => {
           const local = toRecords(await buildDataBackup());
-          const { base, descends } = await this.baseFor(remote);
-          const incoming = remote ? toRecords(remote) : null;
-          const result = mergeRecords(base ? toRecords(base) : null, local, incoming, descends);
-          validateTripOwnership([result.merged], incoming ? [local, incoming] : [local]);
+          const result = await this.mergeForSync(local, remote);
+          const { incoming } = result;
           const moved = datesMoved(local, result.merged);
           const changes = await applyMerge(local, result.merged);
           // What the merged data lists and this device hasn't got stays listed
@@ -1108,20 +1135,20 @@ class NasBackup {
           const before = new Map(local.photosMeta.map((m) => [m.id, m]));
           const waiting = await outstandingPhotos();
           const nextWaiting: Record<string, PhotoMeta> = {};
+          const remoteIds = verifyHeld ? new Set(incoming?.photosMeta.map((m) => m.id)) : undefined;
           for (const m of result.merged.photosMeta) {
             const old = before.get(m.id);
             if (!held.has(m.id) || waiting[m.id]) nextWaiting[m.id] = m;
             else if (old) {
               const patch = originalIdentityPatch(old, m);
-              if (patch && !(await retainOriginalIdentity(m.id, patch))) nextWaiting[m.id] = m;
+              if ((patch || remoteIds?.has(m.id)) && !(await retainOriginalIdentity(m.id, m)))
+                nextWaiting[m.id] = m;
             }
             if (old && held.has(m.id) && old.stopId !== m.stopId) {
               const photo = (await db.photos.get(m.id))!;
-              await db.photos.put({
-                ...photo,
-                stopId: m.stopId,
-                blob: await ownStoredPhoto(photo),
-              });
+              const blob = await ownStoredPhoto(photo).catch(() => null);
+              if (blob) await db.photos.put({ ...photo, stopId: m.stopId, blob });
+              else nextWaiting[m.id] = m;
             }
           }
           await setOutstanding(nextWaiting);
@@ -1213,7 +1240,11 @@ class NasBackup {
         photos.unchecked &&
           `${plural(photos.unchecked, 'original')} could not be verified and is still awaiting recovery`,
       ].filter(Boolean);
-      const done = parts.length ? `Synced: ${parts.join(', ')}.` : 'Up to date.';
+      const done = parts.length
+        ? `Synced: ${parts.join(', ')}.`
+        : verifyHeld
+          ? 'Up to date.'
+          : 'Data up to date.';
       if (this.pushedStale) {
         // The refusal was honest and nothing was written: not a sync.
         kind = 'stale';
@@ -1292,21 +1323,18 @@ class NasBackup {
   async retryFailed(): Promise<SyncOutcome> {
     if (!this.configured) return { ok: false, message: 'Set the receiver URL and token first.' };
     if (this.running) return { ok: false, message: 'A sync is already running.' };
-    const ids = Object.keys(this.failures);
-    if (!ids.length) return { ok: true, message: 'No failed photos to retry.' };
     this.running = true;
     let uploaded = 0;
     try {
-      // Photos deleted since they failed have nothing left to retry.
-      const present = new Set((await db.photos.bulkGet(ids)).filter(Boolean).map((p) => p!.id));
-      for (const id of ids) if (!present.has(id)) delete this.failures[id];
-      await this.saveFailures();
-      await this.uploadPhotos(present, () => (uploaded += 1));
+      await this.refreshCounts();
+      const failures = new Set(Object.keys(this.failures));
+      if (!failures.size) return { ok: true, message: 'No failed photos to retry.' };
+      await this.uploadPhotos(failures, () => (uploaded += 1));
       await this.refreshCounts();
       if (uploaded) this.schedule(1_000); // the snapshot can now list them as stored
       const left = Object.keys(this.failures).length;
       // Only the failed ones were tried: others may still be waiting their turn.
-      const queued = (await this.pendingPhotoIds()).length - left;
+      const queued = (await this.pendingPhotoIds()).filter((id) => !this.failures[id]).length;
       return {
         ok: left === 0 && queued === 0,
         partial: left > 0 || queued > 0,
@@ -1316,7 +1344,12 @@ class NasBackup {
           queued
             ? `${plural(queued, 'other photo')} not on the NAS yet go up on the next sync.`
             : '',
-          !left && !queued ? 'Every photo on this device is on the NAS.' : '',
+          !left && !queued && !this.waitingIds.length
+            ? 'Every photo on this device is on the NAS.'
+            : '',
+          this.waitingIds.length
+            ? `${plural(this.waitingIds.length, 'original')} still awaiting recovery.`
+            : '',
         ]
           .filter(Boolean)
           .join(' '),
@@ -1437,6 +1470,11 @@ class NasBackup {
       if (!remote) return { ok: false, message: 'The NAS has no backup yet.' };
 
       const localRecs = toRecords(await buildDataBackup());
+      const {
+        merged,
+        conflicts,
+        incoming: remoteRecs,
+      } = await this.mergeForSync(localRecs, remote);
       const known = new Map(localRecs.photosMeta.map((m) => [m.id, m]));
       const metas = (remote.photosMeta ?? []).map((m) => originalIdentity(m, known.get(m.id)));
       const listing = await this.photoListing();
@@ -1500,13 +1538,29 @@ class NasBackup {
       // A held copy awaiting verification cannot be offered as a source.
       const problem = [...absent, ...damaged];
       const local = await db.photos.bulkGet(problem.map((m) => m.id));
+      const held = new Set(await db.photos.toCollection().primaryKeys());
+      let suspect = 0;
+      for (const meta of metas) {
+        if (!held.has(meta.id)) continue;
+        await db.transaction('rw', db.photos, db.moments, db.kv, async () => {
+          if (await db.kv.get(TOMBSTONE + meta.id)) return;
+          const now = await db.photos.get(meta.id);
+          if (!now) return;
+          const waiting = await outstandingPhotos();
+          const expected = originalIdentity(waiting[meta.id] ?? meta, originalIdentity(meta, now));
+          if (await retainOriginalIdentity(meta.id, expected, true)) return;
+          waiting[meta.id] = await originalAtCurrentMoment(expected);
+          await setOutstanding(waiting);
+          suspect++;
+        });
+      }
       const waiting = await outstandingPhotos();
       const requeue = local.filter((p): p is NonNullable<typeof p> => !!p && !waiting[p.id]);
       await this.setPhotoState(
         requeue.map((p) => p.id),
         'redo',
       );
-      if (requeue.length) await this.refreshCounts();
+      if (requeue.length || suspect) await this.refreshCounts();
       await this.setMissing(
         [...problem, ...unchecked]
           .filter((m) => !requeue.some((p) => p.id === m.id))
@@ -1518,14 +1572,6 @@ class NasBackup {
           })),
       );
 
-      const { base, descends } = await this.baseFor(remote);
-      const remoteRecs = toRecords(remote);
-      const { merged, conflicts } = mergeRecords(
-        base ? toRecords(base) : null,
-        localRecs,
-        remoteRecs,
-        descends,
-      );
       const incoming = countDifferences(merged, localRecs);
       const outgoing = countDifferences(merged, remoteRecs, true);
       const when = new Date(remote.sync?.at ?? Date.parse(remote.exportedAt)).toLocaleString(
@@ -1554,12 +1600,15 @@ class NasBackup {
         requeue.length
           ? `${plural(requeue.length, 'photo')} of those ${requeue.length === 1 ? 'is' : 'are'} on this device and will upload again on the next sync.`
           : '',
+        suspect
+          ? `${plural(suspect, 'held original')} could not be verified. The local copies are kept and Sync now looks for verified replacements.`
+          : '',
         incoming || outgoing || conflicts.length
           ? `A sync would bring ${plural(incoming, 'change')} here and send ${plural(outgoing, 'change')}${conflicts.length ? `, with ${plural(conflicts.length, 'edit')} made on two devices` : ''}.`
-          : 'This device and the NAS match.',
+          : 'The data snapshots match.',
       ];
       return {
-        ok: problem.length === 0 && unchecked.length === 0,
+        ok: problem.length === 0 && unchecked.length === 0 && suspect === 0,
         message: lines.filter(Boolean).join(' '),
       };
     } catch (err) {

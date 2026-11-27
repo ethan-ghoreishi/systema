@@ -823,10 +823,15 @@ test('a stronger manifest keeps suspect bytes pending until a verified ZIP or em
     const tripId = await m.createTrip('custom');
     const bad = new Blob(['BAD!']);
     const good = new Blob(['GOOD']);
-    const [zip, json] = await m.preparePhotos([bad, bad], { tripId, kind: 'cover' });
-    await m.db.photos.bulkAdd([zip, json].map((photo) => ({ ...photo, sha256: undefined })));
-    const manifest = await m.buildDataBackup();
     const proof = await m.sha256Hex(await good.arrayBuffer());
+    const photos = await m.preparePhotos([bad, bad, bad, bad], { tripId, kind: 'cover' });
+    await m.db.photos.bulkAdd(
+      photos.map((photo: { id: string }, i: number) => ({
+        ...photo,
+        sha256: i < 2 ? undefined : proof,
+      })),
+    );
+    const manifest = await m.buildDataBackup();
     for (const photo of manifest.photosMeta) photo.sha256 = proof;
     const preview = await m.importBackup(manifest, new Map(), { dryRun: true });
     const pending = await m.importBackup(manifest);
@@ -835,29 +840,35 @@ test('a stronger manifest keeps suspect bytes pending until a verified ZIP or em
       preview: preview.recoveryNeeded,
       pending: pending.outstanding.length,
       omitted: snapshot.files.size,
-      before: await (await m.db.photos.get(zip.id)).blob.text(),
+      before: await (await m.db.photos.get(photos[0].id)).blob.text(),
     };
-    const embedded = {
-      meta: manifest.photosMeta.find((p: any) => p.id === json.id),
+    const embedded = [photos[1], photos[3]].map((p) => ({
+      meta: manifest.photosMeta.find((meta: { id: string }) => meta.id === p.id),
       dataUrl: 'data:image/png;base64,' + btoa('GOOD'),
-    };
+    }));
     const recovered = await m.importBackup(
-      { ...manifest, photos: [embedded] },
-      new Map([[zip.id, good]]),
+      { ...manifest, photos: embedded },
+      new Map([
+        [photos[0].id, good],
+        [photos[2].id, good],
+      ]),
     );
+    const full = await m.readBackupFile(await m.buildZipBackup());
     return {
       ...actual,
       recovered: recovered.photos,
       waiting: Object.keys(await m.outstandingPhotos()),
-      ids: [zip.id, json.id],
+      countInNextZIP: full.files.size,
+      ids: photos.map((p: { id: string }) => p.id),
     };
   });
   expect(result).toMatchObject({
-    preview: 2,
-    pending: 2,
+    preview: 4,
+    pending: 4,
     omitted: 0,
     before: 'BAD!',
-    recovered: 2,
+    recovered: 4,
+    countInNextZIP: 4,
     waiting: [],
   });
   await load(page);
@@ -871,6 +882,8 @@ test('a stronger manifest keeps suspect bytes pending until a verified ZIP or em
     );
   }, result.ids);
   expect(copies).toEqual([
+    ['GOOD', 'BAD!'],
+    ['GOOD', 'BAD!'],
     ['GOOD', 'BAD!'],
     ['GOOD', 'BAD!'],
   ]);
@@ -934,4 +947,30 @@ test('an off-only backup can be confirmed and an older restore cannot undo decis
   }, fixture);
   expect(result).toMatchObject({ waiting: [], tomb: fixture.tomb, link: fixture.off });
   expect(result.conflict).toBeUndefined();
+});
+
+test('recovering deleted bytes from an older file leaves a newer unlink in place', async ({
+  page,
+}) => {
+  await load(page);
+  const result = await page.evaluate(async () => {
+    const m = (window as any).m;
+    const { linkDocument, unlinkDocument, tripDocLinks } = await import('/src/lib/attachments.ts');
+    const tripId = await m.createTrip('custom');
+    const id = await m.addPhoto(new Blob(['original']), { tripId, kind: 'receipt' });
+    const booking = { kind: 'need', ref: 'flight:outbound' } as const;
+    await linkDocument(id, booking);
+    const old = await m.readBackupFile(await m.buildZipBackup());
+    await unlinkDocument(id, booking);
+    const [off] = await tripDocLinks(tripId);
+    await m.deletePhoto(id);
+    const result = await m.importBackup(old.backup, old.files);
+    return {
+      restored: result.photos,
+      linked: result.links,
+      bytes: await (await m.db.photos.get(id)).blob.text(),
+      offKept: JSON.stringify(await tripDocLinks(tripId)) === JSON.stringify([off]),
+    };
+  });
+  expect(result).toEqual({ restored: 1, linked: 0, bytes: 'original', offKept: true });
 });

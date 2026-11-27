@@ -2001,3 +2001,37 @@ test('clearing the last outbound date removes the derived span and contradictory
   });
   for (const reason of result.reasons) expect(reason).toContain('before arrival');
 });
+
+test('add-only restore preserves recorded endpoints and a cleared return leaves duration unknown', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { createTrip, updateTrip } = await import('/src/lib/trips.ts');
+    const { db } = await import('/src/lib/db.ts');
+    const { buildDataBackup, importBackup } = await import('/src/lib/export.ts');
+    const { tripStartIso, tripEndIso, tripDays } = await import('/src/lib/trip-shape.ts');
+    const id = await createTrip('custom');
+    await updateTrip(id, { startDate: '2027-03-12', homeward: { day: '2027-03-18' } });
+    await db.trips.update(id, { endDate: '2027-03-17' });
+    const backup = await buildDataBackup();
+    const preview = await importBackup(backup, new Map(), { dryRun: true });
+    const saved = await importBackup(backup);
+    const unchanged = (await db.trips.get(id))!.endDate;
+    await db.trips.update(id, { endDate: '2027-03-18' }); // This endpoint is derived.
+    await updateTrip(id, { homeward: {} });
+    const afterClear = (await db.trips.get(id))!;
+    return {
+      filled: [preview.filled, saved.filled],
+      unchanged,
+      dates: [afterClear.endDate, tripStartIso(afterClear, []), tripEndIso(afterClear, [])],
+      days: tripDays(afterClear, []),
+    };
+  });
+  expect(result).toEqual({
+    filled: [0, 0],
+    unchanged: '2027-03-17',
+    dates: ['', '2027-03-12', ''],
+    days: 0,
+  });
+});

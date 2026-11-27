@@ -1,4 +1,12 @@
-import { db, requireTrip, type City, type DepartPlan, type OutboundPlan, type Trip } from './db';
+import {
+  db,
+  requireTrip,
+  requireTripTarget,
+  type City,
+  type DepartPlan,
+  type OutboundPlan,
+  type Trip,
+} from './db';
 import { presetByKey } from './presets';
 import { newId } from './ids';
 import { seedSkeleton } from './expenses';
@@ -7,7 +15,7 @@ import { tripDocLinks } from './attachments';
 import { anchorHomeTicket } from './needs';
 import { legExit } from './readiness';
 import { safeLink, type LinkFacts } from './options';
-import { docLinkKey, same } from './sync';
+import { bookingTarget, docLinkKey, same } from './sync';
 import {
   derivedTripFields,
   tripDateSources,
@@ -101,19 +109,33 @@ export async function startTrip(key: string, start: TripStart): Promise<string> 
   });
 }
 
+async function checkCoverage(
+  tripId: string,
+  next?: DepartPlan,
+  before?: DepartPlan,
+): Promise<void> {
+  for (const field of ['ticketBy', 'coveredBy'] as const) {
+    if (next?.[field] === before?.[field]) continue;
+    const target = bookingTarget(next?.[field]);
+    if (target?.table === 'stops') throw new Error('A stop booking cannot cover this journey.');
+    if (target) await requireTripTarget(tripId, 'cities', target.id);
+  }
+}
+
 export async function updateTrip(id: string, patch: Partial<Trip>): Promise<void> {
   const cover = patch.coverPhotoId;
   const tables = cover ? [db.trips, db.cities, db.photos, db.kv] : [db.trips, db.cities];
   await db.transaction('rw', tables, async () => {
-    if (cover) {
+    const before = await requireTrip(id);
+    if (cover && before.coverPhotoId !== cover) {
       const photo = (await db.photos.get(cover)) ?? (await outstandingPhotos())[cover];
-      if (photo && photo.tripId !== id) throw new Error('That cover belongs to another trip.');
+      if (!photo) throw new Error('That cover no longer exists.');
+      if (photo.tripId !== id) throw new Error('That cover belongs to another trip.');
     }
-    const before = await db.trips.get(id);
+    await checkCoverage(id, patch.outbound, before.outbound);
+    await checkCoverage(id, patch.homeward, before.homeward);
     const dates =
-      before && ('outbound' in patch || 'homeward' in patch)
-        ? await storedTripDateSources(before.id)
-        : [];
+      'outbound' in patch || 'homeward' in patch ? await storedTripDateSources(before.id) : [];
     await db.trips.update(id, { ...patch, updatedAt: Date.now() });
     if (dates.length) await recomputeTripDerived(id, dates);
   });
@@ -151,7 +173,7 @@ export async function addCity(
     const legs = await db.cities.where('tripId').equals(tripId).toArray();
     // A leg after the last one changes which flight is the flight home.
     await anchorHomeTicket(tripId, legs);
-    await db.cities.add({
+    const city: City = {
       name,
       currency,
       order: legs.length,
@@ -159,7 +181,12 @@ export async function addCity(
       ...extra,
       id,
       tripId,
-    });
+    };
+    const problem = legOrderProblem(city);
+    if (problem) throw new LegError(problem);
+    await checkCoverage(tripId, city.entry);
+    await checkCoverage(tripId, city.exit);
+    await db.cities.add(city);
     await recomputeTripDerived(tripId, dates);
   });
   return id;
@@ -180,11 +207,11 @@ export async function updateCity(id: string, patch: Partial<City>): Promise<void
   // checked against the first instead of both passing on the old leg.
   await db.transaction('rw', db.trips, db.cities, async () => {
     const city = await db.cities.get(id);
-    if (city) {
-      const problem = legOrderProblem({ ...city, ...patch });
-      if (problem) throw new LegError(problem);
-    }
-    if (!city) return;
+    if (!city) throw new Error('This leg no longer exists.');
+    const problem = legOrderProblem({ ...city, ...patch });
+    if (problem) throw new LegError(problem);
+    await checkCoverage(city.tripId, patch.entry, city.entry);
+    await checkCoverage(city.tripId, patch.exit, city.exit);
     const dates = await storedTripDateSources(city.tripId);
     await db.cities.update(id, { ...patch, tripId: city.tripId });
     await recomputeTripDerived(city.tripId, dates);

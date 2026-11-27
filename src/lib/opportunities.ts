@@ -12,6 +12,7 @@ import {
 import { destTransferByCity, hotelNightCost, ukTransferByAirport } from './insights';
 import { currencyForCountry } from './currencies';
 import { scenarioPattern, type StopoverScenario } from './trip-shape';
+import { same } from './sync';
 import { isIsoDay, suggestTz, HOME_TZ } from './tz';
 import {
   accommodationUndecided,
@@ -129,7 +130,7 @@ function destinationFor(
   return country ? candidates.find((o) => !destinationName(o.country)) : candidates[0];
 }
 
-/** Two options describe the same trip when their dates and airports match. */
+/** A newer quote refreshes the same services, leaving alternatives side by side. */
 function sameConfiguration(a: TripOption, b: TripOption): boolean {
   return (
     a.outDate === b.outDate &&
@@ -137,7 +138,13 @@ function sameConfiguration(a: TripOption, b: TripOption): boolean {
     a.outRoute.join() === b.outRoute.join() &&
     a.backRoute.join() === b.backRoute.join() &&
     (a.outDep ?? '') === (b.outDep ?? '') &&
-    (a.backDep ?? '') === (b.backDep ?? '')
+    (a.backDep ?? '') === (b.backDep ?? '') &&
+    (a.outArr ?? '') === (b.outArr ?? '') &&
+    (a.backArr ?? '') === (b.backArr ?? '') &&
+    (a.outArrDay ?? 0) === (b.outArrDay ?? 0) &&
+    (a.backArrDay ?? 0) === (b.backArrDay ?? 0) &&
+    (a.outFlights ?? '').trim().toUpperCase() === (b.outFlights ?? '').trim().toUpperCase() &&
+    (a.backFlights ?? '').trim().toUpperCase() === (b.backFlights ?? '').trim().toUpperCase()
   );
 }
 
@@ -293,6 +300,7 @@ export interface ChosenTrip {
  */
 async function carryQuotes(tripId: string, option: TripOption, party: number): Promise<void> {
   const rows = await db.expenses.where('tripId').equals(tripId).toArray();
+  const legs = await db.cities.where('tripId').equals(tripId).sortBy('order');
   const each = (pp: number | undefined, ccy: string | undefined, local: number | undefined) =>
     pp == null
       ? null
@@ -307,11 +315,14 @@ async function carryQuotes(tripId: string, option: TripOption, party: number): P
     ['flight:outbound', each(option.outFarePP, option.outFareCcy, option.outFareLocal)],
     ['flight:inbound', each(option.backFarePP, option.backFareCcy, option.backFareLocal)],
   ] as const) {
-    if (!quote) continue;
     const row = rows.find((e) => e.need === key);
     // No row waiting (a Custom trip seeds none): the quote is not worth
     // inventing a ledger row for, and Before-you-go still asks for the ticket.
-    if (row) await db.expenses.update(row.id, { quote });
+    if (row && (quote || key === 'flight:inbound'))
+      await db.expenses.update(row.id, {
+        ...(key === 'flight:inbound' ? { needLeg: legs.at(-1)?.id } : {}),
+        ...(quote ? { quote } : {}),
+      });
   }
 }
 
@@ -320,14 +331,24 @@ async function carryQuotes(tripId: string, option: TripOption, party: number): P
  * states, leaving home, the flight home, the hotel night where it falls and —
  * for a two-city row — the stopover pattern the app already knows.
  */
-export async function chooseOption(opp: Opportunity, option: TripOption): Promise<ChosenTrip> {
-  if (accommodationUndecided(option)) throw new Error('Choose where you will sleep in Edit first.');
-  return db.transaction('rw', db.trips, db.cities, db.expenses, async () => {
+export async function chooseOption(opp: Opportunity, selection: TripOption): Promise<ChosenTrip> {
+  return db.transaction('rw', db.opportunities, db.trips, db.cities, db.expenses, async () => {
+    const current = await db.opportunities.get(opp.id);
+    const option = current?.options.find((o) => o.id === selection.id);
+    if (!option) throw new Error('This option was removed. Choose an option that is still listed.');
+    if (!same(option, selection) || current?.city !== opp.city || current.country !== opp.country)
+      throw new Error('This option changed. Review the current details before choosing it again.');
+    if (accommodationUndecided(option))
+      throw new Error('Choose where you will sleep in Edit first.');
+    const arriveAt = option.outRoute.at(-1);
+    const leavesFrom = option.backRoute[0];
+    const openJaw = arriveAt && leavesFrom && arriveAt !== leavesFrom;
+    const scenario = openJaw ? undefined : option.scenario;
     const toFill: string[] = [];
     const allCities = await db.cities.toArray();
     const currency = currencySeen(opp.city, allCities, opp.country);
     if (!currency) toFill.push(`the currency for ${opp.city}`);
-    const tripId = await createTrip(presetForOption(option));
+    const tripId = await createTrip(presetForOption({ ...option, scenario }));
     // The fares are per person for the party the search priced; starting the
     // trip with a different number would make its own figures disagree with the
     // one that was compared.
@@ -381,24 +402,24 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
     const landing = wall(option.outDate, option.outArr, option.outArrDay ?? 0);
     const leaving = wall(option.backDate, option.backDep);
     // Where you land at the far end: the way in from it is its own journey.
-    const arriveAt = option.outRoute[option.outRoute.length - 1];
     const entry = arriveAt && arriveAt !== option.outRoute[0] ? { hub: arriveAt } : undefined;
     // An open jaw: you fly home from somewhere other than where you landed, so
     // the trip has a second place in it that the row never names. One leg with
     // an arrival in one city and a departure from another would be a lie, so the
     // trip is laid out as the row states and this is said plainly instead.
-    const leavesFrom = option.backRoute[0];
-    if (!option.scenario && arriveAt && leavesFrom && leavesFrom !== arriveAt)
+    if (openJaw) {
       toFill.push(
-        `the leg you fly home from (${leavesFrom}) — you land at ${arriveAt}, so this trip has two places in it`,
+        `the place and time zone for ${leavesFrom}, and how you get there from ${arriveAt}`,
       );
+      if (option.scenario) toFill.push('where the stopover and hotel night fit');
+    }
 
-    if (option.scenario) {
-      const pattern = scenarioPattern(option.scenario as StopoverScenario);
+    if (scenario) {
+      const pattern = scenarioPattern(scenario as StopoverScenario);
       const stopoverName = viaCode(option) ?? 'Stopover';
       await applyStopoverScenario(
         tripId,
-        option.scenario as StopoverScenario,
+        scenario as StopoverScenario,
         { name: stopoverName, currency: currencySeen(stopoverName, allCities) },
         { name: opp.city, currency },
       );
@@ -442,12 +463,19 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
       const night = (option.paidNights ?? 0) > 0 || /hotel/i.test(option.overnight ?? '');
       await addCity(tripId, opp.city, currency, {
         arrival: landing,
-        departure: leaving,
         ...(entry ? { entry } : {}),
-        sleep: night ? 'hotel' : /airport sleep/i.test(option.overnight ?? '') ? 'airport' : 'none',
+        ...(!openJaw ? { departure: leaving, exit: homeExit } : {}),
+        sleep:
+          openJaw && option.scenario
+            ? 'none'
+            : night
+              ? 'hotel'
+              : /airport sleep/i.test(option.overnight ?? '')
+                ? 'airport'
+                : 'none',
         ...(suggestTz(opp.city, currency) ? { tz: suggestTz(opp.city, currency) } : {}),
-        exit: homeExit,
       });
+      if (openJaw) await addCity(tripId, leavesFrom, '', { departure: leaving, exit: homeExit });
       if (night) toFill.push('where you are staying');
     }
 

@@ -1332,3 +1332,79 @@ test('ambiguous Finder cities keep each country and a rebased edit cannot revers
   expect(result.error).toContain('return is dated before');
   expect(result.dates).toEqual([['2027-03-15', '2027-03-16']]);
 });
+
+test('Finder preserves distinct services and promotes only the current option with both open-jaw endpoints', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { addFinderRows, chooseOption, listedOption, putOption, removeOption } =
+      await import('/src/lib/opportunities.ts');
+    const option = {
+      id: 'synthetic-a',
+      outDate: '2027-03-12',
+      backDate: '2027-03-14',
+      outRoute: ['STN', 'VRN'],
+      backRoute: ['TIA', 'LGW'],
+      outDep: '09:00',
+      outArr: '12:00',
+      outFlights: 'ZZ 101',
+      backDep: '18:00',
+      backArr: '20:00',
+      backFlights: 'ZZ 201',
+      paidNights: 1,
+      outFarePP: 15,
+      backFarePP: 20,
+    };
+    const first = { city: 'Verona', country: 'Italy', option };
+    const second = {
+      ...first,
+      option: { ...option, id: 'synthetic-b', outArr: '13:00', outFlights: 'ZZ 102' },
+    };
+    const added = await addFinderRows([first, second]);
+    const refreshed = await addFinderRows([second, first]);
+    const opp = (await db.opportunities.toCollection().first())!;
+    const shown = [listedOption([opp], first)?.id, listedOption([opp], second)?.id];
+    const refusal = async (candidate: typeof option) =>
+      await chooseOption(opp, candidate).then(
+        () => '',
+        (error: Error) => error.message,
+      );
+    await putOption(opp.id, { ...option, backFarePP: 22 });
+    const stale = await refusal(option);
+    await removeOption(opp.id, second.option.id);
+    const removed = await refusal(second.option);
+    const count = await db.trips.count();
+    const current = (await db.opportunities.get(opp.id))!;
+    const { tripId } = await chooseOption(current, current.options[0]);
+    const legs = await db.cities.where('tripId').equals(tripId).sortBy('order');
+    const expenses = await db.expenses.where('tripId').equals(tripId).toArray();
+    const home = expenses.find((e) => e.need === 'flight:inbound');
+    return {
+      added,
+      refreshed,
+      shown,
+      stale,
+      removed,
+      count,
+      legs: legs.map((l) => [l.name, l.entry?.hub, l.arrival, l.exit?.hub, l.departure]),
+      quote: [home?.needLeg === legs[1]?.id, home?.quote?.amountGBP, home?.skeleton],
+      landing: (await db.trips.get(tripId))?.homeward?.hub,
+    };
+  });
+  expect(result).toEqual({
+    added: { opportunities: 1, added: 2, refreshed: 0 },
+    refreshed: { opportunities: 0, added: 0, refreshed: 2 },
+    shown: ['synthetic-a', 'synthetic-b'],
+    stale: expect.stringContaining('changed'),
+    removed: expect.stringContaining('removed'),
+    count: 0,
+    legs: [
+      ['Verona', 'VRN', '2027-03-12T12:00', undefined, undefined],
+      ['TIA', undefined, undefined, 'TIA', '2027-03-14T18:00'],
+    ],
+    quote: [true, 44, true],
+    landing: 'LGW',
+  });
+});

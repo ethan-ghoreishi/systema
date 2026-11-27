@@ -1,4 +1,12 @@
-import { db, requireTrip, requireSameTrip, type City, type Moment, type Stop } from './db';
+import {
+  db,
+  requireTrip,
+  requireSameTrip,
+  requireTripTarget,
+  type City,
+  type Moment,
+  type Stop,
+} from './db';
 import { instantToWall, wallLabel, wallToInstant } from './tz';
 import { activeLegId, tripEndIso } from './trip-shape';
 import type { Trip } from './db';
@@ -70,9 +78,10 @@ export async function addMoment(input: MomentInput): Promise<string> {
   await db.transaction('rw', db.trips, db.cities, db.stops, db.moments, async () => {
     await requireTrip(row.tripId);
     const stop = stopId ? await db.stops.get(stopId) : undefined;
+    if (stopId && !stop) throw new Error('That stop no longer exists.');
     requireSameTrip(row.tripId, stop);
     alignToStop(row, stop);
-    requireSameTrip(row.tripId, row.cityId ? await db.cities.get(row.cityId) : undefined);
+    await requireTripTarget(row.tripId, 'cities', row.cityId);
     await db.moments.add(row);
   });
   return id;
@@ -122,13 +131,16 @@ export async function updateMoment(
     const next = { ...current, ...patch };
     const cities = await db.cities.where('tripId').equals(current.tripId).toArray();
     const stop = next.stopId ? await db.stops.get(next.stopId) : undefined;
+    if (next.stopId && next.stopId !== current.stopId && !stop)
+      throw new Error('That stop no longer exists.');
     if (current.stopId && !next.stopId && patch.lat == null && patch.lng == null) {
       delete next.lat;
       delete next.lng;
     }
     requireSameTrip(current.tripId, next);
     requireSameTrip(current.tripId, stop);
-    requireSameTrip(current.tripId, next.cityId ? await db.cities.get(next.cityId) : undefined);
+    if (next.cityId !== current.cityId)
+      await requireTripTarget(current.tripId, 'cities', next.cityId);
     alignToStop(next, stop);
     if (!('at' in patch)) keepMomentDate(next, zoneOf(current, cities), zoneOf(next, cities));
     validateMoment(next);

@@ -595,7 +595,8 @@ library. Also parked: strict JSON itinerary import, an accreting lens library, a
 engine, AI-assisted candidate sorting, logistics beyond the countdown, journal
 import, and photo-to-lens tagging. Deliberately not built — kept simple.
 
-
-When a backup describes a photo more precisely than the device can verify, the
-existing copy stays in place while Restore or Sync looks for verified bytes.
-After a verified replacement, Settings offers the previous local copy for download.
+Restore and manual Sync check held originals against their recorded identity,
+even when the manifest agrees. A damaged local copy stays in place until a
+verified replacement arrives. Settings offers any readable previous copies
+for download. Routine background sync transfers changes and retries known
+problems without re-reading the whole photo library.

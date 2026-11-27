@@ -143,6 +143,7 @@
       ...said.map((m) => ({
         id: m.id,
         tripId: m.tripId,
+        held: held.has(m.id),
         canGiveUp: !m.unchecked && !held.has(m.id),
         why: m.unchecked
           ? 'The NAS could not confirm this file. Check again later.'
@@ -153,6 +154,7 @@
       ...waiting.map((m) => ({
         id: m.id,
         tripId: m.tripId,
+        held: held.has(m.id),
         canGiveUp: !held.has(m.id),
         why: held.has(m.id)
           ? 'The local copy is kept. A verified original is still needed.'
@@ -162,6 +164,8 @@
       })),
     ];
   });
+  const missingHere = $derived(notHere.filter((m) => !m.held).length);
+  const heldForRecovery = $derived(notHere.length - missingHere);
   const testConnection = () =>
     run('Testing the connection…', async () => {
       const r = await nasBackup.testConnection();
@@ -191,13 +195,17 @@
         text: `Last sync failed (${where}): ${nasBackup.lastError || a.message}`,
       };
     }
-    const away = notHere.length;
-    if (n || a.partial || away)
+    if (n || a.partial || notHere.length)
       return {
         tone: 'warn',
         text: `Partly backed up: data saved ${when(nasBackup.lastSyncAt)}${[
           n ? `; ${n} photo${n === 1 ? '' : 's'} from this device not on the NAS` : '',
-          away ? `; ${away} original${away === 1 ? '' : 's'} listed but not on this device` : '',
+          missingHere
+            ? `; ${missingHere} original${missingHere === 1 ? '' : 's'} listed but not on this device`
+            : '',
+          heldForRecovery
+            ? `; ${heldForRecovery} held original${heldForRecovery === 1 ? '' : 's'} awaiting recovery`
+            : '',
         ].join('')}.`,
       };
     return { tone: 'ok', text: `Backed up ${when(a.at)}.` };
@@ -404,10 +412,13 @@
                 const saved = await db.kv.get(key);
                 if (saved?.value instanceof Blob)
                   downloadBlob(
-                    `previous-${photoRef(key.slice(RECOVERY_COPY.length))}.bin`,
+                    `previous-${photoRef(key.slice(RECOVERY_COPY.length).split(':')[0])}.bin`,
                     saved.value,
                   );
-              }}>Save previous copy of {photoRef(key.slice(RECOVERY_COPY.length))}</button
+              }}
+              >Save previous copy of {photoRef(
+                key.slice(RECOVERY_COPY.length).split(':')[0],
+              )}</button
             >
           {/each}
         </details>
@@ -415,8 +426,13 @@
       {#if notHere.length}
         <details class="backup-list">
           <summary>
-            {notHere.length} photo{notHere.length > 1 ? 's' : ''}
-            listed but not here yet
+            {#if missingHere}
+              {missingHere} photo{missingHere === 1 ? '' : 's'} listed but not here yet
+            {/if}
+            {#if heldForRecovery}
+              {missingHere ? ' · ' : ''}{heldForRecovery}
+              held original{heldForRecovery === 1 ? '' : 's'} awaiting recovery
+            {/if}
           </summary>
           <p class="hint">
             {nasBackup.missing ? `Last looked for ${when(nasBackup.missing.at)}. ` : ''}They stay

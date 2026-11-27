@@ -411,9 +411,9 @@ export function ukTransferByAirport(
   const byHub: Record<string, Sample[]> = {};
   for (const e of realExpenses(expenses)) {
     if (e.subcategory !== UK_TRANSFER || e.fxPending || !(e.amountGBP > 0)) continue;
-    const text = `${e.description} ${e.notes}`.toLowerCase();
-    const named = Object.entries(LONDON_HUBS).find(([name]) => text.includes(name))?.[1];
     const trip = byTrip.get(e.tripId);
+    const party = trip?.partySize;
+    if (!party || party < 1 || !Number.isInteger(party)) continue;
     const out = trip?.outbound?.hub?.trim().toUpperCase();
     const back = trip?.homeward?.hub?.trim().toUpperCase();
     const backKey = 'transfer-uk:back';
@@ -429,20 +429,19 @@ export function ukTransferByAirport(
         ? trip?.homeward?.coveredBy === outKey
         : direction === backKey && trip?.outbound?.coveredBy === backKey;
     const both = covered || /\(return\)/i.test(e.description);
-    // A combined price for different airports does not identify either fare.
-    const hub =
-      both && out && back && out !== back
-        ? undefined
-        : (named ??
-          (direction === backKey
-            ? back
-            : direction === outKey
-              ? out
-              : back && out !== back && !both
-                ? undefined
-                : out || back));
+    const text = e.description.toLowerCase();
+    const named = Object.entries(LONDON_HUBS).filter(([name]) => text.includes(name));
+    const airport = named.length === 1 ? named[0][1] : undefined;
+    // For a combined purchase, both known endpoints must be the same airport.
+    // An older receipt with no structured journey can itself name a return route.
+    let hub: string | undefined;
+    if (both) hub = out || back ? (out === back ? out : undefined) : airport;
+    else if (direction === backKey) hub = back || airport;
+    else if (direction === outKey) hub = out || airport;
+    else if (named.length < 2)
+      hub = airport || (out && back && out !== back ? undefined : out || back);
     if (!hub) continue;
-    const perPerson = e.amountGBP / Math.max(1, trip?.partySize || 1) / (both ? 2 : 1);
+    const perPerson = e.amountGBP / party / (both ? 2 : 1);
     (byHub[hub] ??= []).push({ value: perPerson, date: e.date });
   }
   const out: Record<string, MeasuredCost> = {};

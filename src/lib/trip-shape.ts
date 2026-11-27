@@ -115,15 +115,14 @@ export function tripStartIso(trip: Trip, cities: City[]): string {
 }
 
 export function tripEndIso(trip: Trip, cities: City[]): string {
-  const span = knownSpan(trip, cities);
-  return span?.end || trip.endDate || (span ? '' : trip.startDate) || '';
+  return knownSpan(trip, cities)?.end || trip.endDate || '';
 }
 
 export function tripDepartureLocal(trip: Trip, cities: City[]): string {
   return tripDateSources(trip, cities).returnFlightAt || trip.returnFlightAt;
 }
 
-/** Only the source that supplied a cached value can clear it. */
+/** A changed source can update its cached value. Independent dates are kept. */
 export function derivedTripFields(
   trip: Trip,
   cities: City[],
@@ -132,9 +131,9 @@ export function derivedTripFields(
   const sources = tripDateSources(trip, cities);
   const next: Partial<Trip> = {};
   for (const key of ['startDate', 'endDate', 'returnFlightAt'] as const) {
-    if (sources[key]) next[key] = sources[key];
-    else if (before.some((previous) => previous[key] && previous[key] === trip[key]))
-      next[key] = '';
+    const wasDerived = before.some((previous) => previous[key] && previous[key] === trip[key]);
+    if (trip[key] && before.length && !wasDerived) continue;
+    if (sources[key] || wasDerived) next[key] = sources[key];
   }
   if (cities.some((c) => c.arrival || c.departure || (c.sleep && c.sleep !== 'none'))) {
     next.accommodation = cities.some((c) => c.sleep === 'hotel');

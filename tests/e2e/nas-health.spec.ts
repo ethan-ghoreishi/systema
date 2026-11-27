@@ -231,7 +231,9 @@ test('a damaged copy on this device never overwrites a good copy on the NAS', as
     ids,
   );
   nas.serve.set(ids[1], Buffer.alloc(600, 9));
-  expect((await sync(phone)).message).toContain('not the original saved');
+  const first = await sync(phone);
+  expect(first.message).toContain('not the original saved');
+  expect(first.message).toContain('1 photo downloaded'); // matching metadata, damaged held file
   const checked = await app(phone, (m) => m.nasBackup.check());
   expect(checked.message).toContain('not the original that was saved');
   expect(checked.message).not.toContain('will upload again');
@@ -241,9 +243,16 @@ test('a damaged copy on this device never overwrites a good copy on the NAS', as
   expect(ids.map((id) => nas.photos.get(id))).toEqual(good);
   expect(nas.photoPosts - posts).toBe(1); // only the original without a recorded identity was sent
   const failures = await app(phone, (m) => m.nasBackup.failures);
-  expect(failures[ids[0]].kind).toBe('unreadable'); // not sent at all
+  expect(failures[ids[0]]).toBeUndefined(); // recovered instead of being sent
   expect(failures[ids[1]]).toBeUndefined();
   expect(outcome.message).toContain('1 photo downloaded');
+  expect(
+    await app(
+      phone,
+      async (m, id) => [...new Uint8Array(await (await m.db.photos.get(id)).blob.arrayBuffer())],
+      ids[0],
+    ),
+  ).toEqual([...good[0]]);
   const recovered = await app(
     phone,
     async (m, id) => ({

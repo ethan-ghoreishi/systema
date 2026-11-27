@@ -373,10 +373,11 @@ test('changed Finder accommodation and airports recalculate costs, while unknown
     const edited = (await db.opportunities.get(id))!.options[0];
     const facts = { ukTransfer: {}, destTransfer: {}, hotelNight: null, partySize: 2 };
     const price = priceOption(edited, facts, 'Faro');
-    const undecided = { ...edited, paidNights: undefined, overnight: undefined };
+    await putOption(id, { ...edited, paidNights: undefined, overnight: undefined });
+    const current = (await db.opportunities.get(id))!;
     let refused = false;
     try {
-      await chooseOption((await db.opportunities.get(id))!, undecided);
+      await chooseOption(current, current.options[0]);
     } catch {
       refused = true;
     }
@@ -482,36 +483,45 @@ test('an option with no cost is never labelled the best one', async ({ page }) =
 test('choosing a trip rolls back all new rows when a leg cannot be written', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { db } = await import('/src/lib/db.ts');
-    const { createOpportunity, chooseOption } = await import('/src/lib/opportunities.ts');
+    const { createOpportunity, chooseOption, putOption } =
+      await import('/src/lib/opportunities.ts');
     const id = await createOpportunity('Faro', 'Portugal');
+    await putOption(id, {
+      id: 'synthetic-option',
+      outDate: '2027-02-12',
+      backDate: '2027-02-12',
+      outRoute: ['LTN', 'FAO'],
+      backRoute: ['FAO', 'LTN'],
+      outFarePP: 20,
+      backFarePP: 30,
+      paidNights: 0,
+    });
+    const opp = (await db.opportunities.get(id))!;
     const fail = () => {
       throw new Error('Synthetic disk full');
     };
     db.cities.hook('creating', fail);
-    let refused = false;
+    let refusal = '';
     try {
-      await chooseOption((await db.opportunities.get(id))!, {
-        id: 'synthetic-option',
-        outDate: '2027-02-12',
-        backDate: '2027-02-12',
-        outRoute: ['LTN', 'FAO'],
-        backRoute: ['FAO', 'LTN'],
-        outFarePP: 20,
-        backFarePP: 30,
-      });
-    } catch {
-      refused = true;
+      await chooseOption(opp, opp.options[0]);
+    } catch (err) {
+      refusal = (err as Error).message;
     } finally {
       db.cities.hook('creating').unsubscribe(fail);
     }
     return {
-      refused,
+      refusal,
       trips: await db.trips.count(),
       expenses: await db.expenses.count(),
       opportunities: await db.opportunities.count(),
     };
   });
-  expect(result).toEqual({ refused: true, trips: 0, expenses: 0, opportunities: 1 });
+  expect(result).toEqual({
+    refusal: 'Synthetic disk full',
+    trips: 0,
+    expenses: 0,
+    opportunities: 1,
+  });
 });
 
 test('booking keeps concurrent trip edits and never consumes another need’s placeholder', async ({

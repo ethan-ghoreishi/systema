@@ -757,6 +757,7 @@ describe('documents and what they are for', () => {
       const m = mergeRecords(start, l, r, true).merged;
       expect(m.photosMeta).toEqual([]);
       expect(m.kv.map((k) => k.key)).toContain(tomb.key);
+      expect(m.kv).toContainEqual(offRow);
     }
     expect(docLink(offRow)).toEqual(offRow.value);
   });

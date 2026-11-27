@@ -405,7 +405,7 @@ test('checking the NAS copy reports accurately and changes nothing', async ({ ma
   await sync(phone);
   const check = () => phone.evaluate(() => (window as any).m.nasBackup.check());
   expect((await check()).message).toContain(
-    '1 trip, 0 expenses, 1 photo. Every photo it lists is on the NAS. This device and the NAS match.',
+    '1 trip, 0 expenses, 1 photo. Every photo it lists is on the NAS. The data snapshots match.',
   );
 
   await app(phone, (m, id) => m.updateTrip(id, { planText: 'Not synced yet' }), trip);
@@ -418,6 +418,69 @@ test('checking the NAS copy reports accurately and changes nothing', async ({ ma
   expect(r.message).toContain('A sync would bring 0 changes here and send 1 change.');
   expect({ posts: nas.dataPosts, files: nas.files.size }).toEqual(before);
   expect((await state(phone)).trips[0].planText).toBe('Not synced yet');
+});
+
+test('held verification and recovery agree even when the recorded hashes already match', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const { trip } = await seedTrip(phone);
+  const id = await app(
+    phone,
+    (m, tripId) =>
+      m.addPhoto(new Blob(['GOOD']), {
+        tripId,
+        kind: 'cover',
+      }),
+    trip,
+  );
+  nas.failPhotos.set(id, 413);
+  expect((await sync(phone)).message).toContain('1 photo from this device not on the NAS yet');
+  nas.failPhotos.clear();
+  nas.photos.set(id, Buffer.from('GOOD'));
+
+  const damage = (bytes: string) =>
+    app(
+      phone,
+      async (m, { id, bytes }) => {
+        const p = await m.db.photos.get(id);
+        await m.db.photos.put({ ...p, blob: new Blob([bytes]) });
+      },
+      { id, bytes },
+    );
+  await damage('BAD!');
+  const check = await app(phone, (m) => m.nasBackup.check());
+  expect(check.ok).toBe(false);
+  expect(check.message).toContain('1 held original could not be verified');
+  const retry = await app(phone, (m) => m.nasBackup.retryFailed());
+  expect(retry.message).toBe('No failed photos to retry.');
+  await phone.evaluate(() => (location.hash = '/settings'));
+  await expect(phone.getByText('1 held original awaiting recovery', { exact: true })).toBeVisible();
+  expect((await sync(phone)).message).toContain('1 photo downloaded');
+
+  // An automatic idle sync leaves the library alone. Explicit sync verifies again.
+  await damage('NOPE');
+  expect((await app(phone, (m) => m.nasBackup.sync(false))).message).toBe('Data up to date.');
+  expect((await sync(phone)).message).toContain('1 photo downloaded');
+  const saved = await app(
+    phone,
+    async (m, id) => {
+      const copies = await m.db.kv
+        .where('key')
+        .startsWith('local:previous-original:' + id)
+        .toArray();
+      return {
+        original: await (await m.db.photos.get(id)).blob.text(),
+        previous: await Promise.all(copies.map((copy: { value: Blob }) => copy.value.text())),
+        failures: await m.db.kv.get('local:nasFailures'),
+      };
+    },
+    id,
+  );
+  expect(saved.original).toBe('GOOD');
+  expect(saved.previous).toEqual(['BAD!', 'NOPE']);
+  expect(saved.failures?.value).toEqual({});
 });
 
 test('a deleted trip comes back, photos included, from an older NAS snapshot file', async ({
@@ -1560,7 +1623,12 @@ test('preview, restore and sync refuse a newly resolved cross-trip expense in bo
       linkDevice,
       async (m, { b, id }) => {
         const doc = await m.addPhoto(new Blob(['receipt']), { tripId: b, kind: 'receipt' });
-        await m.linkDocument(doc, { kind: 'expense', ref: id });
+        // A historical unresolved link can survive locally. It may not resolve
+        // to a different trip when a later copy happens to supply its target.
+        await m.db.kv.put({
+          key: `doc-link:${doc}:expense:${id}`,
+          value: { docId: doc, tripId: b, kind: 'expense', ref: id, at: 1 },
+        });
       },
       { b, id },
     );
@@ -1575,12 +1643,115 @@ test('preview, restore and sync refuse a newly resolved cross-trip expense in bo
           dryRun,
         }),
       ).rejects.toThrow('another trip');
+    expect((await app(other, (m) => m.nasBackup.check())).message).toContain('another trip');
     expect((await sync(other)).message).toContain('another trip');
     expect(await state(other)).toEqual(before);
     expect(nas.photoPosts).toBe(uploads);
     expect(nas.dataPosts).toBe(1);
     expect(nas.latest()).toEqual(backup);
   }
+});
+
+test('a NAS recovery follows the current Moment before and during the download', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const { trip, stop: a } = await seedTrip(phone);
+  const ids = await app(
+    phone,
+    async (m, { trip, a }) => {
+      const b = await m.addStop(trip, 'Stop B');
+      const moment = await m.addMoment({
+        tripId: trip,
+        cityId: null,
+        stopId: a,
+        title: 'Walk',
+        at: 42,
+      });
+      const id = await m.addPhoto(new Blob(['original']), {
+        tripId: trip,
+        stopId: a,
+        momentId: moment,
+        kind: 'stop',
+      });
+      return { b, moment, id };
+    },
+    { trip, a },
+  );
+  await sync(phone);
+  const snapshot = nas.latest();
+  const other = await device(makeContext, nas);
+  const queued = await app(
+    other,
+    async (m, { snapshot, ids }) => {
+      await m.importBackup({ ...snapshot, photosMeta: [] });
+      await m.updateMoment(ids.moment, { stopId: ids.b });
+      await m.importBackup({ ...snapshot, moments: undefined });
+      return (await m.outstandingPhotos())[ids.id].stopId;
+    },
+    { snapshot, ids },
+  );
+  expect(queued).toBe(ids.b);
+
+  const requested = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const download = '**/*kind=photo&id=' + ids.id;
+  await other.route(download, async (route) => {
+    requested.resolve();
+    await resume.promise;
+    await route.fallback();
+  });
+  const restoring = app(other, async (m) =>
+    m.nasBackup.restorePhotos(Object.values(await m.outstandingPhotos())),
+  );
+  try {
+    await Promise.race([
+      requested.promise,
+      restoring.then(() => {
+        throw new Error('No photo download was requested');
+      }),
+    ]);
+    await app(other, (m, { moment, stopId }) => m.updateMoment(moment, { stopId }), {
+      moment: ids.moment,
+      stopId: a,
+    });
+  } finally {
+    resume.resolve();
+  }
+  expect((await restoring).fetched).toBe(1);
+  expect(
+    await app(
+      other,
+      async (m, id) => {
+        const p = await m.db.photos.get(id);
+        return [p.stopId, await p.blob.text(), Object.keys(await m.outstandingPhotos())];
+      },
+      ids.id,
+    ),
+  ).toEqual([a, 'original', []]);
+
+  // A held file that cannot be read must not block moving the Moment or lose
+  // the original's identity. This also exercises the local placement writer.
+  const awaiting = await app(
+    other,
+    async (m, { b, moment, id }) => {
+      const read = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = async () => {
+        throw new Error('Synthetic read failure');
+      };
+      try {
+        await m.updateMoment(moment, { stopId: b });
+        const waiting = (await m.outstandingPhotos())[id];
+        const held = await m.db.photos.get(id);
+        return [waiting.stopId, waiting.sha256 === held.sha256];
+      } finally {
+        Blob.prototype.arrayBuffer = read;
+      }
+    },
+    ids,
+  );
+  expect(awaiting).toEqual([ids.b, true]);
 });
 
 test('conflict choices clear only derived dates and preserve historical endpoints', async ({
@@ -1631,6 +1802,7 @@ test('stale captures and resolved cross-trip references cannot commit', async ({
   const result = await app(page, async (m) => {
     const a = await m.createTrip('custom');
     const b = await m.createTrip('custom');
+    const ownLeg = await m.addCity(a, 'Verona', 'EUR');
     const leg = await m.addCity(b, 'Oslo', 'NOK');
     const cover = await m.addPhoto(new Blob(['image']), { kind: 'cover', tripId: b });
     const doc = await m.addPhoto(new Blob(['ticket']), { kind: 'receipt', tripId: a });
@@ -1646,10 +1818,18 @@ test('stale captures and resolved cross-trip references cannot commit', async ({
       );
     const references = [
       await refusal(m.updateTrip(a, { coverPhotoId: cover })),
+      await refusal(m.updateTrip(a, { outbound: { ticketBy: 'flight:' + leg } })),
+      await refusal(m.updateCity(ownLeg, { entry: { coveredBy: 'transfer-out:' + leg } })),
       await refusal(m.linkDocument(doc, { kind: 'need', ref: 'hotel:' + leg })),
       await refusal(m.importBackup(edited, new Map(), { dryRun: true, fillEmpty: true })),
       await refusal(m.importBackup(edited, new Map(), { fillEmpty: true })),
     ];
+    const stop = await m.addStop(a, 'Old stop', ownLeg);
+    await m.deleteStop(stop);
+    const staleAttachment = await refusal(
+      m.addPhoto(new Blob(['image']), { kind: 'stop', tripId: a, stopId: stop }),
+    );
+    const staleLink = await refusal(m.linkDocument(doc, { kind: 'need', ref: 'book:' + stop }));
     await m.deleteTrip(a);
     const stale = await Promise.all(
       [
@@ -1665,9 +1845,11 @@ test('stale captures and resolved cross-trip references cannot commit', async ({
         table.where('tripId').equals(a).count(),
       ),
     );
-    return { references, stale, count };
+    return { references, stale, staleAttachment, staleLink, count };
   });
-  expect(result.references).toEqual(Array(4).fill(expect.stringContaining('another trip')));
+  expect(result.references).toEqual(Array(6).fill(expect.stringContaining('another trip')));
   expect(result.stale).toEqual(Array(5).fill(expect.stringContaining('trip no longer exists')));
+  expect(result.staleAttachment).toContain('no longer exists');
+  expect(result.staleLink).toContain('no longer exists');
   expect(result.count).toEqual([0, 0, 0, 0, 0]);
 });

@@ -446,7 +446,7 @@ export function mergeRecords(
     if (r.key.startsWith(CONFLICT) && resolutions.has(r.key.slice(CONFLICT.length))) return false;
     const link = docLink(r);
     return link
-      ? !dead.has(link.docId)
+      ? link.off || !dead.has(link.docId)
       : !r.key.startsWith(TOMBSTONE) || dead.has(r.key.slice(TOMBSTONE.length));
   });
   const photos = new Map((remote?.photosMeta ?? []).map((p) => [p.id, p]));
