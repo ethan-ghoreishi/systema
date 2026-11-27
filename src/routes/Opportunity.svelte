@@ -14,6 +14,7 @@
     STALE_FARE_DAYS,
     describeDifference,
     fareWords,
+    firstDay,
     optionDates,
     optionLeg,
     optionRoute,
@@ -116,7 +117,7 @@
       ...new Set(
         view.rows.map((r) => {
           // Whichever way is dated says the month.
-          const day = r.option.outDate || r.option.backDate;
+          const day = firstDay(r.option);
           const p = wallParts(day);
           return p ? `${p.month} ${p.y}` : day;
         }),
@@ -519,7 +520,7 @@
     <OptionEditor
       option={editing.option}
       onSave={async (o) => {
-        await putOption(id, o);
+        await putOption(id, o, editing?.option);
         status = editing?.option ? 'Option updated.' : 'Option added.';
       }}
       onClose={() => (editing = null)}

@@ -67,12 +67,14 @@ export interface FinderAssumptions {
  * name in lower case — how a settings file is matched to its own table and
  * never to another search's. Undefined where it does not say.
  */
-export function finderConfigTable(text: string): string | undefined {
+export function finderConfigTable(text: string): string | null | undefined {
   try {
-    const path = (JSON.parse(text) as { csv_path?: unknown }).csv_path;
+    const config = JSON.parse(text);
+    if (!config || !Object.hasOwn(config, 'csv_path')) return undefined;
+    const path = config.csv_path;
     return typeof path === 'string' && path.trim()
-      ? path.trim().split(/[\\/]/).at(-1)!.toLowerCase()
-      : undefined;
+      ? path.trim().split(/[\\/]/).at(-1)!.toLowerCase() || null
+      : null;
   } catch {
     return undefined;
   }
@@ -97,6 +99,8 @@ export function parseFinderConfig(text: string): FinderAssumptions | null {
     return null;
   }
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return null;
+  if ('csv_path' in cfg && !(typeof cfg.csv_path === 'string' && finderConfigTable(text)))
+    return null;
   let bad = false;
   const n = (v: unknown) => {
     if (v === undefined || v === null) return undefined;
@@ -133,7 +137,7 @@ export function finderConfigFor(
   const stem = file.replace(/\.csv$/i, '');
   const mine = configs.filter((c) => {
     const says = finderConfigTable(c.text);
-    return says ? says === file : c.name.toLowerCase() === `${stem}.config.json`;
+    return says !== undefined ? says === file : c.name.toLowerCase() === `${stem}.config.json`;
   });
   if (mine.length > 1) return 'ambiguous';
   return mine[0] ? { text: mine[0].text } : null;
@@ -547,7 +551,10 @@ export function blockers(o: TripOption): string[] {
   const [landAt, leaveFrom] = [o.outRoute.at(-1), o.backRoute[0]];
   if (!reversed && lands != null && leaves != null) {
     const gap = (leaves - lands) / 3_600_000;
-    if (!landAt || !leaveFrom || landAt === leaveFrom) {
+    if (!landAt || !leaveFrom) {
+      if (gap <= ZONE_SPREAD_H)
+        out.push('Check the airports and local times before choosing this connection.');
+    } else if (landAt === leaveFrom) {
       if (gap <= 0) out.push('You would leave before you land.');
     } else if (gap <= ZONE_SPREAD_H)
       out.push(
@@ -860,6 +867,8 @@ export function priceOption(
     else assumed.push(`the second city's transfer at ${destWhose} £${destWas} each`);
   }
 
+  const nights = o.paidNights ?? Number(o.overnight?.match(/^Hotel ×(\d+)$/i)?.[1] ?? 0);
+
   // The three allowances the finder adds for the party and nothing here can
   // measure. For its own rows they are already inside `finderPP`; a
   // hand-written option has to carry them too, or a typed option would always
@@ -876,7 +885,7 @@ export function priceOption(
         basis: `${pounds(esim)} for the party, allowed for as the finder does — you may not need it`,
       });
     const bag = o.finderAssumptions?.bagStoragePerDay ?? FINDER_BAG_STORAGE_PER_DAY;
-    if (bag > 0 && (o.paidNights ?? 0) === 0)
+    if (bag > 0 && nights === 0)
       adjustments.push({
         label: 'somewhere for a bag',
         kind: 'allowances',
@@ -895,7 +904,6 @@ export function priceOption(
       });
   }
 
-  const nights = o.paidNights ?? 0;
   if (accommodationUndecided(o)) unknown.push('Overnight accommodation has not been decided.');
   if (nights > 0) {
     const label = `${nights} hotel night${nights === 1 ? '' : 's'}`;
@@ -1106,10 +1114,12 @@ export function optionDates(o: TripOption): string {
     `${p.weekday.slice(0, 3)} ${p.day}`;
   const withMonth = (p: NonNullable<ReturnType<typeof wallParts>>) =>
     `${dayOf(p)} ${p.month.slice(0, 3)}`;
-  if (!o.outDate) {
+  if (!isIsoDay(o.outDate)) {
     // The way back known on its own is still a day to see and weigh.
-    const back = o.backDate ? wallParts(o.backDate) : undefined;
-    return back ? `Back ${withMonth(back)}, way out not set` : 'No date yet';
+    const back = isIsoDay(o.backDate) ? wallParts(o.backDate) : undefined;
+    return back
+      ? `Back ${withMonth(back)}, way out not set`
+      : o.outDate || o.backDate || 'No date yet';
   }
   const a = wallParts(o.outDate);
   if (!a) return o.outDate;
@@ -1190,7 +1200,8 @@ export interface OpportunityView {
 }
 
 /** The first day an option is known to travel: out, else back. */
-const firstDay = (o: TripOption) => o.outDate || o.backDate;
+export const firstDay = (o: TripOption) =>
+  isIsoDay(o.outDate) ? o.outDate : isIsoDay(o.backDate) ? o.backDate : '';
 
 /** Still ahead: its first known day is today or later, or it has no day yet. */
 const isAhead = (o: TripOption, today: string) => !firstDay(o) || firstDay(o) >= today;

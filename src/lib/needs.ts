@@ -4,7 +4,7 @@ import { newId } from './ids';
 import { lastPaymentMethod, sharedDestination } from './expense-defaults';
 import { withFxNote } from './expenses';
 import { researchCities } from './prompt';
-import { tripDepartures } from './readiness';
+import { legExit, tripDepartures } from './readiness';
 import { safeLink } from './options';
 import { recomputeTripDerived } from './trips';
 import { todayIso } from './sheet';
@@ -172,15 +172,19 @@ const paid = (
   description?: string,
   also?: string,
 ): Expense | undefined =>
-  expenses.find(
-    (e) =>
-      isPayment(e) &&
-      (e.need === key ||
-        (!!also && e.need === also) ||
-        (e.need == null &&
-          !!description &&
-          e.description.trim().toLowerCase() === description.trim().toLowerCase())),
-  );
+  expenses.find((e) => isPayment(e) && (e.need === key || (!!also && e.need === also))) ??
+  (description
+    ? expenses.find(
+        (e) =>
+          isPayment(e) &&
+          e.need == null &&
+          !e.needLeg &&
+          !e.cityId &&
+          e.category === 'Transportation' &&
+          e.subcategory === (key.startsWith('flight:') ? 'Flight' : 'Airport Transfer (UK)') &&
+          e.description.trim().toLowerCase() === description.toLowerCase(),
+      )
+    : undefined);
 
 export function isPayment(e: Expense): boolean {
   return !e.skeleton && (e.amountGBP > 0 || (!!e.fxPending && e.amountLocal > 0));
@@ -188,7 +192,11 @@ export function isPayment(e: Expense): boolean {
 
 const isHomePayment = (e: Expense) =>
   e.need === 'flight:inbound' ||
-  (e.need == null && e.description.trim().toLowerCase() === 'inbound flight');
+  (e.need == null &&
+    !e.cityId &&
+    e.category === 'Transportation' &&
+    e.subcategory === 'Flight' &&
+    e.description.trim().toLowerCase() === 'inbound flight');
 
 /**
  * Which leg's departure a home ticket was bought for: what it was stamped
@@ -252,10 +260,12 @@ function waitingTicketRow(
  * db.expenses, db.cities and db.trips), with the legs as they are before it.
  */
 export async function anchorHomeTicket(tripId: string, legs: City[]): Promise<void> {
-  const ordered = [...legs].sort((a, b) => a.order - b.order);
-  const last = ordered.at(-1);
-  if (!last) return;
+  if (!legs.length) return;
   const rows = await db.expenses.where('tripId').equals(tripId).toArray();
+  const ordered = legs
+    .map((c) => ({ ...c, exit: legExit(c, rows) }))
+    .sort((a, b) => a.order - b.order);
+  const last = ordered.at(-1)!;
   // The departure each was already read as being for — the one its booking
   // reference names, else the flight home as it is now — written down.
   for (const e of rows)
@@ -308,7 +318,6 @@ interface Ticket {
 function tickets(trip: Trip, legs: City[], expenses: Expense[]): Ticket[] {
   const ob = trip.outbound ?? {};
   const last = legs[legs.length - 1];
-  const stray = strayTransferRef(last, expenses);
   const serviceOf = (plan: DepartPlan) => SERVICE[plan.mode ?? 'flight'] ?? SERVICE.flight;
   // Out and home go by whatever the departure says; the words a flight was
   // always recorded under stay, so its older payments still match.
@@ -370,7 +379,7 @@ function tickets(trip: Trip, legs: City[], expenses: Expense[]): Ticket[] {
     label: 'Ticket home',
     departureKey: last?.id ?? '',
     plan: last?.exit ?? {},
-    ref: last?.exit?.ref?.trim() === stray ? undefined : last?.exit?.ref?.trim(),
+    ref: last?.exit?.ref?.trim(),
     row: last
       ? ticketPayment(expenses, last, legs)
       : paid(expenses, 'flight:inbound', 'Inbound flight'),
@@ -533,25 +542,9 @@ function groundNeed(
             ? `${way} — ${payOnDay ? 'pay on the day' : pending}`
             : undefined,
     book,
+    ...(row ? { paymentId: row.id } : {}),
     ...(covered ? { coveredBy: plan.coveredBy } : {}),
   };
-}
-
-/**
- * A reference an older version wrote into the flight's slot. Before the two
- * had separate keys, booking a leg's transfer put its reference in
- * `exit.ref` — where the flight home's belongs — so a booked coach read as a
- * booked flight. The payment it was recorded against says which it really is:
- * that row's note carries the same reference.
- */
-function strayTransferRef(leg: City | undefined, expenses: Expense[]): string | undefined {
-  const ref = leg?.exit?.ref?.trim();
-  if (!leg || !ref) return undefined;
-  return expenses.some(
-    (e) => e.need === `transfer:${leg.id}` && e.notes.trim() === `Booking ${ref}`,
-  )
-    ? ref
-    : undefined;
 }
 
 const UK_TRANSFER: Omit<BookSpec, 'description'> = {
@@ -574,11 +567,11 @@ export function tripNeeds(
   stops: Stop[],
   now = Date.now(),
 ): Need[] {
-  const legs = [...cities].sort((a, b) => a.order - b.order);
-  const last = legs[legs.length - 1];
+  const legs = cities
+    .map((c) => ({ ...c, exit: legExit(c, expenses) }))
+    .sort((a, b) => a.order - b.order);
   const out: Need[] = [];
   const ob = trip.outbound ?? {};
-  const stray = strayTransferRef(last, expenses);
   // Coverage follows the purchase or reservation, never a stale marker alone.
   const coverageHeld = (plan: DepartPlan | undefined, other: DepartPlan | undefined, key: string) =>
     plan?.coveredBy === key && !!(other?.transferRef?.trim() || paid(expenses, key));
@@ -653,7 +646,7 @@ export function tripNeeds(
         `Getting from ${name} to ${hub}`,
         // Where an older version put this transfer's reference in the flight's
         // slot, read it as what it is rather than asking for it again.
-        leg.id === last?.id && stray && !exit.transferRef ? { ...exit, transferRef: stray } : exit,
+        exit,
         // Before the two directions were told apart this was `transfer:<leg>`,
         // and the booking it recorded was the way out — so that is the one it
         // still settles.
@@ -681,6 +674,7 @@ export function tripNeeds(
     out.push({
       key: hotelKey,
       kind: 'hotel',
+      ...(hotelRow ? { paymentId: hotelRow.id } : {}),
       label: `Somewhere to stay in ${name}`,
       detail: state === 'planned' ? `${base} — chosen, not booked` : base || 'No hotel yet',
       state,
@@ -738,6 +732,7 @@ export function tripNeeds(
     out.push({
       key,
       kind: 'book',
+      ...(row ? { paymentId: row.id } : {}),
       label: `Book ${s.name} ahead`,
       detail: ahead,
       state,
@@ -773,6 +768,25 @@ export function tripNeeds(
     });
   }
 
+  // The description predates booking keys. Only attribute it to one compatible service.
+  for (const e of expenses) {
+    if (e.need != null || !isPayment(e)) continue;
+    const matches = out.filter(
+      (n) =>
+        n.book &&
+        n.kind !== 'flight' &&
+        n.book.category === e.category &&
+        n.book.subcategory === e.subcategory &&
+        (!e.cityId || n.book.cityId === e.cityId) &&
+        n.book.description.trim().toLowerCase() === e.description.trim().toLowerCase(),
+    );
+    if (matches.length !== 1 || matches[0].paymentId) continue;
+    const need = matches[0];
+    need.paymentId = e.id;
+    need.state = 'paid';
+    need.evidence = paymentWords(e);
+    need.done = true;
+  }
   return out;
 }
 
@@ -846,7 +860,9 @@ export function bookingDetails(
   stops: Stop[],
   expenses: Expense[],
 ) {
-  const legs = [...cities].sort((a, b) => a.order - b.order);
+  const legs = cities
+    .map((c) => ({ ...c, exit: legExit(c, expenses) }))
+    .sort((a, b) => a.order - b.order);
   const leg = legs.find((c) => c.id === need.book?.cityId);
   let plan: DepartPlan = {};
   let other: DepartPlan | undefined;
@@ -865,14 +881,11 @@ export function bookingDetails(
     plan = leg?.exit ?? {};
     other = leg?.entry;
   }
-  const stray = strayTransferRef(legs.at(-1), expenses);
   const stop = stops.find((s) => need.key === `book:${s.id}`);
   let ref = plan.ref;
-  if (need.book?.asksTransport)
-    ref = plan.transferRef ?? (need.key === `transfer-out:${legs.at(-1)?.id}` ? stray : undefined);
+  if (need.book?.asksTransport) ref = plan.transferRef;
   else if (need.kind === 'hotel') ref = leg?.base?.bookingRef;
   else if (need.kind === 'book') ref = stop?.bookingRef;
-  else if (need.key === 'flight:inbound' && ref === stray) ref = undefined;
   return {
     plan,
     ref,
@@ -925,15 +938,11 @@ export function expenseForNeed(expenses: Expense[], need: Need): Expense | undef
   return (
     // A ticket's payment is the one for that flight. Another flight's, stamped
     // with the same place in the trip, must never be opened and overwritten.
-    (need.kind === 'flight'
-      ? (expenses.find((e) => e.id === need.paymentId) ??
-        expenses.find((e) => e.id === need.waitingId))
-      : (paid(
-          expenses,
-          need.key,
-          spec.description,
-          need.key.startsWith('transfer-out:') ? `transfer:${spec.cityId}` : undefined,
-        ) ?? rowFor(expenses, need.key))) ??
+    expenses.find((e) => e.id === need.paymentId) ??
+    expenses.find((e) => e.id === need.waitingId) ??
+    (need.kind !== 'flight'
+      ? expenses.find((e) => !isPayment(e) && needForRow([need], e))
+      : undefined) ??
     expenses.find(
       (e) =>
         e.skeleton &&
@@ -1118,8 +1127,7 @@ export async function bookNeed(
     // purchase or a reference, though — ticking the box over an empty form is
     // still just a plan.
     const held =
-      both &&
-      (ref || paid(expenses, need.key) || input.amountGBP > 0 || (input.amountLocal ?? 0) > 0)
+      both && (ref || need.paymentId || input.amountGBP > 0 || (input.amountLocal ?? 0) > 0)
         ? { coveredBy: need.key }
         : null;
     const merge = (plan?: DepartPlan, other = false) => {
@@ -1177,7 +1185,6 @@ export async function bookNeed(
     if (need.kind === 'transfer' && (something || held)) {
       const inbound = need.key.startsWith('transfer-in:');
       const leg = legOf(inbound ? 'transfer-in:' : 'transfer-out:');
-      const stray = leg?.id === last?.id ? strayTransferRef(leg, expenses) : undefined;
       if (leg)
         await db.cities.update(leg.id, {
           ...(both || inbound || leg.entry?.coveredBy === need.key
@@ -1185,15 +1192,7 @@ export async function bookNeed(
             : {}),
           ...(both || !inbound || leg.exit?.coveredBy === need.key
             ? {
-                exit: {
-                  ...merge(leg.exit, inbound),
-                  ...(stray
-                    ? {
-                        ref: undefined,
-                        ...(inbound ? { transferRef: leg.exit?.transferRef ?? stray } : {}),
-                      }
-                    : {}),
-                },
+                exit: merge(legExit(leg, expenses), inbound),
               }
             : {}),
         });

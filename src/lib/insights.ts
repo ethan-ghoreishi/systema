@@ -488,10 +488,19 @@ export function hotelNightCost(
     // Which stay each payment was for: its leg, its booking, or the one stay —
     // but only for a payment that names no other place: money paid for
     // Tirana is not a night in Verona because Verona is where the hotel was.
-    const names = (e: Expense) => legs.some((c) => e.cityId === c.id || e.need === `hotel:${c.id}`);
-    const stayOf = (e: Expense) =>
-      stays.find((c) => e.cityId === c.id || e.need === `hotel:${c.id}`) ??
-      (stays.length === 1 && !names(e) ? stays[0] : undefined);
+    const names = (e: Expense) => !!(e.cityId || e.need || e.destination.trim());
+    const stayOf = (e: Expense) => {
+      const candidates = stays.filter(
+        (c) =>
+          (!e.cityId || e.cityId === c.id) &&
+          (!e.need || e.need === `hotel:${c.id}`) &&
+          (e.cityId ||
+            e.need ||
+            !e.destination.trim() ||
+            c.name.trim().toLowerCase() === e.destination.trim().toLowerCase()),
+      );
+      return candidates.length === 1 ? candidates[0] : undefined;
+    };
     // Money that cannot be told apart between stays belongs to none of them;
     // money for a leg that was no stay is simply not a night's.
     if (rows.some((e) => !stayOf(e) && !names(e))) continue;

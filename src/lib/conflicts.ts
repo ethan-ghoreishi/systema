@@ -3,6 +3,8 @@ import type { ConflictRecord } from './nas.svelte';
 import { CONFLICT, coupledGroups, same } from './sync';
 import { recomputeTripDerived } from './trips';
 import { legOrderProblem } from './trip-shape';
+import { buildDataBackup } from './export';
+import { validateBackup } from './backup-validation';
 
 /**
  * Edits made to the same field on two devices. Sync keeps the newer value and
@@ -98,7 +100,10 @@ export class StaleConflictError extends Error {}
  * the conflict kept, so nothing is lost by tapping twice or too late.
  */
 export async function useOtherVersion(c: Conflict): Promise<void> {
-  await db.transaction('rw', [db.table(c.table), db.kv], async () => {
+  const references = ['tripId', 'cityId', 'stopId', 'expenseId', 'momentId'].some(
+    (key) => key in c.fields,
+  );
+  await db.transaction('rw', references ? db.tables : [db.table(c.table), db.kv], async () => {
     // Already resolved here, or by another device's sync.
     if (!(await db.kv.get(c.key))) return;
     if (c.table !== 'kv') {
@@ -132,7 +137,10 @@ export async function useOtherVersion(c: Conflict): Promise<void> {
         throw new StaleConflictError(
           'With the times in place now, the other version would leave this leg before it arrives. Copy what you want from it, then keep the one in place.',
         );
+      if ('tripId' in patch && patch.tripId !== row.tripId)
+        throw new StaleConflictError('This record belongs to a different trip.');
       await db.table(c.table).update(c.recordId, patch);
+      if (references) validateBackup(await buildDataBackup());
     }
     await db.kv.delete(c.key);
   });

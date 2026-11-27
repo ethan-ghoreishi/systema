@@ -52,7 +52,7 @@ function offsetAt(tz: string, t: number): number {
   return asUtc - Math.floor(t / 1000) * 1000;
 }
 
-const WALL = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/;
+const WALL = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/;
 
 /**
  * A wall-clock string's parts, only where they name a real day and time: a
@@ -96,6 +96,9 @@ export function wallToInstant(wall: string | undefined, tz?: string): number | u
   // Repeated hour: the first occurrence. Skipped hour: resolve forward.
   return valid.length ? Math.min(...valid) : before;
 }
+
+export const timedInstant = (wall: string | undefined, tz?: string) =>
+  wall?.includes('T') ? wallToInstant(wall, tz) : undefined;
 
 /** The wall-clock string ('YYYY-MM-DDTHH:mm') of instant `t` in `tz` (device zone if unset). */
 export function instantToWall(t: number, tz?: string): string {

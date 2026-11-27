@@ -186,7 +186,8 @@ export function expenseCityId(
   if (isShared(e)) return null;
   if (e.cityId) return e.cityId;
   const dest = e.destination.trim().toLowerCase();
-  return cities.find((c) => c.name.trim().toLowerCase() === dest)?.id ?? null;
+  const matches = cities.filter((c) => c.name.trim().toLowerCase() === dest);
+  return matches.length === 1 ? matches[0].id : null;
 }
 
 /**

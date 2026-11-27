@@ -41,7 +41,8 @@
     };
   });
 
-  const deps = $derived(tripDepartures(trip, cities));
+  const expensesQ = liveQuery(() => db.expenses.where('tripId').equals(trip.id).toArray());
+  const deps = $derived(tripDepartures(trip, cities, $expensesQ ?? []));
   const next = $derived(nextDeparture(deps, now));
   const later = $derived(next ? deps.filter((d) => d.at > next.at) : []);
   const words = $derived(next ? readiness(next, now, deviceTz()) : null);
@@ -59,7 +60,6 @@
 
   // What to hold at the gate: the ticket for this departure (or the one that
   // covers it), then the ride to it.
-  const expensesQ = liveQuery(() => db.expenses.where('tripId').equals(trip.id).toArray());
   const docsQ = liveQuery(() => tripDocuments(trip.id));
   const linksQ = liveQuery(() => tripDocLinks(trip.id));
   const tickets = $derived.by((): Photo[] => {

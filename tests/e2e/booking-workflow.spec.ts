@@ -1825,3 +1825,179 @@ test('saving one change keeps what was saved elsewhere since the form opened', a
   await expect(editor).toHaveCount(0);
   expect(await exit()).toMatchObject({ terminal: '2', checkedIn: true, ref: 'SINCE' });
 });
+
+test('two stays with the same name keep independent payments and a legacy transfer stays with its coach', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { createTrip, addCity } = await import('/src/lib/trips.ts');
+    const { bookNeed, bookingDetails, tripNeeds, needForRow } = await import('/src/lib/needs.ts');
+    const { tripDepartures } = await import('/src/lib/readiness.ts');
+    const tripId = await createTrip('custom');
+    const first = await addCity(tripId, 'Verona', 'EUR', {
+      sleep: 'hotel',
+      departure: '2027-03-12T10:00',
+      exit: { ref: 'COACH-X' },
+    });
+    const second = await addCity(tripId, 'Verona', 'EUR', { sleep: 'hotel' });
+    const third = await addCity(tripId, 'Tirana', 'ALL');
+    const trip = (await db.trips.get(tripId))!;
+    const rows = () => db.expenses.where('tripId').equals(tripId).toArray();
+    const cities = () => db.cities.where('tripId').equals(tripId).sortBy('order');
+    const needs = async () => tripNeeds(trip, await cities(), await rows(), []);
+    const hotel = (id: string) => 'hotel:' + id;
+    const initial = await bookNeed(trip, (await needs()).find((n) => n.key === hotel(first))!, {
+      amountGBP: 120,
+    });
+    await db.expenses.update(initial.expenseId!, { need: undefined });
+    const older = (await rows()).find((e) => e.id === initial.expenseId)!;
+    const reported = needForRow(await needs(), older)?.key;
+    await bookNeed(trip, (await needs()).find((n) => n.key === hotel(second))!, { amountGBP: 80 });
+    await db.expenses.add({
+      ...older,
+      id: 'old-coach',
+      need: 'transfer:' + first,
+      notes: 'Booking COACH-X · other note',
+      amountGBP: 0,
+    });
+    // Another itinerary order puts that coach first, middle, then last.
+    const facts = [];
+    for (const order of [
+      [first, third, second],
+      [second, first, third],
+      [third, second, first],
+    ]) {
+      const legs = (await cities())
+        .map((c) => ({ ...c, order: order.indexOf(c.id) }))
+        .sort((a, b) => a.order - b.order);
+      const p = await rows();
+      const n = tripNeeds(trip, legs, p, []);
+      const ticket = n.find((v) => v.kind === 'flight' && v.departureKey === first);
+      const transfer = n.find((v) => v.key === 'transfer-out:' + first)!;
+      if (ticket)
+        facts.push([
+          ticket.state,
+          bookingDetails(trip, ticket, legs, [], p).ref ?? null,
+          bookingDetails(trip, transfer, legs, [], p).ref,
+          tripDepartures(trip, legs, p).find((d) => d.key === first)?.plan.transferRef,
+        ]);
+    }
+    return {
+      reported,
+      first,
+      second,
+      payments: (await rows())
+        .filter((e) => e.amountGBP > 0)
+        .map((e) => [e.cityId, e.amountGBP])
+        .sort(),
+      facts,
+    };
+  });
+  expect(result.reported).toBe('hotel:' + result.first);
+  expect(result.payments).toEqual(
+    [
+      [result.first, 120],
+      [result.second, 80],
+    ].sort(),
+  );
+  expect(result.facts).toEqual(Array(3).fill(['open', null, 'COACH-X', 'COACH-X']));
+});
+
+test('notes-only departure edits preserve absence and a concurrent service mode on either London journey', async ({
+  page,
+}) => {
+  const { id } = await seed(page);
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.trips.update(id, { outbound: { at: '2027-03-12T10:00' }, homeward: { hub: 'STN' } });
+  }, id);
+  await page.goto('/#/trip/' + id + '/edit');
+  for (const [key, button] of [
+    ['outbound', /^Flight out/],
+    ['homeward', /^Getting home from/],
+  ] as const) {
+    await page.getByRole('button', { name: button }).click();
+    const dialog = page.getByRole('dialog');
+    if (key === 'outbound')
+      await page.evaluate(async (id) => {
+        const { db } = await import('/src/lib/db.ts');
+        await db.trips.update(id, { 'outbound.mode': 'train' });
+      }, id);
+    await dialog.getByLabel('Notes', { exact: true }).fill('Keep this note');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const saved = await page.evaluate(
+      async ({ id, key }) => {
+        const { db } = await import('/src/lib/db.ts');
+        return (await db.trips.get(id))![key];
+      },
+      { id, key },
+    );
+    expect(saved?.notes).toBe('Keep this note');
+    expect(saved?.mode).toBe(key === 'outbound' ? 'train' : undefined);
+  }
+});
+
+test('clearing the last outbound date removes the derived span and contradictory times cannot fill or sync over an existing leg', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { createTrip, addCity, updateTrip, saveDeparture } = await import('/src/lib/trips.ts');
+    const { db } = await import('/src/lib/db.ts');
+    const { buildDataBackup, importBackup, toRecords } = await import('/src/lib/export.ts');
+    const { mergeRecords } = await import('/src/lib/sync.ts');
+    const trip = await createTrip('custom');
+    const at = '2027-03-12T09:00';
+    await updateTrip(trip, { outbound: { at } });
+    const before = (await db.trips.get(trip))!;
+    await saveDeparture(
+      trip,
+      'outbound',
+      { plan: before.outbound!, wall: at },
+      { plan: {}, wall: '' },
+    );
+    const after = (await db.trips.get(trip))!;
+    const city = await addCity(trip, 'Verona', 'EUR');
+    const base = await buildDataBackup();
+    const invalid = {
+      ...base,
+      cities: base.cities.map((c) => ({
+        ...c,
+        arrival: '2027-03-12T13:00',
+        departure: '2027-03-12T10:00',
+      })),
+    };
+    const fill = await importBackup(invalid, new Map(), { fillEmpty: true });
+    const saved = (await db.cities.get(city))!;
+    const reasons = [
+      [base, invalid],
+      [invalid, base],
+    ].map(([a, b]) => {
+      try {
+        mergeRecords(toRecords(base), toRecords(a), toRecords(b), true);
+        return 'accepted';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    });
+    return {
+      before: [before.startDate, before.endDate],
+      after: [after.startDate, after.endDate],
+      filled: fill.filled,
+      arr: saved.arrival,
+      dep: saved.departure,
+      reasons,
+    };
+  });
+  expect(result).toMatchObject({
+    before: ['2027-03-12', ''],
+    after: ['', ''],
+    filled: 0,
+    arr: undefined,
+    dep: undefined,
+  });
+  for (const reason of result.reasons) expect(reason).toContain('before arrival');
+});

@@ -3,7 +3,7 @@
   import type { DepartPlan } from '../lib/db';
   import { MODE_DEFAULTS, PREPARE_MIN, duration, planTiming } from '../lib/readiness';
   import { safeLink } from '../lib/options';
-  import { timeIn, tzLongName, wallToInstant } from '../lib/tz';
+  import { timeIn, tzLongName, timedInstant } from '../lib/tz';
 
   /**
    * One departure's plan, in the two halves it really has: the service you are
@@ -42,7 +42,8 @@
 
   const init = untrack(() => ({ wall, plan: { ...plan } }));
   let at = $state(init.wall);
-  let mode = $state(init.plan.mode ?? 'flight');
+  let selectedMode = $state(init.plan.mode);
+  const mode = $derived(selectedMode ?? 'flight');
   let hub = $state(init.plan.hub ?? '');
   let terminal = $state(init.plan.terminal ?? '');
   let number = $state(init.plan.number ?? '');
@@ -81,8 +82,8 @@
   const clean = (v: string) => v.trim() || undefined;
 
   const draft = $derived<DepartPlan>({
-    ...plan,
-    mode,
+    ...init.plan,
+    mode: selectedMode,
     hub: clean(hub),
     terminal: clean(terminal),
     number: clean(number),
@@ -102,8 +103,10 @@
     notes: clean(notes),
   });
 
+  const initialFields = untrack(() => ({ ...draft }));
+
   const timing = $derived.by(() => {
-    const t = wallToInstant(at, tz);
+    const t = timedInstant(at, tz);
     return t == null ? null : { t, ...planTiming(t, at, tz, draft, mode) };
   });
   const clock = (ms: number) => timeIn(ms, tz);
@@ -131,6 +134,8 @@
     saving = true;
     error = '';
     const next = { ...$state.snapshot(draft) } as DepartPlan;
+    for (const key of Object.keys(initialFields) as (keyof DepartPlan)[])
+      if (next[key] === initialFields[key]) Object.assign(next, { [key]: init.plan[key] });
     // Drop unset keys so the stored plan stays small.
     for (const k of Object.keys(next) as (keyof DepartPlan)[])
       if (next[k] === undefined) delete next[k];
@@ -172,7 +177,7 @@
         <span class="section-title">What you are catching</span>
         <div class="chips" role="group" aria-label="How you travel">
           {#each modes as [v, label] (v)}
-            <button class="chip" class:chip--on={mode === v} onclick={() => (mode = v)}
+            <button class="chip" class:chip--on={mode === v} onclick={() => (selectedMode = v)}
               >{label}</button
             >
           {/each}

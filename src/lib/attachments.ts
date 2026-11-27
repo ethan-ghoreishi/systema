@@ -1,5 +1,11 @@
 import { db, type Photo } from './db';
-import { PhotoBatchError, deletePhotosWhere, preparePhotos, type PhotoTarget } from './photos';
+import {
+  PhotoBatchError,
+  deletePhotosWhere,
+  outstandingPhotos,
+  preparePhotos,
+  type PhotoTarget,
+} from './photos';
 import { photoFormat } from './photo-format';
 import { DOC_LINK, docLink, docLinkKey, type DocLink } from './sync';
 
@@ -183,11 +189,25 @@ export async function moveDocument(docId: string, from: DocTarget, to: DocTarget
 /** A payment is going: its links go, every original stays with the trip. */
 export async function dropExpenseLinks(expenseId: string): Promise<void> {
   const rows = await db.kv.where('key').startsWith(DOC_LINK).toArray();
-  const gone = rows.filter((r) => {
-    const l = docLink(r);
-    return l?.kind === 'expense' && l.ref === expenseId;
-  });
-  if (gone.length) await db.kv.bulkDelete(gone.map((r) => r.key));
+  const target: DocTarget = { kind: 'expense', ref: expenseId };
+  const docs = new Map<string, string>();
+  for (const row of rows) {
+    const link = docLink(row);
+    if (link?.kind === 'expense' && link.ref === expenseId && !link.off)
+      docs.set(link.docId, link.tripId);
+  }
+  await db.photos
+    .where('expenseId')
+    .equals(expenseId)
+    .each((p) => {
+      docs.set(p.id, p.tripId);
+    });
+  for (const p of Object.values(await outstandingPhotos()))
+    if (p.expenseId === expenseId) docs.set(p.id, p.tripId);
+  for (const [docId, tripId] of docs) {
+    const value: DocLink = { docId, tripId, ...target, at: Date.now(), off: true };
+    await db.kv.put({ key: docLinkKey(value), value });
+  }
 }
 
 /** Delete an original, everywhere it was used (tombstoned, so the deletion syncs). */

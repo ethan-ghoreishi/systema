@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { validateBackup } from '../../src/lib/backup-validation';
+import type { SyncRecords } from '../../src/lib/sync';
+import { validateBackup, validateTripOwnership } from '../../src/lib/backup-validation';
 
 it('validates backup versions, identities, amounts, photo sources and ownership before import', () => {
   const empty = {
@@ -241,4 +242,49 @@ it('validates the journey and option fields this version adds', () => {
   ])
     expect(() => validateBackup(city(exit))).toThrow('cities row 1');
   expect(() => validateBackup(city({ day: '2027-03-12' }))).not.toThrow();
+});
+
+it('checks every newly resolved reference in both trip orders while keeping unresolved references', () => {
+  const empty: SyncRecords = {
+    trips: [],
+    cities: [],
+    stops: [],
+    expenses: [],
+    moments: [],
+    photosMeta: [],
+    kv: [],
+  };
+  const edges = [
+    ['stops', 'cityId', 'cities'],
+    ['expenses', 'cityId', 'cities'],
+    ['moments', 'cityId', 'cities'],
+    ['moments', 'stopId', 'stops'],
+    ['photosMeta', 'stopId', 'stops'],
+    ['photosMeta', 'expenseId', 'expenses'],
+    ['photosMeta', 'momentId', 'moments'],
+    ['kv', 'docId', 'photosMeta'],
+    ['kv', 'ref', 'expenses'],
+  ] as const;
+  for (const [from, field, to] of edges) {
+    const link = {
+      docId: 'doc-b',
+      kind: 'expense',
+      ref: 'payment-b',
+      tripId: 'b',
+      at: 1,
+      [field]: 'target-a',
+    };
+    const row =
+      from === 'kv'
+        ? { key: 'doc-link:' + link.docId + ':expense:' + link.ref, value: link }
+        : { id: 'source-b', tripId: 'b', [field]: 'target-a' };
+    const a = { ...empty, [to]: [{ id: 'target-a', tripId: 'a' }] };
+    const b = { ...empty, [from]: [row] };
+    expect(() => validateTripOwnership([b])).not.toThrow();
+    for (const sides of [
+      [a, b],
+      [b, a],
+    ])
+      expect(() => validateTripOwnership(sides), from + '.' + field).toThrow('another trip');
+  }
 });

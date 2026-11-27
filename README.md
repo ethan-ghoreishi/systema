@@ -533,12 +533,12 @@ tests/
   says what it kept, and every original it could not store stays listed until it
   arrives or is given up). Older .json backups and NAS
   snapshot files restore too (a snapshot's photos are fetched from the NAS). A
-  file holding document links, or listing an original that is not here, is
-  version 2 (as is a NAS snapshot listing one), which the previous version
-  refuses before writing anything rather than restoring part of it and losing
-  the rest on its next copy. A document taken off a booking stays off when an
-  older backup is restored, and only an original's own recorded bytes bring back
-  one deleted here. A backup naming a record another trip owns here is refused.
+  file or NAS snapshot with document links, an unassigned document, or an
+  outstanding original uses version 2. The previous app refuses it before
+  restore or sync. Update that device and retry to include its local edits.
+  A document taken off a booking stays off after restore. Settings identifies
+  original files whose digest could not be verified. A restore that would link
+  records across trips is refused.
   One opt-in box, off by default, also fills fields a record here has left
   **blank** (an empty journal, say) from the backup — never over anything
   already written, and a group of fields that only mean something together

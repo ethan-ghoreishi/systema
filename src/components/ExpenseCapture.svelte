@@ -440,17 +440,17 @@
   );
 
   function openBooking() {
-    if (!expense?.need || !onBooking) return;
+    if (!own || !onBooking) return;
     if (changed && !confirm('Leave this expense without saving the changes here?')) return;
-    onBooking(expense.need);
+    onBooking(own.key);
   }
 
   async function remove() {
     if (!expense) return;
     const msg = expense.skeleton
       ? 'Remove this row from the list of things to add?'
-      : expense.need && needWords(expense.need)
-        ? `Delete this payment for ${needWords(expense.need)}? Booking references, journey details and documents are kept.`
+      : own && needWords(own.key)
+        ? `Delete this payment for ${needWords(own.key)}? Booking references, journey details and documents are kept.`
         : 'Delete this expense? Its documents stay with the trip.';
     if (confirm(msg)) {
       saving = true;
@@ -784,11 +784,11 @@
 
       <!-- Only for a booking the row still answers for: a ticket for a journey
            that has gone opens no other ticket in its place. -->
-      {#if expense?.need && own && needWords(expense.need)}
+      {#if own && needWords(own.key)}
         <p class="hint">
-          This row answers for {needWords(expense.need)} on Before you go. Change the amount here and
-          that line follows; delete it and the trip asks for it again — the booking reference stays on
-          the flight or the journey it belongs to.
+          This row answers for {needWords(own.key)} on Before you go. Change the amount here and that
+          line follows; delete it and the trip asks for it again — the booking reference stays on the
+          flight or the journey it belongs to.
         </p>
         {#if onBooking && own.book}
           <button class="btn btn--ghost btn--sm" type="button" onclick={openBooking}

@@ -312,6 +312,13 @@ test('old records without a digest restore by what they do record, and no digest
   };
   expect(await restored(changed, false)).toEqual([2, 1]);
   expect(await restored(zip, false)).toEqual([3, 0]);
+  const preview = await freshDevice(makeContext);
+  await chooseBackup(preview, zip);
+  await expect(preview.getByRole('status')).toContainText(
+    '3 photo file(s) could not be verified against a digest',
+  );
+  await expect(preview.getByRole('status')).not.toContainText('Backup checked: intact');
+  expect((await counts(preview)).photos).toBe(0);
   // No WebCrypto: sizes still count, and a digest that can't be checked is not
   // claimed to have been.
   const hashed = await deviceWithBackup(await freshDevice(makeContext), 2);
@@ -703,4 +710,66 @@ test('a full backup holds the bytes its own record describes, even if the row ch
   expect(read.version).toBe(2);
   expect(read.metas.map((p: any) => [p.id, p.sha256])).toEqual([[r.id, r.goodSha]]);
   expect(read.photos).toBe(0);
+});
+
+test('weaker manifests cannot replace a known digest or undo deletion with size alone', async ({
+  page,
+}) => {
+  await load(page);
+  const proof = createHash('sha256').update('GOOD').digest('hex');
+  const result = await page.evaluate(async () => {
+    const m = (window as any).m;
+    const tripId = await m.createTrip('custom');
+    const id = await m.addPhoto(new Blob(['GOOD']), { tripId, kind: 'receipt' });
+    const data = await m.buildDataBackup();
+    const strong = data.photosMeta[0];
+    const weak = { ...strong, sha256: undefined };
+    const older = { ...data, photosMeta: [weak] };
+    const restore = (text: string, format: string, dryRun = false) =>
+      format === 'zip'
+        ? m.importBackup(older, new Map([[id, new Blob([text])]]), { dryRun })
+        : m.importBackup(
+            { ...older, photos: [{ meta: weak, dataUrl: 'data:image/jpeg;base64,' + btoa(text) }] },
+            new Map(),
+            { dryRun },
+          );
+    await m.deletePhoto(id);
+    const deleted = [];
+    for (const format of ['zip', 'json'])
+      for (const dryRun of [true, false]) {
+        const r = await restore('BAD!', format, dryRun);
+        deleted.push([
+          r.photos,
+          !!(await m.db.kv.get('deleted-photo:' + id)),
+          await m.db.photos.count(),
+        ]);
+      }
+    // A fresh, missing original has an independent source for its identity.
+    await m.db.kv.delete('deleted-photo:' + id);
+    await m.importBackup(data);
+    await m.importBackup(older);
+    const rejected = [];
+    for (const format of ['zip', 'json']) {
+      const r = await restore('BAD!', format);
+      rejected.push([r.photos, r.damagedPhotos, (await m.outstandingPhotos())[id].sha256]);
+    }
+    const stored = (await restore('GOOD', 'zip')).photos;
+    const again = (await restore('GOOD', 'json')).photos;
+    // A previously size-only held row also learns the stronger identity.
+    await m.db.photos.update(id, { sha256: undefined });
+    await m.importBackup(data);
+    const held = await m.db.photos.get(id);
+    return {
+      deleted,
+      rejected,
+      stored,
+      again,
+      bytes: await held.blob.text(),
+      hash: held.sha256,
+      waiting: await m.outstandingPhotos(),
+    };
+  });
+  expect(result.deleted).toEqual(Array(4).fill([0, true, 0]));
+  expect(result.rejected).toEqual(Array(2).fill([0, 1, proof]));
+  expect(result).toMatchObject({ stored: 1, again: 0, bytes: 'GOOD', hash: proof, waiting: {} });
 });

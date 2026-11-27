@@ -620,15 +620,16 @@ test('a link taken off or moved stays that way when an earlier backup or snapsho
   for (const p of [phone, mac]) expect((await documents(p)).links).toEqual(now);
 });
 
-test('the previous release carries documents and links through its own edit, push and backup', async ({
+test('the previous writer retains offline edits until it can restore and sync linked originals after updating', async ({
   makeContext,
 }, info) => {
   test.setTimeout(120_000);
   test.skip(info.project.name !== 'chromium', 'one engine is enough to run another release');
   const prior = await priorRelease();
-  test.skip(!prior, 'the previous release is not in this checkout (shallow clone)');
+  test.skip(!prior, 'the previous release is not in this checkout');
   try {
     const nas = new FakeNas();
+    nas.version = 3;
     const phone = await device(makeContext, nas);
     const t = await seedDocuments(phone);
     await phone.evaluate(async (t) => {
@@ -636,164 +637,72 @@ test('the previous release carries documents and links through its own edit, pus
       await m.linkDocument(t.ticket, { kind: 'need', ref: `flight:${t.verona}` });
       await m.linkDocument(t.ticket, { kind: 'expense', ref: t.expense });
     }, t);
-    const before = await documents(phone);
+    const expected = await documents(phone);
+    expect(expected.links).toHaveLength(2);
     expect((await sync(phone)).ok).toBe(true);
+    const snapshot = nas.latest();
+    expect(snapshot.version).toBe(2);
+    const zip = await phone.evaluate(async () =>
+      Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
+    );
 
-    // The previous release reads it, holds the same bytes and pushes its own edit.
-    const old = await device(makeContext, nas, prior!.url);
-    // It really is the other release: it has no notion of documents at all.
+    // Serve the previous build, then the update, on one disposable browser origin and database.
+    const origin = new URL(phone.url()).origin;
+    const context = await makeContext();
+    const pattern = origin + '/**';
+    await context.route(pattern, async (route) => {
+      const url = new URL(route.request().url());
+      const response = await route.fetch({ url: prior!.url + url.pathname + url.search });
+      await route.fulfill({ response });
+    });
+    const old = await device(async () => context, nas);
     expect(await old.evaluate(() => typeof (window as any).m.addDocuments)).toBe('undefined');
-    expect((await sync(old)).message).toContain('2 photos downloaded');
-    expect((await documents(old)).links).toEqual(before.links);
-    expect((await documents(old)).docs.map((d) => [d.id, d.sha, d.name])).toEqual(
-      before.docs.map((d) => [d.id, d.sha, d.name]),
+    const local = await old.evaluate(async () => {
+      const m = (window as any).m;
+      const id = await m.createTrip('custom');
+      await m.updateTrip(id, { planText: 'Unsent on the previous release' });
+      return id;
+    });
+    const previousFile = await old.evaluate(async () =>
+      Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
     );
-    await old.evaluate(
-      (id) => (window as any).m.updateTrip(id, { planText: 'written on 0.1' }),
-      t.trip,
-    );
+    const restore = (bytes: number[]) =>
+      old.evaluate(async (bytes) => {
+        const m = (window as any).m;
+        const r = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
+        await m.importBackup(r.backup, r.files);
+      }, bytes);
+    await context.setOffline(true);
+    await expect(restore(zip)).rejects.toThrow('not a version 1 systema backup');
+    await context.setOffline(false);
+    const file = nas.photos.get(t.ticket)!;
     const posts = nas.dataPosts;
-    expect((await sync(old)).message).toContain('your changes sent');
-    expect(nas.dataPosts).toBe(posts + 1);
-
-    // This release reads that snapshot back, on the device and on a fresh one.
-    expect((await sync(phone)).ok).toBe(true);
-    expect(await documents(phone)).toEqual(before);
+    for (const present of [true, false]) {
+      if (!present) nas.photos.delete(t.ticket);
+      expect((await sync(old)).message).toContain('not a version 1 systema backup');
+      expect(nas.dataPosts).toBe(posts);
+      expect(nas.latest()).toEqual(snapshot);
+    }
+    expect(await old.evaluate(() => (window as any).m.db.trips.count())).toBe(1);
+    await context.unroute(pattern);
+    await device(async () => context, nas);
+    await restore(zip);
+    expect(await documents(old)).toEqual(expected);
+    nas.photos.set(t.ticket, file);
+    expect((await sync(old)).ok).toBe(true);
+    expect(nas.latest().trips.find((x: { id: string }) => x.id === local).planText).toBe(
+      'Unsent on the previous release',
+    );
     const fresh = await device(makeContext, nas);
-    expect((await sync(fresh)).ok).toBe(true);
-    expect(await documents(fresh)).toEqual(before);
-    expect(
-      await fresh.evaluate(
-        async (id) => (await (window as any).m.db.trips.get(id)).planText,
-        t.trip,
-      ),
-    ).toBe('written on 0.1');
-
-    // A backup file written by the previous release restores whole in this one.
-    const zip = await old.evaluate(async () =>
-      Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
-    );
-    const restored = await freshDevice(makeContext);
-    const r = await restored.evaluate(async (bytes) => {
-      const m = (window as any).m;
-      const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
-      return m.importBackup(read.backup, read.files);
-    }, zip);
-    expect([r.photos, r.links]).toEqual([2, 2]);
-    expect(await documents(restored)).toEqual(before);
-
-    // The other way: this release's file holds what each document is for,
-    // which the previous one would drop on restore and could never put back
-    // in its own next backup. It refuses the file before writing anything.
-    const ours = await phone.evaluate(async () =>
-      Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
-    );
-    const oldFresh = await device(makeContext, new FakeNas(), prior!.url);
-    const refused = await oldFresh.evaluate(async (bytes) => {
-      const m = (window as any).m;
-      try {
-        const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
-        await m.importBackup(read.backup, read.files);
-        return 'restored';
-      } catch (err) {
-        return String((err as Error).message);
-      }
-    }, ours);
-    expect(refused).toContain('not a version 1 systema backup');
-    expect(await documents(oldFresh)).toEqual({ docs: [], links: [] });
-    // This release restores it whole.
-    const ownRestore = await freshDevice(makeContext);
-    await ownRestore.evaluate(async (bytes) => {
+    const restoredOld = await fresh.evaluate(async (bytes) => {
       const m = (window as any).m;
       const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
       await m.importBackup(read.backup, read.files);
-    }, ours);
-    expect(await documents(ownRestore)).toEqual(before);
-
-    // It deletes the payment: the shared original is not its to delete.
-    await old.evaluate((id) => (window as any).m.deleteExpense(id), t.expense);
-    await sync(old);
-    await sync(phone);
-    expect((await documents(phone)).docs).toEqual(before.docs);
-    // A legacy receipt it deletes with its expense, shared here with a booking,
-    // comes back to both: the link was one it could not know about.
-    const legacy = await old.evaluate(async (trip) => {
-      const m = (window as any).m;
-      const expense = await m.addExpense(trip, {
-        cityId: null,
-        destination: 'Verona',
-        date: '2027-02-02',
-        category: 'Food',
-        subcategory: 'Café',
-        description: 'Coffee',
-        paymentMethod: 'Card Payment',
-        amountGBP: 3,
-        amountLocal: 0,
-        currency: 'GBP',
-        fxRate: null,
-        notes: '',
-      });
-      const photo = await m.addPhoto(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 9])]), {
-        tripId: trip,
-        expenseId: expense,
-        kind: 'receipt',
-      });
-      return { expense, photo };
-    }, t.trip);
-    await sync(old);
-    await sync(phone);
-    await phone.evaluate(
-      (id) => (window as any).m.linkDocument(id, { kind: 'need', ref: 'flight:outbound' }),
-      legacy.photo,
-    );
-    await sync(phone);
-    await old.evaluate((id) => (window as any).m.deleteExpense(id), legacy.expense);
-    await sync(old);
-    await sync(phone);
-    await sync(old);
-    await sync(old);
-    for (const p of [phone, old])
-      expect((await documents(p)).docs.map((d) => d.id)).toContain(legacy.photo);
-
-    // A document the NAS has no file for: the previous release can't fetch it
-    // and would push a list without it. The receiver refuses that push before
-    // writing anything; the edit stays on that device and goes up once the
-    // file can be had (or the device is updated).
-    const ticket = t.ticket;
-    const file = nas.photos.get(ticket)!;
-    nas.photos.delete(ticket);
-    const late = await device(makeContext, nas, prior!.url);
-    await sync(late);
-    expect((await documents(late)).docs.map((d) => d.id)).not.toContain(ticket);
-    await late.evaluate(
-      (id) => (window as any).m.updateTrip(id, { planText: 'late edit on 0.1' }),
-      t.trip,
-    );
-    const linksOnNas = () =>
-      nas
-        .latest()
-        .settings.filter((r: { key: string }) => r.key.startsWith('doc-link:'))
-        .map((r: { key: string }) => r.key)
-        .sort();
-    const linked = linksOnNas();
-    const stopped = await sync(late);
-    expect(stopped.ok).toBe(false);
-    expect(stopped.message).toContain('leaves out 1 original');
-    expect(nas.latest().photosMeta.map((p: { id: string }) => p.id)).toContain(ticket);
-    expect(linksOnNas()).toEqual(linked);
-    expect(
-      await late.evaluate(
-        async (id) => (await (window as any).m.db.trips.get(id)).planText,
-        t.trip,
-      ),
-    ).toBe('late edit on 0.1');
-    nas.photos.set(ticket, file);
-    expect((await sync(late)).ok).toBe(true);
-    expect(nas.latest().trips.find((x: { id: string }) => x.id === t.trip).planText).toBe(
-      'late edit on 0.1',
-    );
-    expect(nas.latest().photosMeta.map((p: { id: string }) => p.id)).toContain(ticket);
-    expect(linksOnNas()).toEqual(linked);
+      return [read.backup.version, (await m.db.trips.toArray())[0].planText];
+    }, previousFile);
+    expect(restoredOld).toEqual([1, 'Unsent on the previous release']);
+    expect((await sync(fresh)).ok).toBe(true);
+    expect(await documents(fresh)).toEqual(expected);
   } finally {
     prior!.close();
   }
@@ -873,4 +782,33 @@ test('the previous release cannot drop an original nobody holds yet, through a f
   } finally {
     prior!.close();
   }
+});
+
+test('deleting a payment keeps shared bytes and preserves an earlier unlink and implicit receipt through restore', async ({
+  page,
+}) => {
+  await load(page);
+  const t = await seedDocuments(page);
+  const r = await page.evaluate(async (t) => {
+    const m = (window as any).m;
+    const pay = { kind: 'expense', ref: t.expense };
+    const booking = { kind: 'need', ref: 'flight:' + t.verona };
+    await m.linkDocument(t.ticket, pay);
+    await m.linkDocument(t.ticket, booking);
+    await m.db.photos.update(t.shot, { expenseId: t.expense });
+    const earlier = await m.buildDataBackup();
+    await m.unlinkDocument(t.ticket, pay);
+    await m.deleteExpense(t.expense);
+    await m.importBackup(earlier);
+    const rows = await m.db.photos.toArray();
+    const links = (await m.db.kv.where('key').startsWith('doc-link:').toArray()).map(
+      (x: any) => x.value,
+    );
+    return {
+      paid: m.documentsFor(rows, links, pay).map((p: any) => p.id),
+      booking: m.documentsFor(rows, links, booking).map((p: any) => p.id),
+    };
+  }, t);
+  expect(r).toEqual({ paid: [], booking: [t.ticket] });
+  expect((await documents(page)).docs.map((p) => p.sha)).toEqual([TICKET_SHA, sha(SCREENSHOT)]);
 });

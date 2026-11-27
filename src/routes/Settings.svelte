@@ -168,7 +168,7 @@
     if (!a) return { tone: 'calm', text: 'Not synced from this device yet.' };
     if (!a.ok) {
       const where = when(a.at);
-      if (a.unconfirmed || a.kind === 'stale' || a.accepted)
+      if (a.unconfirmed || a.kind === 'stale' || a.accepted || a.savedHere)
         return { tone: 'warn', text: `${a.message.replace(/\.?$/, '.')} (${where})` };
       if (a.kind === 'offline' || a.kind === 'unreachable')
         return {
@@ -217,10 +217,12 @@
     run('Preparing backup…', async () => {
       const damaged: PhotoMeta[] = [];
       const absent: PhotoMeta[] = [];
+      let unverified = 0;
       const blob = await buildZipBackup(
         (d, t) => (status = `Preparing backup… ${d}/${t} files`),
         (m) => damaged.push(m),
         (m) => absent.push(m),
+        () => unverified++,
       );
       downloadBlob(`systema-backup-${todayIso()}.zip`, blob);
       await nasBackup.recordFileBackup(damaged.length + absent.length);
@@ -230,7 +232,7 @@
         damaged.length || absent.length
           ? `Backup ready, without every original (${(blob.size / 1e6).toFixed(1)} MB).`
           : `Backup ready (${(blob.size / 1e6).toFixed(1)} MB).`
-      } Save it in Files, somewhere off this device.${
+      } Save it in Files, somewhere off this device.${unverified ? ` ${unverified} original(s) could not be verified against a digest.` : ''}${
         damaged.length
           ? ` ${damaged.length} photo(s) on this device no longer match what was saved, and were left out: ${named(damaged)}. A copy on the NAS or another device may still be good.`
           : ''
@@ -258,10 +260,11 @@
     r.opportunities +
     r.photos +
     r.links +
+    r.strongerIdentities +
     r.filled;
   const describe = (r: ImportResult, preview: boolean) =>
     changes(r) === 0
-      ? `Everything in this backup is already on this device.${importNote(r)}`
+      ? `No new records ${preview ? 'to add' : 'added'}.${importNote(r)}`
       : `${preview ? 'This backup would add' : 'Added'} ${r.trips} trip(s), ${r.cities ? `${r.cities} leg(s), ` : ''}${r.stops} stop(s), ${r.expenses} expense(s), ${r.moments ? `${r.moments} moment(s), ` : ''}${r.opportunities ? `${r.opportunities} destination(s) considered, ` : ''}${r.photos} photo(s)${r.links ? `, ${r.links} document link(s)` : ''}.${importNote(r)}`;
 
   function inspect(file: Blob): Promise<void> {
@@ -276,7 +279,7 @@
       // are worth restoring too, from the NAS.
       const wanted = preview.outstanding;
       if (changes(preview) || wanted.length) pending = read;
-      return `Backup checked: ${preview.damagedPhotos ? 'the records are intact, some photo files are not' : 'intact'}. ${describe(preview, true)}${wanted.length ? ` ${wanted.length} photo(s) it lists are not on this device and not in it whole: they stay listed, and can be fetched from the NAS.` : ''}`;
+      return `Backup checked: ${preview.damagedPhotos ? 'the records are intact, some photo files are not' : preview.unverifiedPhotos || preview.missingPhotos || wanted.length ? 'records checked' : 'intact'}. ${describe(preview, true)}${wanted.length ? ` ${wanted.length} photo(s) it lists are not on this device and not in it whole: they stay listed, and can be fetched from the NAS.` : ''}`;
     });
   }
 
@@ -297,7 +300,7 @@
       const got = metas.length
         ? await nasBackup.restorePhotos(metas)
         : { fetched: 0, unproven: 0, missing: [] };
-      return `${describe(r, false)}${got.fetched ? ` ${got.fetched} photo(s) fetched from the NAS.` : ''}${got.unproven ? ` ${got.unproven} photo(s) fetched from the NAS from before digests were recorded: the right size, but not provably the original.` : ''}${got.missing.length ? ` ${got.missing.length} photo(s) this backup lists are not on the NAS — listed under Backup.` : ''}${got.stopped ? ` Fetching its photos from the NAS stopped (${got.stopped}). What arrived is kept; the rest are remembered, and come down on the next sync.` : ''}`;
+      return `${describe(r, false)}${got.fetched ? ` ${got.fetched} photo(s) fetched from the NAS.` : ''}${got.unproven ? ` ${got.unproven} photo(s) fetched from the NAS without a verified digest.` : ''}${got.missing.length ? ` ${got.missing.length} photo(s) this backup lists are not on the NAS — listed under Backup.` : ''}${got.stopped ? ` Fetching its photos from the NAS stopped (${got.stopped}). What arrived is kept; the rest are remembered, and come down on the next sync.` : ''}`;
     });
 
   async function onImportFile(e: Event): Promise<void> {

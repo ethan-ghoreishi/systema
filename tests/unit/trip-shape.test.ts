@@ -511,10 +511,49 @@ describe('an editor saves what it changed, onto the record as it is now', () => 
     expect(rebaseEdit(opened, edited, now)).toEqual({ ref: 'NEW', hub: 'LTN', checkedIn: true });
   });
 
+  it('refuses to combine independently edited parts of one quoted fare', () => {
+    const opened = { gbp: 20, ccy: 'EUR', local: 24, note: '' };
+    const now = { ...opened, gbp: 18 };
+    const group: (keyof typeof opened)[][] = [['gbp', 'ccy', 'local']];
+    expect(() => rebaseEdit(opened, { ...opened, ccy: 'USD' }, now, group)).toThrow(
+      'changed elsewhere',
+    );
+    expect(rebaseEdit(opened, { ...opened, note: 'ticket' }, now, group)).toEqual({
+      ...now,
+      note: 'ticket',
+    });
+  });
+
   it('refuses a field changed both here and there, naming it', () => {
     const now = { ...opened, ref: 'NEW' };
     expect(() => rebaseEdit(opened, { ...opened, ref: 'MINE' }, now)).toThrow('(ref)');
     // The same change made in both places is no clash.
     expect(rebaseEdit(opened, { ...opened, ref: 'NEW' }, now)).toEqual(now);
   });
+});
+
+it('uses only an itinerary end to date that end and only a clock to time an alert', () => {
+  const first = city({ id: 'a', order: 0, departure: '2027-03-13T18:00' });
+  const last = city({
+    id: 'b',
+    name: 'Tirana',
+    order: 1,
+    arrival: '2027-03-14T09:00',
+    sleep: 'hotel',
+  });
+  const t = trip({ outbound: { day: '2027-03-12' } });
+  expect([
+    tripStartIso(t, [last, first]),
+    tripEndIso(t, [last, first]),
+    tripDays(t, [last, first]),
+  ]).toEqual(['2027-03-12', '', 0]);
+  expect(
+    derivedTripFields({ ...t, returnFlightAt: first.departure! }, [last, first]),
+  ).toMatchObject({ returnFlightAt: '' });
+  expect(tripShape(t, [last]).label).toBe('city break');
+  expect(journeyRhythm([last])[0].part).toBe('hotel stay');
+  expect(legOrderProblem({ ...last, departure: '2027-03-14' })).toBeUndefined();
+  expect(legIssues(trip(), [first, { ...last, arrival: '2027-03-13' }])).toEqual([]);
+  for (const wall of ['2027-03-12Txx:xx', '2027-03-12T03:02bad'])
+    expect(wallToInstant(wall, 'Europe/London')).toBeUndefined();
 });

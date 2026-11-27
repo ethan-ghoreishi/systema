@@ -1,7 +1,7 @@
 import { db, type City, type Trip } from './db';
 import { tripDepartures } from './readiness';
 import { tripHotelNights, tripShape } from './trip-shape';
-import { HOME_TZ, instantToWall, wallToInstant } from './tz';
+import { HOME_TZ, instantToWall, timedInstant } from './tz';
 
 /**
  * Getting yourself ready — the half of a trip no booking covers.
@@ -89,12 +89,12 @@ const EARLY_HOUR = 7;
 export function prepFacts(trip: Trip, cities: City[]): PrepFacts {
   const legs = [...cities].sort((a, b) => a.order - b.order);
   const deps = tripDepartures(trip, legs);
-  const first = deps[0];
-  const last = deps[deps.length - 1];
+  const first = deps.find((d) => d.key === 'outbound');
+  const last = deps.find((d) => d.key === legs.at(-1)?.id);
   const hourOf = (t: number | undefined, tz: string | undefined) =>
     t == null ? null : Number(instantToWall(t, tz).slice(11, 13));
   const homeTz = trip.homeward?.tz ?? HOME_TZ;
-  const homeAt = wallToInstant(trip.homeward?.at, homeTz);
+  const homeAt = timedInstant(trip.homeward?.at, homeTz);
   return {
     shape: tripShape(trip, legs).key,
     nights: tripHotelNights(trip, legs),
@@ -212,7 +212,7 @@ const RULES: Rule[] = [
   {
     key: 'pack:day',
     group: 'pack',
-    when: (f) => f.shape === 'same-day' || (f.nights === 0 && !f.airportSleep),
+    when: (f) => f.shape === 'same-day',
     label: () => 'A day bag only',
     because: () => 'out and back in a day — nothing to check, nothing to drag',
   },

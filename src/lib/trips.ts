@@ -5,11 +5,13 @@ import { seedSkeleton } from './expenses';
 import { deletePhotosWhere } from './photos';
 import { tripDocLinks } from './attachments';
 import { anchorHomeTicket } from './needs';
+import { legExit } from './readiness';
 import { safeLink, type LinkFacts } from './options';
 import { docLinkKey, same } from './sync';
 import {
   derivedTripFields,
   hasLegDates,
+  hasTripDates,
   legOrderProblem,
   scenarioPattern,
   type StopoverScenario,
@@ -100,9 +102,12 @@ export async function startTrip(key: string, start: TripStart): Promise<string> 
 }
 
 export async function updateTrip(id: string, patch: Partial<Trip>): Promise<void> {
-  await db.trips.update(id, { ...patch, updatedAt: Date.now() });
-  // Leaving home and landing back date the trip as its legs do.
-  if ('outbound' in patch || 'homeward' in patch) await recomputeTripDerived(id);
+  await db.transaction('rw', db.trips, db.cities, async () => {
+    const before = await db.trips.get(id);
+    await db.trips.update(id, { ...patch, updatedAt: Date.now() });
+    if (before && ('outbound' in patch || 'homeward' in patch))
+      await recomputeTripDerived(id, hasTripDates(before, []));
+  });
 }
 
 /** Delete a trip and everything that belongs to it. */
@@ -185,19 +190,29 @@ export async function updateCity(id: string, patch: Partial<City>): Promise<void
  * is now — another screen or device may have changed it since the editor
  * opened. A field changed both here and there is refused, naming it.
  */
-export function rebaseEdit<T extends object>(opened: T, edited: T, now: T): T {
+export function rebaseEdit<T extends object>(
+  opened: T,
+  edited: T,
+  now: T,
+  groups: (keyof T)[][] = [],
+): T {
   const [o, e, n] = [opened, edited, now] as Record<string, unknown>[];
   const out: Record<string, unknown> = { ...n };
-  const clash: string[] = [];
+  const clash = new Set<string>();
+  for (const keys of groups) {
+    const matches = (a: T, b: T) => keys.every((k) => same(a[k], b[k]));
+    if (!matches(opened, edited) && !matches(opened, now) && !matches(edited, now))
+      for (const key of keys) clash.add(String(key));
+  }
   for (const k of new Set([...Object.keys(o), ...Object.keys(e)])) {
     if (same(o[k], e[k])) continue;
-    if (!same(n[k], o[k]) && !same(n[k], e[k])) clash.push(k);
+    if (!same(n[k], o[k]) && !same(n[k], e[k])) clash.add(k);
     if (e[k] === undefined) delete out[k];
     else out[k] = e[k];
   }
-  if (clash.length)
+  if (clash.size)
     throw new Error(
-      `This changed elsewhere since you opened it (${clash.join(', ')}). Close it and open it again to see what is there now.`,
+      `This changed elsewhere since you opened it (${[...clash].join(', ')}). Close it and open it again to see what is there now.`,
     );
   return out as T;
 }
@@ -214,7 +229,7 @@ export async function saveDeparture(
   opened: { wall: string; plan: DepartPlan },
   edited: { wall: string; plan: DepartPlan },
 ): Promise<void> {
-  await db.transaction('rw', db.trips, db.cities, async () => {
+  await db.transaction('rw', db.trips, db.cities, db.expenses, async () => {
     if (key === 'outbound' || key === 'homeward') {
       const trip = await db.trips.get(tripId);
       if (!trip) throw new Error('This trip no longer exists.');
@@ -223,19 +238,22 @@ export async function saveDeparture(
         { ...edited.plan, at: edited.wall || undefined },
         { ...trip[key] },
       );
-      await db.trips.update(tripId, {
+      await updateTrip(tripId, {
         ...(key === 'outbound' ? { outbound: plan } : { homeward: plan }),
         updatedAt: Date.now(),
       });
       return;
     }
     const city = await db.cities.get(key);
-    if (!city) throw new Error('This leg no longer exists.');
+    if (!city || city.tripId !== tripId) throw new Error('This leg no longer exists.');
     type Leaving = DepartPlan & { departure?: string };
     const { departure, ...exit } = rebaseEdit<Leaving>(
       { ...opened.plan, departure: opened.wall || undefined },
       { ...edited.plan, departure: edited.wall || undefined },
-      { ...city.exit, departure: city.departure },
+      {
+        ...legExit(city, await db.expenses.where('tripId').equals(tripId).toArray()),
+        departure: city.departure,
+      },
     );
     await updateCity(key, { departure, exit });
   });
@@ -374,6 +392,6 @@ export async function recomputeTripDerived(tripId: string, hadLegDates = false):
     db.cities.where('tripId').equals(tripId).sortBy('order'),
   ]);
   if (!trip) return;
-  const patch = derivedTripFields(trip, cities, hadLegDates && !hasLegDates(cities));
+  const patch = derivedTripFields(trip, cities, hadLegDates);
   if (Object.keys(patch).length) await db.trips.update(tripId, { ...patch, updatedAt: Date.now() });
 }

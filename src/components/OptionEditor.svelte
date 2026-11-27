@@ -113,7 +113,7 @@
   // the picker will still offer the day: the return can never be earlier than
   // the outbound, and moving the outbound past it takes it along.
   $effect(() => {
-    if (backDate && outDate && backDate < outDate) backDate = outDate;
+    if (outDate !== init.outDate && backDate && outDate && backDate < outDate) backDate = outDate;
   });
 
   const code = (v: string) => v.trim().toUpperCase();
@@ -245,6 +245,34 @@
       ...night,
       note: note.trim() || undefined,
     };
+    if (option) {
+      const keep = (keys: (keyof TripOption)[]) => {
+        for (const key of keys) Object.assign(next, { [key]: option[key] });
+      };
+      if (
+        sleep === init.sleep &&
+        nights === init.nights &&
+        ((outDate === init.outDate && backDate === init.backDate) ||
+          spansNight === (!!init.outDate && init.backDate > init.outDate))
+      )
+        keep(['overnight', 'paidNights']);
+      for (const [way, leg] of [
+        ['out', out],
+        ['back', back],
+      ] as const) {
+        const old = init[way];
+        if (leg.from === old.from && leg.via === old.via && leg.to === old.to)
+          keep([`${way}Route`]);
+        if (leg.dep === old.dep) keep([`${way}Dep`]);
+        if (leg.arr === old.arr) keep([`${way}Arr`]);
+        if (leg.nextDay === old.nextDay) keep([`${way}ArrDay`]);
+        if (leg.link === old.link) keep([`${way}Link`]);
+        if (leg.flights === old.flights) keep([`${way}Flights`]);
+        if (leg.fare === old.fare && leg.ccy === old.ccy && leg.gbp === old.gbp)
+          keep([`${way}FarePP`, `${way}FareLocal`, `${way}FareCcy`]);
+      }
+      if (note === init.note) keep(['note']);
+    }
     // A fare that has actually changed was checked today; one left alone keeps
     // the date it was checked, so a fortnight-old price still says so.
     const fareMoved =

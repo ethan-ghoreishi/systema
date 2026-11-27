@@ -712,6 +712,24 @@ describe('documents and what they are for', () => {
     }
   });
 
+  it('keeps a later original deletion ahead of an old link in either no-base merge order', () => {
+    const tomb = { key: 'deleted-photo:doc-00001', value: 2000 };
+    const gone = recs({ ...start, photosMeta: [], kv: [tomb] });
+    for (const at of [1000, 2000, 3000]) {
+      const row = link('doc-00001', 'need', 'flight:outbound');
+      row.value.at = at;
+      const other = recs({ ...start, kv: [row] });
+      for (const [a, b] of [
+        [gone, other],
+        [other, gone],
+      ]) {
+        const m = mergeRecords(null, a, b, false).merged;
+        expect(m.kv).toEqual(at > 2000 ? [row] : [tomb]);
+        expect(m.photosMeta.map((p) => p.id)).toEqual(at > 2000 ? ['doc-00001'] : []);
+      }
+    }
+  });
+
   it('a link to something gone never brings a document, or its trip, back', () => {
     // An older version deletes the trip and tombstones its originals, but
     // knows nothing of the links.

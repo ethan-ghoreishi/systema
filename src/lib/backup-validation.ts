@@ -1,5 +1,5 @@
 import type { Backup } from './export';
-import { DOC_LINK, docLink } from './sync';
+import { DOC_LINK, docLink, type SyncRecords } from './sync';
 import { isIsoDay } from './tz';
 
 /**
@@ -269,45 +269,14 @@ export function validateBackup(value: unknown): asserts value is Backup {
     photoIds.add(p.meta.id);
   }
   if (data.photosMeta !== undefined) rows('photosMeta', 'id', photoMeta);
-  const cities = new Map(data.cities.map((r: any) => [r.id, r.tripId]));
-  const stops = new Map(data.stops.map((r: any) => [r.id, r.tripId]));
-  const expenses = new Map(data.expenses.map((r: any) => [r.id, r.tripId]));
-  const moments = new Map((data.moments ?? []).map((r: any) => [r.id, r.tripId]));
-  for (const row of [...data.stops, ...data.expenses, ...(data.moments ?? [])]) {
-    if (row.cityId && cities.has(row.cityId) && cities.get(row.cityId) !== row.tripId)
-      fail(`${row.id} links to a city in another trip`);
-  }
-  for (const row of data.moments ?? []) {
-    if (row.stopId && stops.has(row.stopId) && stops.get(row.stopId) !== row.tripId)
-      fail(`moment ${row.id} links to a stop in another trip`);
-  }
-  // Links may dangle (a stop deleted on one device while the other added a
-  // photo to it): harmless, and refusing the whole file would block a restore.
-  // A link into a *different* trip is corruption.
-  for (const p of [...data.photos.map((p: any) => p.meta), ...(data.photosMeta ?? [])]) {
-    if (
-      (p.stopId && stops.has(p.stopId) && stops.get(p.stopId) !== p.tripId) ||
-      (p.expenseId && expenses.has(p.expenseId) && expenses.get(p.expenseId) !== p.tripId) ||
-      (p.momentId && moments.has(p.momentId) && moments.get(p.momentId) !== p.tripId)
-    )
-      fail(`photo ${p.id} links to a stop, expense or moment in another trip`);
-  }
-  // The same for a document's links: to a trip or a payment of its own trip.
-  const photoTrip = new Map(
-    [...data.photos.map((p: any) => p.meta), ...(data.photosMeta ?? [])].map((p: any) => [
-      p.id,
-      p.tripId,
-    ]),
-  );
-  for (const row of data.settings) {
-    const l = docLink(row);
-    if (
-      l &&
-      ((photoTrip.has(l.docId) && photoTrip.get(l.docId) !== l.tripId) ||
-        (l.kind === 'expense' && expenses.has(l.ref) && expenses.get(l.ref) !== l.tripId))
-    )
-      fail(`document ${l.docId} is linked to another trip`);
-  }
+  const backup = value as Backup;
+  validateTripOwnership([
+    {
+      ...backup,
+      kv: backup.settings,
+      photosMeta: [...backup.photos.map((p) => p.meta), ...(backup.photosMeta ?? [])],
+    },
+  ]);
   const sync = data.sync;
   if (
     sync !== undefined &&
@@ -325,4 +294,55 @@ export function validateBackup(value: unknown): asserts value is Backup {
     )
   )
     fail('sync lineage');
+}
+
+/** Check references in both directions, including local links whose target is only now arriving. */
+export function validateTripOwnership(sets: SyncRecords[], sources = sets): void {
+  const owners = (table: 'cities' | 'stops' | 'expenses' | 'moments' | 'photosMeta') => {
+    const rows = sources.flatMap((s) => (s[table] ?? []) as { id: string; tripId: string }[]);
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      if (map.has(r.id) && map.get(r.id) !== r.tripId) invalid();
+      map.set(r.id, r.tripId);
+    }
+    return sources === sets
+      ? map
+      : new Map(sets.flatMap((s) => (s[table] ?? []).map((r) => [r.id, r.tripId] as const)));
+  };
+  function invalid(label = 'record'): never {
+    throw new Error(
+      `Backup IDs belong to different trips on this device: ${label} links to another trip. No data imported.`,
+    );
+  }
+  const cities = owners('cities');
+  const stops = owners('stops');
+  const expenses = owners('expenses');
+  const moments = owners('moments');
+  const photos = owners('photosMeta');
+  const check = (
+    map: Map<string, string>,
+    id: string | null | undefined,
+    trip: string,
+    label: string,
+  ) => {
+    if (id && map.has(id) && map.get(id) !== trip) invalid(label);
+  };
+  for (const s of sets) {
+    for (const row of [...s.stops, ...s.expenses, ...(s.moments ?? [])])
+      check(cities, row.cityId, row.tripId, row.id);
+    for (const m of s.moments ?? []) check(stops, m.stopId, m.tripId, `moment ${m.id}`);
+    for (const p of s.photosMeta) {
+      check(stops, p.stopId, p.tripId, `photo ${p.id}`);
+      check(expenses, p.expenseId, p.tripId, `photo ${p.id}`);
+      check(moments, p.momentId, p.tripId, `photo ${p.id}`);
+    }
+    for (const row of s.kv) {
+      const link = docLink(row);
+      if (link) {
+        check(photos, link.docId, link.tripId, `document ${link.docId}`);
+        if (link.kind === 'expense')
+          check(expenses, link.ref, link.tripId, `document ${link.docId}`);
+      }
+    }
+  }
 }

@@ -78,7 +78,14 @@
     return () => clearInterval(t);
   });
   function leaveLine(trip: Trip): string {
-    const d = nextDeparture(tripDepartures(trip, citiesFor(trip)), now);
+    const d = nextDeparture(
+      tripDepartures(
+        trip,
+        citiesFor(trip),
+        allExpenses.filter((e) => e.tripId === trip.id),
+      ),
+      now,
+    );
     if (!d) {
       const home = homeJourney(trip);
       if (!home || homeUntil(home) <= now) return '';

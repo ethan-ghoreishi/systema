@@ -1,5 +1,5 @@
-import type { City, DepartPlan, Trip } from './db';
-import { HOME_TZ, instantToWall, wallLabel, wallToInstant } from './tz';
+import type { City, DepartPlan, Expense, Trip } from './db';
+import { HOME_TZ, timedInstant, instantToWall, wallLabel, wallToInstant } from './tz';
 
 /**
  * Calm per-departure readiness: for each airport (or station) departure,
@@ -221,9 +221,9 @@ function build(
   plan: DepartPlan,
   landing?: { wall?: string; tz?: string; where: string },
 ): Departure | null {
-  const at = wallToInstant(wall, tz);
+  const at = timedInstant(wall, tz);
   if (at == null) return null;
-  const landsAt = wallToInstant(landing?.wall, landing?.tz);
+  const landsAt = timedInstant(landing?.wall, landing?.tz);
   const mode = plan.mode && MODE_DEFAULTS[plan.mode] ? plan.mode : 'flight';
   return {
     key,
@@ -243,8 +243,26 @@ function build(
   };
 }
 
+/** Older transfer bookings stored their reference on the service. The payment identifies its owner. */
+export function legExit(leg: City, expenses: Expense[]): DepartPlan {
+  const plan = leg.exit ?? {};
+  const ref = plan.ref?.trim();
+  if (
+    ref &&
+    !plan.transferRef?.trim() &&
+    expenses.some(
+      (e) =>
+        (e.need === `transfer:${leg.id}` || e.need === `transfer-out:${leg.id}`) &&
+        e.notes.split(' · ').some((s) => s.trim() === `Booking ${ref}`),
+    )
+  ) {
+    return { ...plan, ref: undefined, transferRef: plan.transferRef ?? ref };
+  }
+  return plan;
+}
+
 /** Every timed departure of the trip — leaving home, then each leg — in time order. */
-export function tripDepartures(trip: Trip, cities: City[]): Departure[] {
+export function tripDepartures(trip: Trip, cities: City[], expenses: Expense[] = []): Departure[] {
   const legs = [...cities].sort((a, b) => a.order - b.order);
   const out: Departure[] = [];
   const ob = trip.outbound;
@@ -274,7 +292,7 @@ export function tripDepartures(trip: Trip, cities: City[]): Departure[] {
       legs[i + 1]?.name || 'home',
       c.departure,
       c.tz,
-      c.exit ?? {},
+      legExit(c, expenses),
       legs[i + 1]
         ? { wall: legs[i + 1].arrival, tz: legs[i + 1].tz, where: legs[i + 1].name }
         : {
@@ -315,7 +333,7 @@ export const homeUntil = (h: HomeJourney) => h.homeAt ?? h.rideAt ?? h.landsAt;
 export function homeJourney(trip: Trip): HomeJourney | null {
   const plan = trip.homeward;
   const tz = plan?.tz ?? HOME_TZ;
-  const landsAt = wallToInstant(plan?.at, tz);
+  const landsAt = timedInstant(plan?.at, tz);
   if (!plan || landsAt == null) return null;
   const base: HomeJourney = { landsAt, landsWall: plan.at!, tz, hub: plan.hub?.trim() ?? '' };
   const serviceAt = rideInstant(plan.transferAt, landsAt, plan.at!, tz, true);

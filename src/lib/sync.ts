@@ -1,3 +1,4 @@
+import { legOrderProblem } from './trip-shape';
 import type { City, Expense, KeyValue, Moment, Opportunity, Photo, Stop, Trip } from './db';
 
 /**
@@ -26,6 +27,20 @@ import type { City, Expense, KeyValue, Moment, Opportunity, Photo, Stop, Trip } 
  */
 
 export type PhotoMeta = Omit<Photo, 'blob'>;
+
+/** One immutable original cannot have two owners, lengths or digests. Older manifests can omit both checks. */
+export function originalIdentity(meta: PhotoMeta, known?: PhotoMeta): PhotoMeta {
+  if (!known) return meta;
+  if (
+    meta.tripId !== known.tripId ||
+    (meta.sha256 && known.sha256 && meta.sha256 !== known.sha256) ||
+    (meta.bytes != null && known.bytes != null && meta.bytes !== known.bytes)
+  )
+    throw new Error(
+      'Backup IDs belong to different trips on this device or describe conflicting original bytes. No data imported.',
+    );
+  return { ...meta, bytes: meta.bytes ?? known.bytes, sha256: meta.sha256 ?? known.sha256 };
+}
 
 /** The record sets that sync between devices (photo blobs travel separately). */
 export interface SyncRecords {
@@ -252,7 +267,11 @@ function mergeFields(
   // A document link carries when it was made or taken off: the later
   // decision is the newer one.
   const stamp = (row: Row) =>
-    Number(row.updatedAt ?? (table === 'kv' && docLink(row as unknown as KeyValue)?.at) ?? 0);
+    Number(
+      table === 'kv' && String(row.key).startsWith(TOMBSTONE)
+        ? row.value
+        : (row.updatedAt ?? (table === 'kv' && docLink(row as unknown as KeyValue)?.at) ?? 0),
+    );
   const lt = stamp(localRow);
   const rt = stamp(remoteRow);
   // Edits stamped the same instant are settled by their content, so both
@@ -371,33 +390,48 @@ export function mergeRecords(
         if (conflict) conflicts.push(conflict);
       }
     }
+    if (table === 'cities') {
+      for (const c of out) {
+        const previous = [L.get(String(c.id)), R.get(String(c.id))];
+        if (
+          previous.some(
+            (p) => p && (p.arrival !== c.arrival || p.departure !== c.departure || p.tz !== c.tz),
+          )
+        ) {
+          const problem = legOrderProblem(c as unknown as City);
+          if (problem) throw new Error(problem);
+        }
+      }
+    }
     (merged as unknown as Record<string, Row[]>)[table] = out;
   }
 
   // Photos: union, minus explicit tombstones.
-  const dead = new Set(
-    merged.kv.filter((r) => r.key.startsWith(TOMBSTONE)).map((r) => r.key.slice(TOMBSTONE.length)),
+  const dead = new Map(
+    merged.kv
+      .filter((r) => r.key.startsWith(TOMBSTONE))
+      .map((r) => [r.key.slice(TOMBSTONE.length), Number(r.value)]),
   );
-  // Deleting an original on purpose removes every link it knew of in the same
-  // write. So a tombstone beside a link to something that still exists came
-  // from a device that did not know of that link — an older version deleting
-  // an expense along with its receipt, or a link made elsewhere meanwhile. The
-  // shared original is kept, the way an edited record outlives a deletion.
-  const alive = (l: DocLink) =>
-    merged.trips.some((t) => t.id === l.tripId) &&
-    (l.kind === 'need' || merged.expenses.some((e) => e.id === l.ref));
-  for (const r of merged.kv) {
-    const l = docLink(r);
-    if (l && !l.off && dead.has(l.docId) && alive(l)) dead.delete(l.docId);
+  for (const row of merged.kv) {
+    const l = docLink(row);
+    if (!l || l.off || !dead.has(l.docId)) continue;
+    const newUse = base && descends && !base.kv.some((r) => r.key === row.key && same(r, row));
+    if (
+      (newUse || l.at > dead.get(l.docId)!) &&
+      merged.trips.some((t) => t.id === l.tripId) &&
+      (l.kind === 'need' || merged.expenses.some((e) => e.id === l.ref && e.tripId === l.tripId))
+    )
+      dead.delete(l.docId);
   }
-  merged.kv = merged.kv.filter(
-    (r) => !r.key.startsWith(TOMBSTONE) || dead.has(r.key.slice(TOMBSTONE.length)),
-  );
-  const photos = byKey(remote?.photosMeta as Row[] | undefined, 'id');
-  for (const p of local.photosMeta) photos.set(p.id, p as unknown as Row);
-  merged.photosMeta = [...photos.values()].filter(
-    (p) => !dead.has(p.id as string),
-  ) as unknown as PhotoMeta[];
+  merged.kv = merged.kv.filter((r) => {
+    const link = docLink(r);
+    return link
+      ? !dead.has(link.docId)
+      : !r.key.startsWith(TOMBSTONE) || dead.has(r.key.slice(TOMBSTONE.length));
+  });
+  const photos = new Map((remote?.photosMeta ?? []).map((p) => [p.id, p]));
+  for (const p of local.photosMeta) photos.set(p.id, originalIdentity(p, photos.get(p.id)));
+  merged.photosMeta = [...photos.values()].filter((p) => !dead.has(p.id));
 
   // A record may outlive its trip (added on one device while the trip was
   // deleted on another). Keep the trip rather than orphan the new data.

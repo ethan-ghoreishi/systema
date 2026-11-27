@@ -36,7 +36,7 @@
     tripMetaLabel,
     type StopoverScenario,
   } from '../lib/trip-shape';
-  import { tripDepartures } from '../lib/readiness';
+  import { legExit, tripDepartures } from '../lib/readiness';
   import {
     HOME_TZ,
     allTimeZones,
@@ -53,6 +53,7 @@
 
   const tripQ = liveQuery(async () => (await db.trips.get(id)) ?? null);
   const citiesQ = liveQuery(() => db.cities.where('tripId').equals(id).sortBy('order'));
+  const expensesQ = liveQuery(() => db.expenses.where('tripId').equals(id).toArray());
   const trip = $derived($tripQ);
   const cities = $derived($citiesQ ?? []);
 
@@ -112,7 +113,7 @@
   }
 
   const issues = $derived(trip ? [...legIssues(trip, cities), ...stopoverNotes(trip, cities)] : []);
-  const departures = $derived(trip ? tripDepartures(trip, cities) : []);
+  const departures = $derived(trip ? tripDepartures(trip, cities, $expensesQ ?? []) : []);
   let zonePickerFor = $state<string | null>(null);
   const zones = $derived(zonePickerFor ? allTimeZones() : []);
 
@@ -142,7 +143,7 @@
       title: `Leaving ${c.name || 'this city'}`,
       wall: c.departure ?? '',
       tz: c.tz,
-      plan: c.exit ?? {},
+      plan: legExit(c, $expensesQ ?? []),
       from: trip ? legBaseName(trip, cities, c) : '',
     };
   }

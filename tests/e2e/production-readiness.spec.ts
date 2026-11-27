@@ -420,11 +420,22 @@ test('editing an option that names its hotel night keeps the night and the cost'
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   const saved = await page.evaluate(async (id) => {
     const { db } = await import('/src/lib/db.ts');
-    const { accommodationUndecided } = await import('/src/lib/options.ts');
+    const { priceOption, accommodationUndecided } = await import('/src/lib/options.ts');
     const o = (await db.opportunities.get(id))!.options[0];
-    return { overnight: o.overnight, nights: o.paidNights, undecided: accommodationUndecided(o) };
+    const cost = priceOption(o, {
+      partySize: 2,
+      ukTransfer: {},
+      destTransfer: {},
+      hotelNight: null,
+    }).adjustments.find((a) => a.label === '1 hotel night');
+    return {
+      overnight: o.overnight,
+      nights: o.paidNights,
+      undecided: accommodationUndecided(o),
+      hotel: cost?.deltaPP,
+    };
   }, oppId);
-  expect(saved).toEqual({ overnight: 'Hotel ×1', nights: 1, undecided: false });
+  expect(saved).toEqual({ overnight: 'Hotel ×1', nights: undefined, undecided: false, hotel: 30 });
 });
 
 test('an option with no cost is never labelled the best one', async ({ page }) => {

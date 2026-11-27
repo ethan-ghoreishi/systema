@@ -93,7 +93,7 @@ export async function updateExpense(
  * only ever deleted as itself (see attachments.ts).
  */
 export async function deleteExpense(id: string): Promise<void> {
-  await db.transaction('rw', db.expenses, db.kv, async () => {
+  await db.transaction('rw', db.expenses, db.photos, db.kv, async () => {
     await dropExpenseLinks(id);
     await db.expenses.delete(id);
   });

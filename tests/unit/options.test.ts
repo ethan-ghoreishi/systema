@@ -1324,6 +1324,8 @@ describe('Finder inputs that cannot be read two ways', () => {
       'trips_nov.csv',
     );
     expect(finderConfigTable(JSON.stringify({ csv_path: 'C:\\out\\a.csv' }))).toBe('a.csv');
+    for (const csv_path of [902, null, [], {}, ' ', 'outputs/'])
+      expect(parseFinderConfig(JSON.stringify({ csv_path, travellers: 3 }))).toBeNull();
     expect(finderConfigTable('{}')).toBeUndefined();
     expect(finderConfigTable('not json')).toBeUndefined();
   });
@@ -1412,6 +1414,13 @@ describe('connected journeys are compared on one clock, and dates are dates', ()
       viewOpportunity({ id: 'o', city: 'Paris', options: [odd], createdAt: 0 }, facts()),
     ).not.toThrow();
     expect(optionDates(odd)).toBe('2027-13-01');
+    expect(optionDates({ ...odd, backDate: '2027-03-12' })).toBe(
+      'Back Fri 12 Mar, way out not set',
+    );
+    for (const route of [{ outRoute: [] }, { backRoute: [] }])
+      expect(blockers({ ...jaw(), ...route })).toEqual([
+        'Check the airports and local times before choosing this connection.',
+      ]);
   });
 });
 
@@ -1428,6 +1437,11 @@ describe('a search’s settings belong to one table, and are read whole or not a
     const plain = cfg('Trips.config.json', { travellers: 2 });
     expect(finderConfigFor('trips.csv', [plain])).toEqual({ text: plain.text });
     expect(finderConfigFor('other.csv', [plain])).toBeNull();
+    for (const csv_path of [902, null, '', 'dir/']) {
+      const bad = { name: plain.name, text: JSON.stringify({ csv_path, travellers: 3 }) };
+      expect(finderConfigFor('trips.csv', [bad])).toBeNull();
+      expect(finderConfigFor('trips.csv', [bad, own])).toEqual({ text: own.text });
+    }
     // Two that claim it: which run priced it is not known.
     const second = cfg('copy.config.json', { csv_path: 'trips.csv' });
     expect(finderConfigFor('trips.csv', [own, second])).toBe('ambiguous');

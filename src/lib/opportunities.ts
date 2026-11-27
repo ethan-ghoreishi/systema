@@ -3,6 +3,7 @@ import { newId } from './ids';
 import {
   DEFAULT_PARTY_SIZE,
   createTrip,
+  rebaseEdit,
   addCity,
   applyStopoverScenario,
   recomputeTripDerived,
@@ -54,14 +55,29 @@ export async function updateOpportunity(id: string, patch: Partial<Opportunity>)
  * all the same write — and a manual option is the same shape as an imported
  * one, so nothing downstream has to know which it was.
  */
-export async function putOption(oppId: string, option: TripOption): Promise<void> {
+export async function putOption(
+  oppId: string,
+  option: TripOption,
+  opened?: TripOption,
+): Promise<void> {
   await db.transaction('rw', db.opportunities, async () => {
     const opp = await db.opportunities.get(oppId);
-    if (!opp) return;
+    if (!opp) throw new Error('This opportunity no longer exists.');
     const options = [...opp.options];
     const i = options.findIndex((o) => o.id === option.id);
+    if (opened && i < 0) throw new Error('This option was removed since you opened it.');
     if (i < 0) options.push(option);
-    else options[i] = invalidateOptionEstimates(option, options[i]);
+    else
+      options[i] = invalidateOptionEstimates(
+        opened
+          ? rebaseEdit(opened, option, options[i], [
+              ['outFarePP', 'outFareCcy', 'outFareLocal'],
+              ['backFarePP', 'backFareCcy', 'backFareLocal'],
+              ['overnight', 'paidNights'],
+            ])
+          : option,
+        options[i],
+      );
     await db.opportunities.update(opp.id, { options });
   });
 }

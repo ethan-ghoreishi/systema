@@ -896,7 +896,19 @@ it('resolves the actual departure and ledger row from every booking entry point'
   const home = expense({ id: 'h', need: 'flight:inbound', needLeg: 'ath', amountGBP: 60 });
   const withHome = tripNeeds(trip(), [verona, athens], [home], [], NOW);
   expect(needForRow(withHome, home)?.key).toBe('flight:inbound');
+  const quote = { ...home, id: 'quote', skeleton: true, amountGBP: 0 };
+  const withQuote = tripNeeds(trip(), [verona, athens], [quote, home], [], NOW);
+  expect(expenseForNeed([quote, home], of(withQuote, 'flight:inbound'))?.id).toBe(home.id);
   expect(needForRow(withHome, expense({ id: 'x', need: 'hotel:ver' }))?.key).toBe('hotel:ver');
+  // Matching text on two explicitly booked services still belongs to both.
+  const joint = { ...athens, exit: { ref: 'JOINT', transferRef: 'JOINT' } };
+  const paidRide = expense({
+    need: 'transfer-out:' + joint.id,
+    notes: 'Booking JOINT',
+    amountGBP: 8,
+  });
+  const withJoint = tripNeeds(trip(), [verona, joint], [paidRide], [], NOW);
+  expect(of(withJoint, 'flight:inbound').state).toBe('booked');
   // A payment from before the two transfer directions were told apart is the way out's.
   expect(needForRow(withHome, expense({ id: 'y', need: 'transfer:ver' }))?.key).toBe(
     'transfer-out:ver',

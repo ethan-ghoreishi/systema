@@ -388,8 +388,20 @@ describe('what a hotel night has cost', () => {
       city({ id: 'i1', tripId: 'i', name: 'Fes', sleep: 'hotel' }),
     ];
     const rows = [
-      exp({ tripId: 'h', category: 'Accommodation', subcategory: 'Hotel', amountGBP: 43.2 }),
-      exp({ tripId: 'i', category: 'Accommodation', subcategory: 'Hotel', amountGBP: 27.4 }),
+      exp({
+        tripId: 'h',
+        destination: 'Cairo',
+        category: 'Accommodation',
+        subcategory: 'Hotel',
+        amountGBP: 43.2,
+      }),
+      exp({
+        tripId: 'i',
+        destination: 'Fes',
+        category: 'Accommodation',
+        subcategory: 'Hotel',
+        amountGBP: 27.4,
+      }),
     ];
     // Cairo: £43.20 over two nights = £21.60. Fes has no dates: a stay of
     // unknown length, so £27.40 is no figure for a night.
@@ -476,9 +488,20 @@ describe('what a hotel night has cost', () => {
         [room({ cityId: 'ti', amountGBP: 120 }), room({ cityId: 'vr', amountGBP: 90 })],
       ),
     ).toMatchObject({ perPerson: 90, samples: 1 });
+    for (const destination of ['Tirana', 'Elsewhere'])
+      expect(
+        hotelNightCost(two, [verona, tirana], [room({ destination, amountGBP: 120 })]),
+      ).toBeNull();
+    expect(
+      hotelNightCost(two, [verona, tirana], [room({ destination: 'Verona', amountGBP: 90 })]),
+    ).toMatchObject({ perPerson: 90 });
     // Money naming no place is the one stay's, as before.
     expect(
-      hotelNightCost(two, [verona, tirana], [room({ cityId: null, amountGBP: 70 })]),
+      hotelNightCost(
+        two,
+        [verona, tirana],
+        [room({ cityId: null, destination: '', amountGBP: 70 })],
+      ),
     ).toMatchObject({
       perPerson: 70,
     });

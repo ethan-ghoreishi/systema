@@ -1,6 +1,6 @@
 import { db, type Photo, type PhotoKind } from './db';
 import { newId } from './ids';
-import { DOC_LINK, TOMBSTONE, same, type PhotoMeta } from './sync';
+import { DOC_LINK, TOMBSTONE, originalIdentity, same, type PhotoMeta } from './sync';
 import { exifTime } from './exif';
 import { wallToInstant } from './tz';
 import { photoFormat, type PhotoFormat } from './photo-format';
@@ -243,9 +243,21 @@ export async function rememberOriginals(metas: PhotoMeta[]): Promise<void> {
   const waiting = await outstandingPhotos();
   const held = await db.photos.bulkGet(metas.map((m) => m.id));
   metas.forEach((m, i) => {
-    if (!held[i]) waiting[m.id] = m;
+    if (!held[i]) waiting[m.id] = originalIdentity(m, waiting[m.id]);
   });
   await setOutstanding(waiting);
+}
+
+/** Retain newly learned identity for a held original. Publication checks its bytes against these facts. */
+export async function retainOriginalIdentity(
+  held: PhotoMeta,
+  incoming: PhotoMeta,
+  dryRun = false,
+): Promise<boolean> {
+  const { bytes, sha256 } = originalIdentity(held, incoming);
+  const changed = held.bytes !== bytes || held.sha256 !== sha256;
+  if (changed && !dryRun) await db.photos.update(held.id, { bytes, sha256 });
+  return changed;
 }
 
 /** Off the list: stored here now. Call inside a transaction on db.kv. */

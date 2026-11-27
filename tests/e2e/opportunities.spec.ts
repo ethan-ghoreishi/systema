@@ -1212,3 +1212,70 @@ test('an option can be a link alone, finished by hand whenever the rest is known
     homeDay: undefined,
   });
 });
+
+test('editing a Finder note preserves its source row and respects concurrent fare edits and removal', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const csv = readFileSync('tests/fixtures/reliability/finder-results.csv', 'utf8');
+  const opportunities = await page.evaluate(async (csv) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { parseFinderCsv } = await import('/src/lib/options.ts');
+    const { addFinderRows } = await import('/src/lib/opportunities.ts');
+    await addFinderRows(parseFinderCsv(csv).rows);
+    return db.opportunities.toArray();
+  }, csv);
+  const sheet = page.getByRole('dialog');
+  for (const city of ['Port Sample', 'Examplia', 'Testhaven']) {
+    const opp = opportunities.find((o) => o.city === city)!;
+    await page.goto('/#/opp/' + opp.id);
+    await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+    await sheet.getByLabel('Note', { exact: true }).fill('Keep this connection');
+    if (city === 'Testhaven')
+      await page.evaluate(async (id) => {
+        const { db } = await import('/src/lib/db.ts');
+        const { putOption } = await import('/src/lib/opportunities.ts');
+        const o = (await db.opportunities.get(id))!.options[0];
+        await putOption(id, { ...o, outFarePP: 85 }, o);
+      }, opp.id);
+    await sheet.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+    const got = await page.evaluate(async (id) => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.opportunities.get(id))!.options[0];
+    }, opp.id);
+    if (city === 'Testhaven') {
+      expect(got.outFarePP).toBe(85);
+      expect(got.finderPP).toBeUndefined();
+      await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+      await page.evaluate(async (opp) => {
+        const { removeOption } = await import('/src/lib/opportunities.ts');
+        await removeOption(opp.id, opp.options[0].id);
+      }, opp);
+      await sheet.getByLabel('Note', { exact: true }).fill('Stale edit');
+      await sheet.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(sheet).toContainText('removed since you opened');
+      expect(
+        await page.evaluate(async (id) => {
+          const { db } = await import('/src/lib/db.ts');
+          return (await db.opportunities.get(id))!.options.length;
+        }, opp.id),
+      ).toBe(0);
+    } else {
+      expect(got).toEqual({ ...opp.options[0], note: 'Keep this connection' });
+      expect(got.finderPP).toBe(city === 'Port Sample' ? 1164.5 : 69);
+      if (city === 'Port Sample')
+        expect(
+          await page.evaluate(async (opp) => {
+            const { db } = await import('/src/lib/db.ts');
+            const { chooseOption } = await import('/src/lib/opportunities.ts');
+            const current = (await db.opportunities.get(opp.id))!;
+            const chosen = await chooseOption(current, current.options[0]);
+            return (await db.cities.where('tripId').equals(chosen.tripId).sortBy('order')).map(
+              (c) => c.name,
+            );
+          }, opp),
+        ).toEqual(['Port Sample', 'BCN']);
+    }
+  }
+});

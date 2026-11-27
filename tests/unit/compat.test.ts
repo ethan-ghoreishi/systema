@@ -283,8 +283,8 @@ describe('mixed-version sync', () => {
     expect(merged.stops[0]).toMatchObject({ guide: { anchor: 'Anatomical theatre' } });
   });
 
-  // An older device's own edit, merged and rebuilt there, must not cost a
-  // document or a link; and one it deletes with an expense, not a shared one.
+  // Historical v1 archives can contain early document rows. The frozen merge
+  // covers the in-memory record shape; roundtrip.spec exercises the old writer.
   it('the previous merge carries documents and links through an unrelated edit', () => {
     const s = snapshot();
     const recs = { ...s, kv: s.settings, photosMeta: s.photosMeta! } as unknown as SyncRecords;
@@ -311,7 +311,7 @@ describe('mixed-version sync', () => {
 
   // The previous importer keeps documents and drops what each is for, so a
   // backup file holding links is one it must refuse before writing anything.
-  // A NAS snapshot stays version 1: its sync carries the links (above).
+  // The current writer uses the same upgrade boundary for NAS snapshots.
   it('a backup file holding document links is refused by the previous reader, read by this one', () => {
     const s = snapshot();
     expect(s.settings.some((r) => r.key.startsWith('doc-link:'))).toBe(true);
