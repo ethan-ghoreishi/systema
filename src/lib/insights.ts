@@ -1,6 +1,13 @@
 import type { City, Expense, Moment, Stop, Trip } from './db';
 import { realExpenses, tripTotalGBP, categorySummary, type CategoryTotal } from './expenses';
-import { knownStayNights, tripDays, tripDisplayName, tripLegs, tripStartIso } from './trip-shape';
+import {
+  knownStayNights,
+  tripDays,
+  tripDisplayName,
+  tripLegs,
+  tripSortDate,
+  tripsByDate,
+} from './trip-shape';
 import { expenseCityId, isShared } from './expense-defaults';
 import { tripDepartures } from './readiness';
 
@@ -33,7 +40,7 @@ function round2(n: number): number {
 }
 
 /** Summarise every trip plus the whole ledger. Trips ordered newest first. */
-export function buildOverview(trips: Trip[], expenses: Expense[]): Overview {
+export function buildOverview(trips: Trip[], expenses: Expense[], cities: City[] = []): Overview {
   const byTrip = new Map<string, Expense[]>();
   for (const e of expenses) {
     const list = byTrip.get(e.tripId) ?? [];
@@ -41,7 +48,7 @@ export function buildOverview(trips: Trip[], expenses: Expense[]): Overview {
     byTrip.set(e.tripId, list);
   }
 
-  const summaries: TripSummary[] = trips
+  const summaries: TripSummary[] = tripsByDate(trips, cities, 'newest')
     .map((trip) => {
       const rows = realExpenses(byTrip.get(trip.id) ?? []);
       return {
@@ -51,8 +58,7 @@ export function buildOverview(trips: Trip[], expenses: Expense[]): Overview {
         count: rows.length,
       };
     })
-    .filter((s) => s.count > 0 || s.trip.status !== 'planning')
-    .sort((a, b) => (b.trip.startDate || '9999').localeCompare(a.trip.startDate || '9999'));
+    .filter((s) => s.count > 0 || s.trip.status !== 'planning');
 
   const all = realExpenses(expenses);
   const total = tripTotalGBP(all);
@@ -323,7 +329,7 @@ export function transitRows(trips: Trip[], cities: City[], expenses: Expense[]):
         key: `${trip.id}:${c.id}`,
         city: c.name,
         trip: tripDisplayName(trip, legs),
-        date: tripStartIso(trip, legs),
+        date: tripSortDate(trip, legs),
         mode: ways || described.join(', ') || 'not noted',
         // One payment still waiting for its rate, and the rest is not the cost.
         costPP:
@@ -615,7 +621,7 @@ export function tripRhythm(
       return {
         tripId: trip.id,
         name: tripDisplayName(trip, legs),
-        date: tripStartIso(trip, legs),
+        date: tripSortDate(trip, legs),
         days: tripDays(trip, legs),
         planned: mine.filter((s) => !s.offPlan).length,
         visited,

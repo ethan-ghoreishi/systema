@@ -417,9 +417,8 @@ export async function moveCity(id: string, delta: number): Promise<void> {
 }
 
 /**
- * Keep the trip's stored startDate / endDate / returnFlightAt / accommodation in
- * step with its legs, so the rest of the app (countdown, exports, backups,
- * sorting) reads consistent values without every screen re-deriving them.
+ * Capture date sources before an itinerary edit, so recomputing can tell a new
+ * itinerary date or clear from an unchanged source and its recorded fallback.
  */
 export async function storedTripDateSources(tripId: string) {
   const trip = await db.trips.get(tripId);

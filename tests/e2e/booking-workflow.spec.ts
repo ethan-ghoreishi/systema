@@ -2035,3 +2035,116 @@ test('add-only restore preserves recorded endpoints and a cleared return leaves 
     days: 0,
   });
 });
+
+test('legacy trip dates follow deliberate edits and restored dates agree across screens and exports', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { createTrip, updateTrip, addCity, updateCity, saveDeparture } =
+      await import('/src/lib/trips.ts');
+    const { importBackup, buildDataBackup, buildTripPack, buildMemoryPrompt } =
+      await import('/src/lib/export.ts');
+    const { addExpense } = await import('/src/lib/expenses.ts');
+    const legacy = async (nameManual: string) => {
+      const id = await createTrip('custom');
+      await updateTrip(id, { nameManual, startDate: '2027-03-10', endDate: '2027-03-15' });
+      return id;
+    };
+    const bounds = async (id: string) => {
+      const t = (await db.trips.get(id))!;
+      return [t.startDate, t.endDate];
+    };
+
+    const fromLeg = await legacy('Edited leg');
+    const leg = await addCity(fromLeg, 'Verona', 'EUR', {
+      arrival: '2027-03-12',
+      departure: '2027-03-18',
+    });
+    const fromLondon = await legacy('Edited London flights');
+    const blank = { wall: '', plan: {} };
+    await saveDeparture(fromLondon, 'outbound', blank, { wall: '', plan: { day: '2027-03-12' } });
+    const onlyOutbound = await bounds(fromLondon);
+    await saveDeparture(fromLondon, 'homeward', blank, { wall: '', plan: { day: '2027-03-18' } });
+
+    const restored = await legacy('Restored itinerary');
+    await updateTrip(restored, { journalText: 'Synthetic history' });
+    const backup = await buildDataBackup();
+    backup.cities.push({
+      ...(await db.cities.get(leg))!,
+      id: 'restored-date-leg',
+      tripId: restored,
+    });
+    const restoredLegs = (await importBackup(backup)).cities;
+    await updateCity('restored-date-leg', { name: 'Verona, Italy' });
+    const trip = (await db.trips.get(restored))!;
+    const cities = await db.cities.where('tripId').equals(restored).toArray();
+    const packed = buildTripPack({ trip, cities, stops: [], expenses: [], photos: [] });
+    const prompt = buildMemoryPrompt(trip, cities, [], []);
+
+    const earlier = await createTrip('custom');
+    await updateTrip(earlier, {
+      nameManual: 'Earlier itinerary',
+      startDate: '2027-03-11',
+      endDate: '2027-03-11',
+    });
+    for (const [id, description] of [
+      [restored, 'Restored meal'],
+      [earlier, 'Earlier meal'],
+    ])
+      await addExpense(id, {
+        cityId: null,
+        description,
+        destination: '',
+        date: '2027-03-11',
+        category: 'Food',
+        subcategory: 'Lunch',
+        paymentMethod: 'Card',
+        amountGBP: 5,
+        amountLocal: 5,
+        currency: 'GBP',
+        fxRate: null,
+        notes: '',
+      });
+    return {
+      restored,
+      restoredLegs,
+      recorded: await bounds(restored),
+      legDates: await bounds(fromLeg),
+      onlyOutbound,
+      londonDates: await bounds(fromLondon),
+      packDate: packed.match(/^\*\*Dates:\*\* (.+)$/m)?.[1].trim(),
+      promptDate: prompt.match(/^Dates: (.+)$/m)?.[1],
+    };
+  });
+  expect(result).toMatchObject({
+    restoredLegs: 1,
+    recorded: ['2027-03-10', '2027-03-15'],
+    legDates: ['2027-03-12', '2027-03-18'],
+    onlyOutbound: ['2027-03-12', '2027-03-15'],
+    londonDates: ['2027-03-12', '2027-03-18'],
+    packDate: '12 Mar – 18 Mar',
+    promptDate: '12 Mar – 18 Mar',
+  });
+
+  await page.goto(`/#/trip/${result.restored}/plan`);
+  await expect(page.getByRole('region', { name: 'What you know so far' })).toContainText(
+    '12–18 Mar',
+  );
+  await page.getByRole('tab', { name: 'Journal' }).click();
+  await expect(page.locator('.journal-stats')).toContainText('12 Mar – 18 Mar');
+  await page.goto('/#/insights');
+  const rows = page.locator('a.bar-row--link[href$="/expenses"]');
+  await expect(rows).toHaveText([
+    /Restored itinerary\s*12 Mar – 18 Mar/,
+    /Earlier itinerary\s*11 Mar/,
+  ]);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download all expenses (CSV, sheet format)' }).click(),
+  ]);
+  const csv = readFileSync(await download.path(), 'utf8');
+  expect(csv.trim().split('\n')[1]).toContain('Earlier meal');
+  expect(csv.trim().split('\n')[3]).toContain('Restored meal');
+});

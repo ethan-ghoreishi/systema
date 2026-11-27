@@ -7,9 +7,8 @@
   import { splitJournal, assignPhotos } from '../lib/journal';
   import { realExpenses, tripTotalGBP } from '../lib/expenses';
   import { formatGBP } from '../lib/money';
-  import { formatDateRange } from '../lib/format';
   import { focusOpener } from '../lib/ui-memory';
-  import { tripDisplayName, tripShape } from '../lib/trip-shape';
+  import { tripDateRange, tripDisplayName, tripShape } from '../lib/trip-shape';
   import AttachmentViewer from './AttachmentViewer.svelte';
   import StopsMap from './StopsMap.svelte';
 
@@ -104,7 +103,7 @@
   <div class="card journal-meta">
     <span class="journal-trip-name">{tripDisplayName(trip, cities)}</span>
     <div class="journal-stats">
-      <span>{formatDateRange(trip.startDate, trip.endDate)}</span>
+      <span>{tripDateRange(trip, cities)}</span>
       <span>{tripShape(trip, cities).label}</span>
       {#if stops.length}<span
           >{visitedCount} places visited · {stops.filter((s) => !s.offPlan).length} in the current plan</span

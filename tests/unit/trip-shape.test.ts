@@ -3,11 +3,13 @@ import type { City, Trip } from '../../src/lib/db';
 import {
   tripDisplayName,
   tripDateLabel,
+  tripDateRange,
   tripShape,
   tripDays,
   tripHotelNights,
   tripStartIso,
   tripEndIso,
+  tripsByDate,
   tripCityNames,
   derivedTripFields,
   tripDateSources,
@@ -246,6 +248,20 @@ describe('derivedTripFields — stored trip dates mirror the legs', () => {
   it('keeps a legacy trip’s stored dates when its legs carry none', () => {
     const legacy = trip({ startDate: '2024-10-03', endDate: '2024-10-06', accommodation: true });
     expect(derivedTripFields(legacy, [city({ name: 'Vienna' })])).toEqual({});
+  });
+
+  it('writes newly chosen date sources and keeps independent fields when sources are unchanged', () => {
+    const imported = trip({ startDate: '2027-03-10', endDate: '2027-03-15' });
+    const legs = [city({ arrival: '2027-03-12', departure: '2027-03-18' })];
+    const before = tripDateSources(imported, []);
+    const after = tripDateSources(imported, legs);
+    expect(derivedTripFields(imported, legs, [before])).toEqual({
+      startDate: '2027-03-12',
+      endDate: '2027-03-18',
+    });
+    expect(derivedTripFields(imported, legs, [after])).toEqual({});
+    expect(derivedTripFields(imported, legs, [before, after])).toEqual({}); // incoming source already known
+    expect(derivedTripFields(imported, [], [after])).toEqual({}); // clearing reveals recorded dates
   });
 
   // Direction and precision of what is known: a day without a clock still dates the trip.
@@ -489,7 +505,13 @@ describe('each known travel day, with the end it speaks for', () => {
     }
     expect(shortDateSpan(out, [])).toBe('from 12 Mar');
     expect(shortDateSpan(home, [])).toBe('until 14 Mar');
+    expect(tripDateRange(out, [])).toBe('From 12 Mar');
+    expect(tripDateRange(home, [])).toBe('Until 14 Mar');
     expect(tripDateLabel(home, [])).toBe('Mar 2027');
+    const dated = trip({ startDate: '2027-03-13' });
+    const blank = trip();
+    expect(tripsByDate([blank, dated, home, out], [], 'oldest')).toEqual([out, dated, home, blank]);
+    expect(tripsByDate([blank, dated, home, out], [], 'newest')).toEqual([home, dated, out, blank]);
   });
 
   it('reads no date that is not a real one, wherever it is read', () => {

@@ -425,8 +425,10 @@ with no type; they are intact, and show wherever that browser can decode HEIC.
 3. **Paste from clipboard:** a `.json` backup copied on the Mac (Universal
    Clipboard) — same check and preview.
 
-Add-only restore keeps existing travel dates and other recorded fields. It adds
-missing records and can recover an original with verified bytes. To move edits
+Add-only restore keeps existing travel dates and other recorded fields. Missing
+legs can supply the dates shown and used for sorting without rewriting the
+recorded dates. A deliberate itinerary edit saves newly supplied dates.
+Restore can also recover an original with verified bytes. To move edits
 between devices, use NAS sync. A file in the
 backup that is not the original recorded for it (the wrong bytes, cut short,
 empty) is counted and left out, even when the ZIP's own checksum is right. Every

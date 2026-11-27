@@ -14,7 +14,7 @@
   import TripDocuments from '../TripDocuments.svelte';
   import { safeLink } from '../../lib/options';
   import { tripDepartures } from '../../lib/readiness';
-  import { wallLabel } from '../../lib/tz';
+  import { shortDateSpan } from '../../lib/trip-shape';
 
   let { trip }: { trip: Trip } = $props();
 
@@ -172,7 +172,7 @@
         {[
           places || 'No place yet',
           trip.outbound?.hub ? `from ${trip.outbound.hub}` : '',
-          trip.startDate ? wallLabel(trip.startDate) : 'no dates yet',
+          shortDateSpan(trip, cities) || 'no dates yet',
         ]
           .filter(Boolean)
           .join(' · ')}

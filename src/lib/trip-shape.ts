@@ -1,4 +1,5 @@
 import type { City, SleepKind, Trip } from './db';
+import { formatDateRange } from './format';
 import { HOME_TZ, isIsoDay, wallLabel, timedInstant, wallToInstant } from './tz';
 
 /**
@@ -118,11 +119,42 @@ export function tripEndIso(trip: Trip, cities: City[]): string {
   return knownSpan(trip, cities)?.end || trip.endDate || '';
 }
 
+/** The displayed itinerary takes precedence over the recorded fallback at each end. */
+export function tripDateRange(trip: Trip, cities: City[]): string {
+  const start = tripStartIso(trip, cities);
+  const end = tripEndIso(trip, cities);
+  const dates = formatDateRange(start, end);
+  if (start && !end) return `From ${dates}`;
+  if (end && !start) return `Until ${dates}`;
+  return dates;
+}
+
+/** A known end can place a return-only trip in order without supplying a start. */
+export function tripSortDate(trip: Trip, cities: City[]): string {
+  return tripStartIso(trip, cities) || tripEndIso(trip, cities);
+}
+
+export function tripsByDate(trips: Trip[], cities: City[], direction: 'oldest' | 'newest'): Trip[] {
+  const legsByTrip = new Map<string, City[]>();
+  for (const city of cities) {
+    const legs = legsByTrip.get(city.tripId) ?? [];
+    legs.push(city);
+    legsByTrip.set(city.tripId, legs);
+  }
+  return trips
+    .map((trip) => ({ trip, date: tripSortDate(trip, legsByTrip.get(trip.id) ?? []) }))
+    .sort((a, b) => {
+      if (!a.date || !b.date) return Number(!a.date) - Number(!b.date);
+      return direction === 'oldest' ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date);
+    })
+    .map(({ trip }) => trip);
+}
+
 export function tripDepartureLocal(trip: Trip, cities: City[]): string {
   return tripDateSources(trip, cities).returnFlightAt || trip.returnFlightAt;
 }
 
-/** A changed source can update its cached value. Independent dates are kept. */
+/** A new itinerary date updates the stored date. A clear only removes a derived value. */
 export function derivedTripFields(
   trip: Trip,
   cities: City[],
@@ -132,8 +164,8 @@ export function derivedTripFields(
   const next: Partial<Trip> = {};
   for (const key of ['startDate', 'endDate', 'returnFlightAt'] as const) {
     const wasDerived = before.some((previous) => previous[key] && previous[key] === trip[key]);
-    if (trip[key] && before.length && !wasDerived) continue;
-    if (sources[key] || wasDerived) next[key] = sources[key];
+    const isNewSourceDate = !before.some((previous) => previous[key] === sources[key]);
+    if (wasDerived || (sources[key] && (!trip[key] || isNewSourceDate))) next[key] = sources[key];
   }
   if (cities.some((c) => c.arrival || c.departure || (c.sleep && c.sleep !== 'none'))) {
     next.accommodation = cities.some((c) => c.sleep === 'hotel');

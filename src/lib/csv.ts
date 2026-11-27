@@ -1,6 +1,7 @@
-import type { Expense, Trip } from './db';
+import type { City, Expense, Trip } from './db';
 import { SHEET_COLUMNS, expenseToRow, subtotalRow, type SheetRow } from './sheet';
 import { assignTransactionNumbers, realExpenses, tripTotalGBP } from './expenses';
+import { tripsByDate } from './trip-shape';
 
 /**
  * CSV export in the exact Travel Spending column order — the way the master
@@ -57,7 +58,7 @@ export function buildTripCsv(expenses: Expense[]): string {
 }
 
 /** CSV for the whole ledger: every trip chronologically, each with a subtotal. */
-export function buildAllTripsCsv(trips: Trip[], expenses: Expense[]): string {
+export function buildAllTripsCsv(trips: Trip[], expenses: Expense[], cities: City[] = []): string {
   const byTrip = new Map<string, Expense[]>();
   for (const e of expenses) {
     const list = byTrip.get(e.tripId) ?? [];
@@ -65,12 +66,8 @@ export function buildAllTripsCsv(trips: Trip[], expenses: Expense[]): string {
     byTrip.set(e.tripId, list);
   }
 
-  const ordered = [...trips].sort((a, b) =>
-    (a.startDate || '9999').localeCompare(b.startDate || '9999'),
-  );
-
   const lines = [csvLine([...SHEET_COLUMNS])];
-  for (const trip of ordered) {
+  for (const trip of tripsByDate(trips, cities, 'oldest')) {
     for (const row of tripCsvRows(byTrip.get(trip.id) ?? [])) lines.push(csvLine(row));
   }
   return lines.join('\n') + '\n';

@@ -31,10 +31,9 @@ import {
   type Stop,
   type Trip,
 } from './db';
-import { formatDateRange } from './format';
 import { formatSheetDate } from './sheet';
 import { realExpenses, tripTotalGBP, categorySummary } from './expenses';
-import { legOrderProblem, tripDisplayName, tripShape } from './trip-shape';
+import { legOrderProblem, tripDateRange, tripDisplayName, tripShape } from './trip-shape';
 import { formatGBP } from './money';
 import {
   CONFLICT,
@@ -187,7 +186,7 @@ export function buildTripPack({
   const lines: string[] = [];
   lines.push(`# Trip pack: ${tripDisplayName(trip, cities)}`, '');
   lines.push(`**Shape:** ${tripShape(trip, cities).label}  `);
-  lines.push(`**Dates:** ${formatDateRange(trip.startDate, trip.endDate)}  `);
+  lines.push(`**Dates:** ${tripDateRange(trip, cities)}  `);
   lines.push(`**Party:** ${trip.partySize}`, '');
 
   if (trip.planText.trim()) {
@@ -322,7 +321,7 @@ export function buildMemoryPrompt(
     `## Trip`,
     '',
     `Destination: ${tripDisplayName(trip, cities)}`,
-    `Dates: ${formatDateRange(trip.startDate, trip.endDate)}`,
+    `Dates: ${tripDateRange(trip, cities)}`,
     '',
   );
 
