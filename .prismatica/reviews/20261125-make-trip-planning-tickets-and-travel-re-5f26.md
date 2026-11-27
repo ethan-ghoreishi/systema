@@ -1,96 +1,83 @@
 ---
 id: 20261125-make-trip-planning-tickets-and-travel-re-5f26
 contractId: 20261125-make-trip-planning-tickets-and-travel-re-5f26
-patchId: 3426eb8931bacab3fd07826e16403fbb6bc9d42d
+patchId: 08492dffb51257b5b55c61fdebc27c273dc238c1
 reviewer: codex
 state: sealed
 verdict: request_changes
 findings:
-  - family: Booking identity and payment across itinerary edits
-    summary: Resolve the same service and payment in the booking list, Book it,
-      Expenses and document targets. A description match cannot override an
-      explicit leg. Read old transfer references in every leg position.
-    counterexample: On two Verona stays, the first has an unstamped GBP120 Hotel —
-      Verona payment with cityId A. Save GBP80 for B in Book it. The same row is
-      rewritten to B and the ledger totals GBP80 instead of GBP200. Separately,
-      append Tirana after a Verona leg with exit.ref COACH-X and a transfer:a
-      row noting Booking COACH-X. The new middle flight changes from unbooked to
-      Booked on the coach reference.
-  - family: Draft edits preserve independent facts
-    summary: Compare the edited fields with what the form opened and what is stored
-      at save. Preserve untouched source facts, quoted figures and absences. A
-      stale edit must not recreate a removed option.
-    counterexample: From finder-results.csv, edit only the note on Port Sample.
-      OptionEditor and putOption replace the overnight text with Hotel ×1, drop
-      the GBP1164.50 Finder total and promotion calls BCN Stopover. Examplia
-      loses its GBP69 total too. A stale Testhaven form restores a GBP15.50 fare
-      over GBP85 or re-adds the removed option. A notes-only DepartureEditor
-      save supplies flight for an absent mode, even in the ride-home sheet, and
-      conflicts with a newly saved train mode.
-  - family: Durable recovery and deliberate deletion of originals and links
-    summary: Keep the strongest known identity and the user's deletion or unlink
-      decision through ZIP, embedded JSON, NAS and merge. Surface genuinely
-      hashless recovery as unverified. Preserve shared bytes when an owner goes.
-    counterexample: "Queue p with the digest of GOOD, import an older size-only
-      manifest for p, then supply BAD! of the same length. BAD! is stored and
-      the retry clears. Size-only ZIP and embedded JSON can also clear a
-      deletion. In both no-base merge orders, a link at 1000 overrides an
-      original deletion at 2000. Unlink a receipt, delete its expense and
-      restore the pre-unlink backup: both explicit and legacy links reappear."
-  - family: Recoverable progress and truthful backup status
-    summary: Keep each committed original with its owner and retry state across
-      interruption. Carry confirmed work across both sync attempts and report
-      verified, unverified, missing and refused outcomes accurately in Settings
-      and backup summaries.
-    counterexample: "On a fresh device list p1, p2, p3 for a remote trip. Return p1,
-      then HTTP 503 for p2. p1 is stored, the trip and retry list are absent,
-      and the result omits the download. Accept one photo POST then refuse both
-      data POSTs as stale: the last attempt omits the accepted photo. File
-      preview reports intact for a size-only copy; NAS text attributes
-      unavailable client hashing to an old record."
-  - family: Trip ownership across restore and sync
-    summary: File preview, import and NAS merge must leave affected references valid
-      in the combined records before committing or publishing. Preserve dangling
-      references that still have no known target.
-    counterexample: Trip B has a document link to missing expense E. An
-      independently valid trip A supplies E. Import succeeds and the next backup
-      fails Systema validation; sync also reports success and sends that invalid
-      result. Reproduced reverse references from stop, expense and Moment to
-      city; Moment to stop; original to stop, expense and Moment; document link
-      to original and expense.
-  - family: Mixed-version document round trip
-    summary: Use an enforceable upgrade boundary wherever an older writer can
-      discard originals or links. Preserve historical reads, offline edits and a
-      retry after update. Cover both NAS publication and offline file restore.
-    counterexample: A held linked PDF produces a v1 NAS snapshot. With its NAS file
-      missing, 2910cae pushes an unrelated edit with zero originals through a
-      pre-v4 receiver. Even with the bytes available, 2910cae writes a v1 ZIP
-      with two links, restores it offline, and re-exports it. Current Systema
-      restores the PDF and edit but zero links. Receiver v4 cannot protect that
-      file operation.
-  - family: Direction, precision and chronology of travel facts
-    summary: Keep start, return, stay duration and clock precision tied to their
-      source across edits, promotion, Home, Plan, calendar, fill-empty and sync.
-      Preserve legacy records while refusing to impose contradictory values on
-      an existing leg.
-    counterexample: "Clear the only outbound time on 12 March: the saved trip still
-      reads as one day. A middle departure on 13 March and final arrival on 14
-      March produce a complete two-day span with no final departure. A 13:00
-      arrival and 10:00 departure on one day are applied by fill-empty and
-      merge. 2027-03-12Txx:xx generates midnight-based calendar alerts; an
-      invalid outbound day hides a valid return; a missing airport yields a
-      definite clock-order claim. An undated hotel stay is labelled one night."
-  - family: Attributable Finder and historical pricing
-    summary: Use search settings and historical costs only where the supplied
-      evidence supports the table, party and stay. Preserve the distinction
-      between a measured price, an allowance and an unknown.
-    counterexample: An unstamped GBP120 hotel row with destination Tirana and no
-      cityId becomes a GBP120 Verona room-night because Verona is the only
-      hotel-marked leg. Separately, trips.config.json with csv_path 902 and
-      travellers 3 applies the three-person basis to trips.csv by filename. A
-      genuinely absent path may still use the documented filename fallback.
-createdAt: 2026-11-26T13:49:18.815Z
-sealedAt: 2026-11-26T19:03:32.628Z
+  - family: Original bytes remain recoverable
+    summary: Check held bytes when a stronger identity arrives. Preserve any
+      unproven local copy and provide recovery from a verified ZIP, embedded
+      JSON or NAS copy.
+    counterexample: A device holds BAD! without a digest. Restore supplies GOOD and
+      its SHA-256. Restore attaches the GOOD digest to BAD!, reports zero damage
+      and leaves no retry. The next ZIP omits the original.
+  - family: Deletion, unlink and conflict decisions survive backup
+    summary: Restore durable decisions on a fresh device, preserve newer local
+      decisions, and offer confirmation when an unlink is the only change.
+    counterexample: A fresh restore drops deleted-photo:p and an unresolved
+      conflict's alternative text. An older metadata-only file then queues p
+      again. An off-only receipt link counts as zero changes, so Settings offers
+      no restore.
+  - family: Booking payments preserve recorded ledger rows
+    summary: Only reuse a genuine waiting row for a new payment. Apply the same
+      distinction to all ticket, transfer, hotel and stop bookings.
+    counterexample: Book it offered a stamped GBP-25 hotel refund as the waiting row
+      and rewrote it to GBP80. The ledger should retain both entries and total
+      GBP55. The same resolver selected refunds for all ten booking keys tested.
+  - family: Trip ownership at writes and recovery
+    summary: Keep new local records with an existing trip and reject resolved
+      cross-trip cover and booking references in preview, restore, sync and
+      conflict choices. Preserve genuinely unresolved historical references.
+    counterexample: Fill-empty restore accepted trip A's cover pointing at trip B's
+      photograph and five document links to B's bookings. Stale capture calls
+      after trip deletion saved three cities, one stop, one Moment, one photo
+      and one expense under the missing trip.
+  - family: Moment photographs follow their current stop
+    summary: Keep the photograph with its Moment when a stop changes and either
+      device syncs. Reconcile mutable placement independently of original byte
+      identity.
+    counterexample: Move a photographed Moment from A to B on one device. With the
+      common base and old device local, merge puts the Moment at B and leaves
+      its photo at A. Swapping the devices puts both at B.
+  - family: Recorded and derived travel dates
+    summary: Preserve independently recorded historical endpoints. Recompute derived
+      dates atomically when the final source is removed through an editor,
+      restore or conflict choice.
+    counterexample: Adding a 12 March outbound to a legacy 12-17 March trip erased
+      its 17 March end date and 19:30 return. Separately, choosing the conflict
+      alternative that cleared the only outbound left 12 March displayed as the
+      start.
+  - family: Finder selections and edits preserve coherent options
+    summary: Commit every selected row to its attributable destination and validate
+      the final rebased option before saving.
+    counterexample: With an existing countryless Valencia, selecting Spain and
+      Venezuela reported two additions but only the second option survived. Two
+      individually valid edits to 12-16 March stored 15-13 March together.
+  - family: Historical prices use the recorded journey and denominator
+    summary: Use direction and coverage when attributing UK transfers to an airport
+      and calculating a one-way per-person sample.
+    counterexample: GBP24 for two people covering both ways at Stansted became GBP12
+      each way when the expense description was National Express. The expected
+      figure is GBP6. A legacy return from Gatwick was counted at the outbound
+      Stansted hub.
+  - family: Recovery status reflects what was verified
+    summary: Keep absence, damaged bytes and an unanswered receiver check distinct
+      across Check, Sync and Settings. Offer deletion only on an accurate
+      account of the evidence.
+    counterexample: A fallback photo check receiving HTTP 503 stored the original as
+      missing and asserted the capturing device still held it. A zero-byte
+      listing for an old original with no size or digest returned ok. Settings
+      also describes a damaged restore response as absent.
+  - family: Production update evidence belongs to the reviewed patch
+    summary: Supply the separately configured production PWA update and cold-offline
+      results for the next reviewed HEAD.
+    counterexample: The bound journeys command excludes tests/pwa. The located
+      separate Chromium log predates HEAD and selected only the cold-offline
+      test, so it does not establish the two-build update on this patch.
+createdAt: 2026-11-27T14:00:17.604Z
+sealedAt: 2026-11-27T16:13:50.499Z
 ---
 
 # Review: Make trip planning, tickets and travel records easier to use and recover
@@ -104,7 +91,7 @@ sealedAt: 2026-11-26T19:03:32.628Z
 - **Contract:** 20261125-make-trip-planning-tickets-and-travel-re-5f26
 - **Issue:** https://github.com/ethan-ghoreishi/systema/issues/29
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
-- **Diff patch-id:** `3426eb8931bacab3fd07826e16403fbb6bc9d42d`
+- **Diff patch-id:** `08492dffb51257b5b55c61fdebc27c273dc238c1`
 - **Computed by:** prismatica 0.12.0 · build sha256:f6e81d1349bc5133 · installed package, not registry-verified
 
 ## The plan the owner approved
@@ -450,6 +437,7 @@ Open a London → Verona → Tirana → London example. Reopen the middle ticket
 - src/lib/options.ts
 - src/lib/photo-format.ts
 - src/lib/photos.ts
+- src/lib/prep.ts
 - src/lib/readiness.ts
 - src/lib/sync.ts
 - src/lib/trip-shape.ts
@@ -469,6 +457,7 @@ Open a London → Verona → Tirana → London example. Reopen the middle ticket
 - tests/e2e/mobile.spec.ts
 - tests/e2e/moments.spec.ts
 - tests/e2e/nas-fake.ts
+- tests/e2e/nas-health.spec.ts
 - tests/e2e/opportunities.spec.ts
 - tests/e2e/php-receiver.spec.ts
 - tests/e2e/production-readiness.spec.ts
@@ -513,7 +502,7 @@ Open a London → Verona → Tirana → London example. Reopen the middle ticket
 - **export-trip-and-save-journal** — touched via src/components/tabs/PlanTab.svelte, src/components/JournalView.svelte, src/lib/export.ts, src/lib/csv.ts, src/lib/db.ts
 - **follow-stops-and-record-visits** — touched via src/components/PhotoGallery.svelte, src/lib/photos.ts, src/lib/tz.ts, src/lib/db.ts
 - **install-work-offline-and-update** — touched via src/routes/Settings.svelte, src/lib/db.ts
-- **prepare-bookings-and-departures** — touched via src/components/tabs/PlanTab.svelte, src/components/BeforeYouGo.svelte, src/components/BookNeed.svelte, src/components/NextDeparture.svelte, src/lib/needs.ts, src/lib/readiness.ts, src/lib/db.ts
+- **prepare-bookings-and-departures** — touched via src/components/tabs/PlanTab.svelte, src/components/BeforeYouGo.svelte, src/components/BookNeed.svelte, src/components/NextDeparture.svelte, src/lib/needs.ts, src/lib/prep.ts, src/lib/readiness.ts, src/lib/db.ts
 - **record-and-review-expenses** — touched via src/components/ExpenseCapture.svelte, src/components/tabs/ExpensesTab.svelte, src/lib/expenses.ts, src/lib/expense-defaults.ts, src/lib/photos.ts, src/lib/db.ts
 - **research-and-revise-trip-plan** — touched via src/components/tabs/PlanTab.svelte, src/lib/db.ts
 - **sync-devices-and-resolve-conflicts** — touched via src/routes/Settings.svelte, src/components/ConflictList.svelte, src/lib/nas.svelte.ts, src/lib/sync.ts, src/lib/conflicts.ts, src/lib/backup-validation.ts, src/lib/export.ts, src/lib/db.ts, nas/systema-backup.php
