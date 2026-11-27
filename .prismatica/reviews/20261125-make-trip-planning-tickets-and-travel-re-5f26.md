@@ -1,83 +1,75 @@
 ---
 id: 20261125-make-trip-planning-tickets-and-travel-re-5f26
 contractId: 20261125-make-trip-planning-tickets-and-travel-re-5f26
-patchId: 08492dffb51257b5b55c61fdebc27c273dc238c1
+patchId: 4a44c212f8da6ddda83f2f99e3e32fe68b6cbca1
 reviewer: codex
 state: sealed
 verdict: request_changes
 findings:
   - family: Original bytes remain recoverable
-    summary: Check held bytes when a stronger identity arrives. Preserve any
-      unproven local copy and provide recovery from a verified ZIP, embedded
-      JSON or NAS copy.
-    counterexample: A device holds BAD! without a digest. Restore supplies GOOD and
-      its SHA-256. Restore attaches the GOOD digest to BAD!, reports zero damage
-      and leaves no retry. The next ZIP omits the original.
-  - family: Deletion, unlink and conflict decisions survive backup
-    summary: Restore durable decisions on a fresh device, preserve newer local
-      decisions, and offer confirmation when an unlink is the only change.
-    counterexample: A fresh restore drops deleted-photo:p and an unresolved
-      conflict's alternative text. An older metadata-only file then queues p
-      again. An off-only receipt link counts as zero changes, so Settings offers
-      no restore.
-  - family: Booking payments preserve recorded ledger rows
-    summary: Only reuse a genuine waiting row for a new payment. Apply the same
-      distinction to all ticket, transfer, hotel and stop bookings.
-    counterexample: Book it offered a stamped GBP-25 hotel refund as the waiting row
-      and rewrote it to GBP80. The ledger should retain both entries and total
-      GBP55. The same resolver selected refunds for all ten booking keys tested.
-  - family: Trip ownership at writes and recovery
-    summary: Keep new local records with an existing trip and reject resolved
-      cross-trip cover and booking references in preview, restore, sync and
-      conflict choices. Preserve genuinely unresolved historical references.
-    counterexample: Fill-empty restore accepted trip A's cover pointing at trip B's
-      photograph and five document links to B's bookings. Stale capture calls
-      after trip deletion saved three cities, one stop, one Moment, one photo
-      and one expense under the missing trip.
-  - family: Moment photographs follow their current stop
-    summary: Keep the photograph with its Moment when a stop changes and either
-      device syncs. Reconcile mutable placement independently of original byte
-      identity.
-    counterexample: Move a photographed Moment from A to B on one device. With the
-      common base and old device local, merge puts the Moment at B and leaves
-      its photo at A. Swapping the devices puts both at B.
+    summary: Detect and repair a damaged held original even if its stored identity
+      already matches the incoming manifest. Preserve the held copy when
+      possible and keep the verified copy recoverable.
+    counterexample: A device holds BAD! under the recorded SHA-256 of GOOD. A
+      verified ZIP and embedded JSON each restore zero originals and queue
+      nothing, sync against the good NAS copy makes no photo request and says Up
+      to date, and the next full ZIP omits the original.
   - family: Recorded and derived travel dates
-    summary: Preserve independently recorded historical endpoints. Recompute derived
-      dates atomically when the final source is removed through an editor,
-      restore or conflict choice.
-    counterexample: Adding a 12 March outbound to a legacy 12-17 March trip erased
-      its 17 March end date and 19:30 return. Separately, choosing the conflict
-      alternative that cleared the only outbound left 12 March displayed as the
-      start.
+    summary: Add-only restore must preserve recorded fields, and clearing a derived
+      endpoint must leave it unknown throughout the app.
+    counterexample: An identical add-only restore reports zero fields filled yet
+      rewrites a stored 17 March end to a derived 18 March. Clearing the only
+      homeward date keeps a 12 March start but tripEndIso invents that same date
+      as the end.
+  - family: Moment photographs follow their current stop
+    summary: Resolve placement from the current Moment when remembering or
+      committing an original, independently of its byte identity.
+    counterexample: Start a NAS download of a missing Moment photo at Stop A, then
+      move the Moment to B before the reply. The queue correctly moves to B but
+      the download stores A. A metadata-only restore omitting the already-local
+      Moment also queues the photo at A.
+  - family: Deletion, unlink and conflict decisions survive backup
+    summary: Preserve a newer explicit unlink when the original is deleted and
+      subsequently recovered. Sweep local deletion, sync tombstones and verified
+      restore.
+    counterexample: Save a ZIP with a document linked to an expense, unlink it, then
+      delete the document. Recovery from the verified ZIP restores the original
+      and reactivates the older expense link because deletion discarded the off
+      marker.
+  - family: Trip ownership at writes and recovery
+    summary: Apply the same ownership rules to local coverage writes and NAS Check
+      as to restore and Sync. Refuse stale new attachments to deleted targets
+      while retaining unresolved historical references.
+    counterexample: Local outbound ticket coverage and city transfer coverage can
+      point at another trip, producing a rejected backup. A Stop capture can
+      report success after the Stop disappears. NAS Check previews a sync as
+      viable when a local document's unresolved expense is supplied under
+      another trip, while Sync correctly refuses it.
   - family: Finder selections and edits preserve coherent options
-    summary: Commit every selected row to its attributable destination and validate
-      the final rebased option before saving.
-    counterexample: With an existing countryless Valencia, selecting Spain and
-      Venezuela reported two additions but only the second option survived. Two
-      individually valid edits to 12-16 March stored 15-13 March together.
+    summary: Keep distinct selected services, bind promotion to the current option
+      and preserve the two ends of an open-jaw itinerary.
+    counterexample: Two selected rows with the same routes and departure clocks but
+      distinct flight numbers and arrival clocks leave one option. Promotion
+      creates a trip from an option removed since it was rendered, and a VRN-in
+      and TIA-out itinerary puts the Tirana departure on a single Verona leg.
   - family: Historical prices use the recorded journey and denominator
-    summary: Use direction and coverage when attributing UK transfers to an airport
-      and calculating a one-way per-person sample.
-    counterexample: GBP24 for two people covering both ways at Stansted became GBP12
-      each way when the expense description was National Express. The expected
-      figure is GBP6. A legacy return from Gatwick was counted at the outbound
-      Stansted hub.
+    summary: Use attributable airports and directions for measured per-person
+      transfers, and keep uncertain combined fares out of airport-specific
+      samples.
+    counterexample: A Gatwick return stamped transfer-uk:back is measured as 12
+      pounds at Stansted because a note mentions the outbound airport. A
+      24-pound two-way purchase for two people gives a 6-pound Stansted sample
+      when the return airport is unknown.
   - family: Recovery status reflects what was verified
-    summary: Keep absence, damaged bytes and an unanswered receiver check distinct
-      across Check, Sync and Settings. Offer deletion only on an accurate
-      account of the evidence.
-    counterexample: A fallback photo check receiving HTTP 503 stored the original as
-      missing and asserted the capturing device still held it. A zero-byte
-      listing for an old original with no size or digest returned ok. Settings
-      also describes a damaged restore response as absent.
-  - family: Production update evidence belongs to the reviewed patch
-    summary: Supply the separately configured production PWA update and cold-offline
-      results for the next reviewed HEAD.
-    counterexample: The bound journeys command excludes tests/pwa. The located
-      separate Chromium log predates HEAD and selected only the cold-offline
-      test, so it does not establish the two-build update on this patch.
-createdAt: 2026-11-27T14:00:17.604Z
-sealedAt: 2026-11-27T16:13:50.499Z
+    summary: Reconcile recovery and upload failure records, and report the state of
+      held bytes separately from snapshot agreement and files absent from the
+      device.
+    counterexample: An upload failure subsequently becomes an outstanding
+      verification item. Retry reports minus one other photo. A verified NAS
+      recovery stores GOOD and clears the outstanding item, but the failure and
+      negative count persist on further retries.
+createdAt: 2026-11-27T16:49:41.469Z
+sealedAt: 2026-11-27T20:57:41.813Z
 ---
 
 # Review: Make trip planning, tickets and travel records easier to use and recover
@@ -91,7 +83,7 @@ sealedAt: 2026-11-27T16:13:50.499Z
 - **Contract:** 20261125-make-trip-planning-tickets-and-travel-re-5f26
 - **Issue:** https://github.com/ethan-ghoreishi/systema/issues/29
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
-- **Diff patch-id:** `08492dffb51257b5b55c61fdebc27c273dc238c1`
+- **Diff patch-id:** `4a44c212f8da6ddda83f2f99e3e32fe68b6cbca1`
 - **Computed by:** prismatica 0.12.0 · build sha256:f6e81d1349bc5133 · installed package, not registry-verified
 
 ## The plan the owner approved
@@ -414,6 +406,7 @@ Open a London → Verona → Tirana → London example. Reopen the middle ticket
 - src/components/ExpenseCapture.svelte
 - src/components/FinderImport.svelte
 - src/components/JournalView.svelte
+- src/components/MomentCapture.svelte
 - src/components/NextDeparture.svelte
 - src/components/OptionEditor.svelte
 - src/components/PhotoGallery.svelte
@@ -430,6 +423,7 @@ Open a London → Verona → Tirana → London example. Reopen the middle ticket
 - src/lib/expenses.ts
 - src/lib/export.ts
 - src/lib/insights.ts
+- src/lib/moments.ts
 - src/lib/nas-diagnostics.ts
 - src/lib/nas.svelte.ts
 - src/lib/needs.ts
@@ -439,6 +433,7 @@ Open a London → Verona → Tirana → London example. Reopen the middle ticket
 - src/lib/photos.ts
 - src/lib/prep.ts
 - src/lib/readiness.ts
+- src/lib/stops.ts
 - src/lib/sync.ts
 - src/lib/trip-shape.ts
 - src/lib/trips.ts
@@ -495,16 +490,16 @@ Open a London → Verona → Tirana → London example. Reopen the middle ticket
 **Detected from the diff:**
 
 - **back-up-and-restore-device** — touched via src/routes/Settings.svelte, src/lib/export.ts, src/lib/backup-validation.ts, src/lib/zip.ts, src/lib/photos.ts, src/lib/db.ts
-- **capture-moments-and-photos** — touched via src/components/PhotoGallery.svelte, src/lib/photos.ts, src/lib/tz.ts, src/lib/db.ts
+- **capture-moments-and-photos** — touched via src/components/MomentCapture.svelte, src/components/PhotoGallery.svelte, src/lib/moments.ts, src/lib/photos.ts, src/lib/tz.ts, src/lib/db.ts
 - **compare-travel-costs** — touched via src/routes/Home.svelte, src/lib/insights.ts, src/lib/csv.ts, src/lib/db.ts
 - **consider-destinations-and-choose-trip** — touched via src/routes/Home.svelte, src/routes/Opportunity.svelte, src/components/FinderImport.svelte, src/components/OptionEditor.svelte, src/lib/options.ts, src/lib/opportunities.ts, src/lib/insights.ts, src/lib/db.ts
 - **create-and-edit-trip** — touched via src/routes/NewTrip.svelte, src/routes/TripEdit.svelte, src/components/DepartureEditor.svelte, src/lib/trips.ts, src/lib/trip-shape.ts, src/lib/tz.ts, src/lib/db.ts
 - **export-trip-and-save-journal** — touched via src/components/tabs/PlanTab.svelte, src/components/JournalView.svelte, src/lib/export.ts, src/lib/csv.ts, src/lib/db.ts
-- **follow-stops-and-record-visits** — touched via src/components/PhotoGallery.svelte, src/lib/photos.ts, src/lib/tz.ts, src/lib/db.ts
+- **follow-stops-and-record-visits** — touched via src/components/PhotoGallery.svelte, src/lib/stops.ts, src/lib/photos.ts, src/lib/moments.ts, src/lib/tz.ts, src/lib/db.ts
 - **install-work-offline-and-update** — touched via src/routes/Settings.svelte, src/lib/db.ts
 - **prepare-bookings-and-departures** — touched via src/components/tabs/PlanTab.svelte, src/components/BeforeYouGo.svelte, src/components/BookNeed.svelte, src/components/NextDeparture.svelte, src/lib/needs.ts, src/lib/prep.ts, src/lib/readiness.ts, src/lib/db.ts
 - **record-and-review-expenses** — touched via src/components/ExpenseCapture.svelte, src/components/tabs/ExpensesTab.svelte, src/lib/expenses.ts, src/lib/expense-defaults.ts, src/lib/photos.ts, src/lib/db.ts
-- **research-and-revise-trip-plan** — touched via src/components/tabs/PlanTab.svelte, src/lib/db.ts
+- **research-and-revise-trip-plan** — touched via src/components/tabs/PlanTab.svelte, src/lib/stops.ts, src/lib/db.ts
 - **sync-devices-and-resolve-conflicts** — touched via src/routes/Settings.svelte, src/components/ConflictList.svelte, src/lib/nas.svelte.ts, src/lib/sync.ts, src/lib/conflicts.ts, src/lib/backup-validation.ts, src/lib/export.ts, src/lib/db.ts, nas/systema-backup.php
 
 **Possibly affected (shares a mechanic with a detected flow):**
