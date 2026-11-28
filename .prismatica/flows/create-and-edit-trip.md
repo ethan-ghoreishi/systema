@@ -21,8 +21,9 @@ truth:
         and never fetched.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-11-25T22:20:00.000Z
+        method: manual
+        at: 2026-11-28T02:03:12.997Z
+        commit: 15b7143eef587e05dd2ee70509a3680389b77b4b
     - actor: Traveller
       action: Add or edit city legs, currency, times, accommodation and travel details.
       shows: Saved feedback, derived trip information and chronology problems are
@@ -31,8 +32,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:02:09.184Z
-        commit: c485e59cd81b6bd1b6880b60ed752a53bd6b1e18
+        at: 2026-11-28T02:03:12.997Z
+        commit: 15b7143eef587e05dd2ee70509a3680389b77b4b
     - actor: Traveller
       action: Finish editing and return to the trip.
       shows: The trip opens with its plan and departure information.
@@ -40,8 +41,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:02:09.184Z
-        commit: c485e59cd81b6bd1b6880b60ed752a53bd6b1e18
+        at: 2026-11-28T02:03:12.997Z
+        commit: 15b7143eef587e05dd2ee70509a3680389b77b4b
   endsWith: The trip has saved legs and travel details that feed planning and
     preparation.
   variations: []
@@ -132,4 +133,3 @@ _none stated_
 ## Involves
 
 _not specified_
-
