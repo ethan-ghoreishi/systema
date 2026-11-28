@@ -14,13 +14,14 @@ truth:
     - actor: Traveller
       action: Download the trip pack, expense CSV or numbered photographs, or copy a
         journaling prompt.
-      shows: Portable files or a copy or share fallback are offered.
-      changes: Source records stay on the device.
+      shows: Portable files or a copy or share fallback are offered; private documents
+        are never included.
+      changes: Source records stay on the device; text that a spreadsheet would run is
+        written as literal text.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:02:18.467Z
-        commit: 9a9c14c9e3e85cf5878e450fa2be786cd068fea8
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
       action: Write a journal externally, paste it and save.
       shows: Success or failure is reported; clearing a saved journal asks for
@@ -32,16 +33,16 @@ truth:
         at: 2026-11-09T20:02:18.467Z
         commit: 9a9c14c9e3e85cf5878e450fa2be786cd068fea8
     - actor: Traveller
-      action: Open Journal on the Plan tab.
+      action: Open Journal on the Plan tab and tap a photograph.
       shows: Rendered journal, matched photographs, remaining gallery and available
-        route pins appear.
+        route pins appear; a tapped photograph opens enlarged and closes back to
+        the same place.
       changes: Completed trips with a journal open on their remembered or default
         journal view.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:02:18.467Z
-        commit: 9a9c14c9e3e85cf5878e450fa2be786cd068fea8
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
   endsWith: Portable records are available and the saved journal can be read with
     the photographs.
   variations: []
@@ -81,10 +82,10 @@ mechanics:
     - file: tests/e2e/maps.spec.ts
       steps: []
 approval:
-  hash: 14b4f98b639a8cf30629862c2e905a02d44985c7784d539415deccb30f15774b
-  at: 2026-11-09T14:29:10.921Z
+  hash: 5a69cca7db774a55f10b0b712dc6f4c01ef6cb27b567799218fc9dcce86cfd8c
+  at: 2026-11-28T02:01:22.665Z
   by: owner
-  signature: ZuNAh62E7NT7HqepzE/le6dF9gTA1Kt50gKS7sJQOjqZ2HQSi9t+qXgC7ZMX5jwwdjlDk9lGgnrt2iDqtSBOAw==
+  signature: u+WBoYkNEEhgjWMRDEice4I2YNpNll2BhVO3t868IT4u1CJmsONUu+jHp+9Fk4y/3qW7qiMrq49iTnw1Ip+YCQ==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -93,7 +94,7 @@ approval:
 
 # Export a trip and save its journal
 
-_Works now · approved 2026-11-09T14:29:10.921Z by owner (signed)_
+_Works now · approved 2026-11-28T02:01:22.665Z by owner (signed)_
 
 ## Goal
 
@@ -110,15 +111,15 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Download the trip pack, expense CSV or numbered photographs, or copy a journaling prompt.
-   - Shows: Portable files or a copy or share fallback are offered.
-   - Changes: Source records stay on the device.
+   - Shows: Portable files or a copy or share fallback are offered; private documents are never included.
+   - Changes: Source records stay on the device; text that a spreadsheet would run is written as literal text.
 
 2. **Traveller** Write a journal externally, paste it and save.
    - Shows: Success or failure is reported; clearing a saved journal asks for confirmation.
    - Changes: Journal text is stored on the trip.
 
-3. **Traveller** Open Journal on the Plan tab.
-   - Shows: Rendered journal, matched photographs, remaining gallery and available route pins appear.
+3. **Traveller** Open Journal on the Plan tab and tap a photograph.
+   - Shows: Rendered journal, matched photographs, remaining gallery and available route pins appear; a tapped photograph opens enlarged and closes back to the same place.
    - Changes: Completed trips with a journal open on their remembered or default journal view.
 
 ## Ends with
@@ -136,3 +137,4 @@ _none stated_
 ## Involves
 
 _not specified_
+

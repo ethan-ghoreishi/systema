@@ -12,14 +12,17 @@ truth:
   needs: []
   steps:
     - actor: Traveller
-      action: Choose a preset.
-      shows: The new trip opens on Edit trip.
-      changes: A trip and any preset expense placeholders are created.
+      action: Name where they are going, or paste a flight link and confirm what it
+        plainly says, and save; or choose a pattern.
+      shows: A destination-only trip opens on its Plan with what is known so far; a
+        pattern opens Edit trip.
+      changes: A trip is created with no invented date, currency, booking or money; a
+        pattern also creates its expense placeholders; a link is stored as given
+        and never fetched.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:02:09.184Z
-        commit: c485e59cd81b6bd1b6880b60ed752a53bd6b1e18
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
       action: Add or edit city legs, currency, times, accommodation and travel details.
       shows: Saved feedback, derived trip information and chronology problems are
@@ -74,10 +77,10 @@ mechanics:
     - file: tests/e2e/booking-workflow.spec.ts
       steps: []
 approval:
-  hash: 22465f6abe86848ac54d7ba0ee5c2ad052370695c8c5c077195773dcec9a91c6
-  at: 2026-11-09T14:29:10.913Z
+  hash: 0061cb0c5b87b7435e6c67f24ae515e3041ffcbd1aff551273315dbb33098037
+  at: 2026-11-28T02:01:22.656Z
   by: owner
-  signature: j02AC4peNn8H0vzK+AbRm1eQepSTdiFlNAHu8t2ad2AzCR62TT7GRwOIFzZNRRgbzDyuYLEQP1ViitkzuXhpAw==
+  signature: BpnSdPYjVGE9R1Jptj5KPS04XAKx076q/jI64TJ7QjsI+wxIHlYOfm0ZaiaqO1KNUSiDaMcHrSwWT5X5TY6mCQ==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -86,7 +89,7 @@ approval:
 
 # Create and edit a trip
 
-_Works now · approved 2026-11-09T14:29:10.913Z by owner (signed)_
+_Works now · approved 2026-11-28T02:01:22.656Z by owner (signed)_
 
 ## Goal
 
@@ -102,9 +105,9 @@ _nothing extra required_
 
 ## Steps
 
-1. **Traveller** Choose a preset.
-   - Shows: The new trip opens on Edit trip.
-   - Changes: A trip and any preset expense placeholders are created.
+1. **Traveller** Name where they are going, or paste a flight link and confirm what it plainly says, and save; or choose a pattern.
+   - Shows: A destination-only trip opens on its Plan with what is known so far; a pattern opens Edit trip.
+   - Changes: A trip is created with no invented date, currency, booking or money; a pattern also creates its expense placeholders; a link is stored as given and never fetched.
 
 2. **Traveller** Add or edit city legs, currency, times, accommodation and travel details.
    - Shows: Saved feedback, derived trip information and chronology problems are displayed.
@@ -129,3 +132,4 @@ _none stated_
 ## Involves
 
 _not specified_
+

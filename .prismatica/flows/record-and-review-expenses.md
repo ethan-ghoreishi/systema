@@ -12,25 +12,26 @@ truth:
   needs: []
   steps:
     - actor: Traveller
-      action: Enter an amount, choose a purchase template or category and confirm city
-        or whole-trip scope.
-      shows: The sheet supplies relevant defaults and editable details.
-      changes: The purchase remains a draft.
+      action: Enter an amount, choose a purchase template, category or a description
+        used before, and confirm city or whole-trip scope.
+      shows: The sheet supplies relevant defaults, recent descriptions for that
+        heading and editable details.
+      changes: The purchase remains a draft; a reused description is copied, not shared.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:03:09.489Z
-        commit: 6fff2334ab18ae0a6a95fe8fbaa4280e766ba283
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
-      action: Save the purchase and optional receipts, reviewing any duplicate warning.
+      action: Save the purchase with any receipts or saved documents and the booking
+        it pays for, reviewing any duplicate warning.
       shows: The expense appears or the draft remains with an error; missing rates are
-        labelled pending.
-      changes: Expense and receipts save together; a manual GBP amount is retained.
+        labelled pending; its documents open from it, offline.
+      changes: Expense, new documents and links save together; a manual GBP amount is
+        retained; deleting the expense leaves its documents with the trip.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:03:09.489Z
-        commit: 6fff2334ab18ae0a6a95fe8fbaa4280e766ba283
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Systema
       action: Show real spending totals and resolve pending conversion when rates
         become available.
@@ -42,7 +43,8 @@ truth:
         method: manual
         at: 2026-11-09T20:03:09.489Z
         commit: 6fff2334ab18ae0a6a95fe8fbaa4280e766ba283
-  endsWith: The purchase and receipts are saved, and the ledger states any missing price.
+  endsWith: The purchase and its documents are saved, and the ledger states any
+    missing price.
   variations: []
   rules: []
   involves: []
@@ -74,10 +76,10 @@ mechanics:
     - file: tests/e2e/production-readiness.spec.ts
       steps: []
 approval:
-  hash: 9f03906891d4bc27bd828b87af8f6066fa3dab33952d0e3e67d838e5771c7fa6
-  at: 2026-11-09T14:29:10.950Z
+  hash: 42575f3eeb819d0582db66cb7b86bbf82565f82a38a29702366ae0e6fb7c26c1
+  at: 2026-11-28T02:01:22.684Z
   by: owner
-  signature: pblfl+V02PVa9TcdtPe/RTNPHNvWWJ2V5N6anDQ0ZuXbSMij8R1zJoBNtx95vmER6Q5OCV/aXdNzJnvFT0q4Ag==
+  signature: Lx6/6uWF1qxkvcveymFVz4XGRm4ppe1VBCIoKNYeqTlWd6amyt5K6lKgCjSBm0pmuZfUY1yuFnUvjxM1BizVDQ==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -86,7 +88,7 @@ approval:
 
 # Record and review expenses
 
-_Works now · approved 2026-11-09T14:29:10.950Z by owner (signed)_
+_Works now · approved 2026-11-28T02:01:22.684Z by owner (signed)_
 
 ## Goal
 
@@ -102,13 +104,13 @@ _nothing extra required_
 
 ## Steps
 
-1. **Traveller** Enter an amount, choose a purchase template or category and confirm city or whole-trip scope.
-   - Shows: The sheet supplies relevant defaults and editable details.
-   - Changes: The purchase remains a draft.
+1. **Traveller** Enter an amount, choose a purchase template, category or a description used before, and confirm city or whole-trip scope.
+   - Shows: The sheet supplies relevant defaults, recent descriptions for that heading and editable details.
+   - Changes: The purchase remains a draft; a reused description is copied, not shared.
 
-2. **Traveller** Save the purchase and optional receipts, reviewing any duplicate warning.
-   - Shows: The expense appears or the draft remains with an error; missing rates are labelled pending.
-   - Changes: Expense and receipts save together; a manual GBP amount is retained.
+2. **Traveller** Save the purchase with any receipts or saved documents and the booking it pays for, reviewing any duplicate warning.
+   - Shows: The expense appears or the draft remains with an error; missing rates are labelled pending; its documents open from it, offline.
+   - Changes: Expense, new documents and links save together; a manual GBP amount is retained; deleting the expense leaves its documents with the trip.
 
 3. **Systema** Show real spending totals and resolve pending conversion when rates become available.
    - Shows: Unpriced entries are counted separately from priced totals.
@@ -116,7 +118,7 @@ _nothing extra required_
 
 ## Ends with
 
-The purchase and receipts are saved, and the ledger states any missing price.
+The purchase and its documents are saved, and the ledger states any missing price.
 
 ## Variations
 
@@ -129,3 +131,4 @@ _none stated_
 ## Involves
 
 _not specified_
+

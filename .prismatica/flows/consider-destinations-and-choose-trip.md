@@ -13,24 +13,31 @@ truth:
   needs: []
   steps:
     - actor: Traveller
-      action: Add a destination manually, or select Finder CSV rows and optional
-        search settings.
-      shows: Destinations and selected options appear under Considering.
-      changes: Local opportunities and options are created or refreshed.
+      action: Add a destination manually, or pick or paste Finder results with
+        optional search settings, and select rows.
+      shows: Destinations and selected options appear under Considering; a table that
+        cannot be lined up, or settings that cannot be read, is refused and
+        named; rows already listed are marked.
+      changes: Local opportunities and options are created or refreshed without
+        duplicates.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:01:57.340Z
-        commit: d12c91d7de838bceeb183290310eaaf65aee68b3
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
-      action: Open a destination, edit research or options and compare estimates.
-      shows: Costs, stale fares, assumptions and missing inputs are shown.
-      changes: Research and option edits persist locally.
+      action: Open a destination, edit research or options (a link alone is enough to
+        start one) and compare by fare or by estimate.
+      shows: Each option shows its fare per person as quoted, then a separately
+        labelled estimate built from recorded history and allowances;
+        incomplete, stale, tied and blocked options and changed assumptions are
+        said plainly, and the figures behind a fare/estimate reversal are
+        available.
+      changes: Research and option edits persist locally; an edit drops the search
+        figures its inputs no longer match.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:01:57.340Z
-        commit: d12c91d7de838bceeb183290310eaaf65aee68b3
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
       action: Choose an option.
       shows: A linked trip appears with known facts and a list of details still to
@@ -75,10 +82,10 @@ mechanics:
     - file: tests/e2e/opportunities.spec.ts
       steps: []
 approval:
-  hash: ea7bd38a7d5effd3e4b6132e1feac8321d58261c11164bfd30eb0259082c4b22
-  at: 2026-11-09T14:29:10.906Z
+  hash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
+  at: 2026-11-28T02:01:22.646Z
   by: owner
-  signature: mAI8zE4SCgPEV2eONJzcXd/25eLQuAFU9LyM91c66Iy6Rs4CVV7OScUIPBnC8BS1WhpILBsvR3X9fL8SUEmMAQ==
+  signature: T5Kgsg+sAcZrC9X7Ocpz5T1lrLVtjdW6ZL3/eT+VxWxyA7QVTHraLTSsni7ZOA7CKD8vpLJ3bS7cwqgnklPODQ==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -87,7 +94,7 @@ approval:
 
 # Compare options and choose a trip
 
-_Works now · approved 2026-11-09T14:29:10.906Z by owner (signed)_
+_Works now · approved 2026-11-28T02:01:22.646Z by owner (signed)_
 
 ## Goal
 
@@ -103,13 +110,13 @@ _nothing extra required_
 
 ## Steps
 
-1. **Traveller** Add a destination manually, or select Finder CSV rows and optional search settings.
-   - Shows: Destinations and selected options appear under Considering.
-   - Changes: Local opportunities and options are created or refreshed.
+1. **Traveller** Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
+   - Shows: Destinations and selected options appear under Considering; a table that cannot be lined up, or settings that cannot be read, is refused and named; rows already listed are marked.
+   - Changes: Local opportunities and options are created or refreshed without duplicates.
 
-2. **Traveller** Open a destination, edit research or options and compare estimates.
-   - Shows: Costs, stale fares, assumptions and missing inputs are shown.
-   - Changes: Research and option edits persist locally.
+2. **Traveller** Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.
+   - Shows: Each option shows its fare per person as quoted, then a separately labelled estimate built from recorded history and allowances; incomplete, stale, tied and blocked options and changed assumptions are said plainly, and the figures behind a fare/estimate reversal are available.
+   - Changes: Research and option edits persist locally; an edit drops the search figures its inputs no longer match.
 
 3. **Traveller** Choose an option.
    - Shows: A linked trip appears with known facts and a list of details still to add.
@@ -130,3 +137,4 @@ _none stated_
 ## Involves
 
 _not specified_
+

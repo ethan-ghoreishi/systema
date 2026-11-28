@@ -15,26 +15,31 @@ truth:
   steps:
     - actor: Systema
       action: Derive needs, personal preparation and the next departure from the saved
-        trip.
-      shows: Before you go, Getting ready and departure information distinguish
-        planned, booked and paid.
-      changes: Booking needs are derived rather than stored as a second task list.
+        trip, with a ticket for every journey between places (out, each hop,
+        home) and the journey another ticket covers marked as riding on it.
+      shows: Before you go lists each ticket and ride as planned, booked or paid, says
+        which ticket a covered journey is on, and opens its saved originals; the
+        departure card gives leave-by from the ride’s own time less the time to
+        reach it and the cushion, when it lands and, where the ride home is
+        known, when you are home.
+      changes: Booking needs are derived rather than stored; a payment or document
+        stays with the departure it was for when legs are added or moved.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:02:56.723Z
-        commit: ead42fcc43c9114a5a6457beb98b6d8ccabd1d66
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
-      action: Open a need and enter the known reservation or actual payment.
+      action: Open a need and enter the known reservation or actual payment, say which
+        other ticket it is on, or attach a saved ticket or receipt.
       shows: A reference-only save reads booked; payment appears in Expenses with any
-        pending currency rate stated.
+        pending currency rate stated; a journey on another ticket reads booked
+        once that ticket is.
       changes: Booking facts and linked payment changes save together; a reference
-        alone creates no payment.
+        alone creates no payment; a document is linked, not copied.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:02:56.723Z
-        commit: ead42fcc43c9114a5a6457beb98b6d8ccabd1d66
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
       action: Mark check-in or preparation items, add personal items or put irrelevant
         ones aside.
@@ -45,7 +50,8 @@ truth:
         method: manual
         at: 2026-11-09T20:02:56.723Z
         commit: ead42fcc43c9114a5a6457beb98b6d8ccabd1d66
-  endsWith: Remaining arrangements and departure details reflect the saved evidence.
+  endsWith: Remaining arrangements, departure and landing times, and the saved
+    originals reflect the saved evidence.
   variations: []
   rules: []
   involves: []
@@ -56,10 +62,13 @@ mechanics:
     - src/components/BookNeed.svelte
     - src/components/PersonalPrep.svelte
     - src/components/NextDeparture.svelte
+    - src/components/TripDocuments.svelte
+    - src/components/AttachmentViewer.svelte
     - src/lib/needs.ts
     - src/lib/prep.ts
     - src/lib/readiness.ts
     - src/lib/quotes.ts
+    - src/lib/attachments.ts
     - src/lib/db.ts
   routes:
     - "#/trip/:id/plan"
@@ -76,14 +85,22 @@ mechanics:
     - Expense
   tests:
     - file: tests/e2e/booking-workflow.spec.ts
-      steps: []
+      steps:
+        - 1
+        - 2
     - file: tests/e2e/roundtrip.spec.ts
       steps: []
+    - file: tests/unit/needs.test.ts
+      steps:
+        - 1
+    - file: tests/unit/readiness.test.ts
+      steps:
+        - 1
 approval:
-  hash: 7df4f9267da375ecdc9d2237e500ea99539a935d8d71516588144dd60426f21d
-  at: 2026-11-09T14:29:10.943Z
+  hash: 6862cdcff09765437a2b35e37a71e279df6402039540e92b15bc62ba37c46f6b
+  at: 2026-11-28T02:01:22.675Z
   by: owner
-  signature: QdVcAZCKy3v30PkNFZ27g4+2vCPgoC+3V4/JHa9eBfOKJrDfjtkYy7v2gRz4QTCKGwvVYY33ElJiYCqq7zI6BA==
+  signature: ERmnSOWwAWLhKO+JrXl4Kq9MAyuyWwF863xOkDlv1oFSbiE9Y6uMebTWtTNPevMuinLC+UQ0s9zWlrOOhjWOBw==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -92,7 +109,7 @@ approval:
 
 # Prepare bookings and departures
 
-_Works now · approved 2026-11-09T14:29:10.943Z by owner (signed)_
+_Works now · approved 2026-11-28T02:01:22.675Z by owner (signed)_
 
 ## Goal
 
@@ -108,13 +125,13 @@ The traveller opens the Plan tab of an upcoming trip.
 
 ## Steps
 
-1. **Systema** Derive needs, personal preparation and the next departure from the saved trip.
-   - Shows: Before you go, Getting ready and departure information distinguish planned, booked and paid.
-   - Changes: Booking needs are derived rather than stored as a second task list.
+1. **Systema** Derive needs, personal preparation and the next departure from the saved trip, with a ticket for every journey between places (out, each hop, home) and the journey another ticket covers marked as riding on it.
+   - Shows: Before you go lists each ticket and ride as planned, booked or paid, says which ticket a covered journey is on, and opens its saved originals; the departure card gives leave-by from the ride’s own time less the time to reach it and the cushion, when it lands and, where the ride home is known, when you are home.
+   - Changes: Booking needs are derived rather than stored; a payment or document stays with the departure it was for when legs are added or moved.
 
-2. **Traveller** Open a need and enter the known reservation or actual payment.
-   - Shows: A reference-only save reads booked; payment appears in Expenses with any pending currency rate stated.
-   - Changes: Booking facts and linked payment changes save together; a reference alone creates no payment.
+2. **Traveller** Open a need and enter the known reservation or actual payment, say which other ticket it is on, or attach a saved ticket or receipt.
+   - Shows: A reference-only save reads booked; payment appears in Expenses with any pending currency rate stated; a journey on another ticket reads booked once that ticket is.
+   - Changes: Booking facts and linked payment changes save together; a reference alone creates no payment; a document is linked, not copied.
 
 3. **Traveller** Mark check-in or preparation items, add personal items or put irrelevant ones aside.
    - Shows: The remaining preparation updates.
@@ -122,7 +139,7 @@ The traveller opens the Plan tab of an upcoming trip.
 
 ## Ends with
 
-Remaining arrangements and departure details reflect the saved evidence.
+Remaining arrangements, departure and landing times, and the saved originals reflect the saved evidence.
 
 ## Variations
 
@@ -135,3 +152,4 @@ _none stated_
 ## Involves
 
 _not specified_
+

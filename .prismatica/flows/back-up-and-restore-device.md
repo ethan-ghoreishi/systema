@@ -14,35 +14,36 @@ truth:
   steps:
     - actor: Traveller
       action: Download a full backup ZIP and save it off the device.
-      shows: A download contains records and photo files, with progress or a failure
-        message.
+      shows: A download contains records, photo and document files, with progress, any
+        damaged local copy named and left out, or a failure message.
       changes: Only the local file-backup marker changes.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:01:09.612Z
-        commit: 7191da606936eed6218c680b9e3e36f2ff2f8110
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
       action: Select a ZIP or legacy JSON backup.
-      shows: Validation and a preview show what would be added; damaged input is
-        refused before writes.
+      shows: Validation and a preview show what would be added, including files that
+        are not the recorded originals and originals to fetch from the NAS;
+        damaged input is refused before writes.
       changes: The preview adds no records.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:01:09.612Z
-        commit: 7191da606936eed6218c680b9e3e36f2ff2f8110
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
       action: Confirm Restore these records, optionally enabling fill-empty-fields
         separately.
-      shows: Added records, preserved differences and missing photos are reported.
-      changes: Missing IDs are added; matching records remain, with blank fields
-        filled only when explicitly requested.
+      shows: Added records, preserved differences, missing or damaged files and a
+        part-way stop are reported.
+      changes: Missing IDs and document links are added; only verified originals are
+        stored; matching records remain, with blank fields filled only when
+        explicitly requested; originals the backup lists without files stay
+        outstanding until fetched.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:01:09.612Z
-        commit: 7191da606936eed6218c680b9e3e36f2ff2f8110
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
   endsWith: A separate backup is available and a validated restore preserves
     existing records.
   variations: []
@@ -74,10 +75,10 @@ mechanics:
     - file: tests/e2e/roundtrip.spec.ts
       steps: []
 approval:
-  hash: c36416e6a2c6579a83f3b2552ba57dc982e6273a11556660a90045c265b737fb
-  at: 2026-11-09T14:29:10.873Z
+  hash: 56c8300bc4416a03a39484d47520b86922cb968487048f5b466e3294ae751587
+  at: 2026-11-28T02:01:22.629Z
   by: owner
-  signature: cybQy9Ol1kJtxVz3xtARy5Z+Xl+iKPoXPxJ4n61vO+JeY99v83oGa7w4y9YcjtWkMPirSNxD8w/NFeKnox1XBg==
+  signature: B0yGUGNSUywZ2NrQxqZUTwuo+Ql7giImzrkISRJ3Bhj80cn8Nv5j/C+MdV3Gp+vNF9EXL3WCOO0MuDnadgo7BQ==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -86,7 +87,7 @@ approval:
 
 # Back up and restore a device
 
-_Works now · approved 2026-11-09T14:29:10.873Z by owner (signed)_
+_Works now · approved 2026-11-28T02:01:22.629Z by owner (signed)_
 
 ## Goal
 
@@ -103,16 +104,16 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Download a full backup ZIP and save it off the device.
-   - Shows: A download contains records and photo files, with progress or a failure message.
+   - Shows: A download contains records, photo and document files, with progress, any damaged local copy named and left out, or a failure message.
    - Changes: Only the local file-backup marker changes.
 
 2. **Traveller** Select a ZIP or legacy JSON backup.
-   - Shows: Validation and a preview show what would be added; damaged input is refused before writes.
+   - Shows: Validation and a preview show what would be added, including files that are not the recorded originals and originals to fetch from the NAS; damaged input is refused before writes.
    - Changes: The preview adds no records.
 
 3. **Traveller** Confirm Restore these records, optionally enabling fill-empty-fields separately.
-   - Shows: Added records, preserved differences and missing photos are reported.
-   - Changes: Missing IDs are added; matching records remain, with blank fields filled only when explicitly requested.
+   - Shows: Added records, preserved differences, missing or damaged files and a part-way stop are reported.
+   - Changes: Missing IDs and document links are added; only verified originals are stored; matching records remain, with blank fields filled only when explicitly requested; originals the backup lists without files stay outstanding until fetched.
 
 ## Ends with
 
@@ -129,3 +130,4 @@ _none stated_
 ## Involves
 
 _not specified_
+
