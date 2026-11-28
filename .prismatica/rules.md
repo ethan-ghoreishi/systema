@@ -21,11 +21,15 @@ rules:
       existing records; filling blank fields requires a separate explicit
       choice.
     createdAt: 2026-11-09T14:20:02.154Z
+  - id: r-private-documents
+    text: "Tickets, receipts and other trip documents stay private: never in a
+      journal, cover, trip pack or shared photo set unless chosen."
+    createdAt: 2026-11-25T22:12:21.100Z
 approval:
-  hash: 62cf7ba77ab5bc193ef040dbed521d575cb71e94bddc3e05540f1f43bce4e1a0
-  at: 2026-11-09T14:29:38.128Z
+  hash: 830441aec946e74c4417ecd8c5bf4db1b1d20503c96f11f261d356dc0472f0c3
+  at: 2026-11-28T02:02:22.364Z
   by: owner
-  signature: LNYG3LudjweQoVbkbK1cP+zHJsU+st1m6Xax4WxE+vGQfU8jPvriTZ+ieWw7R8I7c1p+VwSTh6cg1hMszlGYDg==
+  signature: TU672cD90XT5+1lB0ibivnDYDEVlX+0KwKcG7pdMpixmYBgAZx1sda1YgU/rd2znsD3ZzmTZVnZshc2CVFVoCg==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -37,4 +41,5 @@ approval:
 - **r-local-first-records** — Keep travel records on the device and support core capture and reading offline; NAS sync is optional.
 - **r-preserve-personal-history** — Plan revisions must retain personal edits, visit history, photographs and linked Moments rather than deleting them when the route changes.
 - **r-restore-preserves-existing-work** — Validate backups before writes and add missing records without replacing existing records; filling blank fields requires a separate explicit choice.
+- **r-private-documents** — Tickets, receipts and other trip documents stay private: never in a journal, cover, trip pack or shared photo set unless chosen.
 

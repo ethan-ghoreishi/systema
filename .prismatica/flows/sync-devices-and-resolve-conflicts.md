@@ -11,50 +11,50 @@ truth:
     review.
   startsWhen: A configured device starts automatic or manual sync.
   needs:
-    - A reachable compatible NAS receiver, with URL and token configured
-      separately on each device.
+    - A reachable compatible NAS receiver with a token of the owner’s choosing,
+      with URL and token configured separately on each device.
   steps:
     - actor: Systema
-      action: Validate the remote snapshot, upload eligible photos and merge against
-        shared history.
-      shows: Settings reports progress, connection failures or partial photo success.
-      changes: Record changes merge transactionally; a fresh device merges before
-        pushing.
+      action: Validate the remote snapshot, upload eligible photos and documents,
+        download verified originals and merge against shared history.
+      shows: Settings reports progress, connection failures, partial photo success and
+        originals still to arrive.
+      changes: Record changes merge transactionally with coupled fields kept together;
+        a fresh device merges before pushing; originals the NAS lists but this
+        device lacks stay in what it sends.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:03:30.324Z
-        commit: 13e7ab7d0af2a08d537b131f3fa7d730540fa33e
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Systema
-      action: Push a changed merged snapshot, retrying when the receiver reports a
-        newer snapshot.
-      shows: Sync distinguishes success, partial photo uploads and failure.
-      changes: Sync history advances after accepted writes; idle sync creates no
+      action: Push a changed merged snapshot, retrying once when the receiver reports
+        a newer snapshot.
+      shows: Sync distinguishes success, partial photo uploads, failure, a second
+        refusal (not finished) and a lost reply (not confirmed).
+      changes: Sync history advances only after accepted writes; idle sync creates no
         snapshot.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:03:30.324Z
-        commit: 13e7ab7d0af2a08d537b131f3fa7d730540fa33e
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
       action: Review edits made on two devices and choose the version to keep.
-      shows: Settings presents both versions of a recorded conflict.
+      shows: Settings presents both versions of a recorded conflict, and refuses one
+        that no longer matches what is in place.
       changes: The selected resolution participates in subsequent sync.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:03:30.324Z
-        commit: 13e7ab7d0af2a08d537b131f3fa7d730540fa33e
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
     - actor: Traveller
-      action: Check the NAS copy or retry failed photos.
-      shows: Health checks identify missing or failed files.
+      action: Check the NAS copy, retry failed photos or stop looking for an original.
+      shows: Health checks identify missing, damaged or failed files.
       changes: Available missing photos can be queued again; snapshot absence alone
-        never removes photos.
+        never removes photos; giving one up is a deletion that syncs.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-09T20:03:30.324Z
-        commit: 13e7ab7d0af2a08d537b131f3fa7d730540fa33e
+        method: inferred
+        at: 2026-11-25T22:20:00.000Z
   endsWith: Devices converge through the NAS and conflicting edits remain reviewable.
   variations: []
   rules: []
@@ -91,10 +91,10 @@ mechanics:
     - file: tests/e2e/roundtrip.spec.ts
       steps: []
 approval:
-  hash: 7d6e3485b4e1a0c7b717407ec232f26beb663ce1dee9a0b6faed36d6810c219e
-  at: 2026-11-09T14:29:10.964Z
+  hash: 0daca5c64ab1a5fe6ade9d693ba8d4d607dfef53d578fe0a0664a61c0be97525
+  at: 2026-11-28T02:01:22.693Z
   by: owner
-  signature: nTGtg4z+W3tvISROoNbYPUCuLyfBjMl9NWE1xPK/VlTRLlhowCMUUkLUOogzSW12PW9SPU6RNo5dzzCxHa14Dw==
+  signature: XlHMqdl5jgBAcA+qdkNOybOE2T74NI8VLh1J2fA9ifA8jz5ywXty5q/R+52nCGkZnpnl9a1uxaOUsOdoP1iFCg==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -103,7 +103,7 @@ approval:
 
 # Sync devices and review conflicts
 
-_Works now · approved 2026-11-09T14:29:10.964Z by owner (signed)_
+_Works now · approved 2026-11-28T02:01:22.693Z by owner (signed)_
 
 ## Goal
 
@@ -115,25 +115,25 @@ A configured device starts automatic or manual sync.
 
 ## Needs first
 
-- A reachable compatible NAS receiver, with URL and token configured separately on each device.
+- A reachable compatible NAS receiver with a token of the owner’s choosing, with URL and token configured separately on each device.
 
 ## Steps
 
-1. **Systema** Validate the remote snapshot, upload eligible photos and merge against shared history.
-   - Shows: Settings reports progress, connection failures or partial photo success.
-   - Changes: Record changes merge transactionally; a fresh device merges before pushing.
+1. **Systema** Validate the remote snapshot, upload eligible photos and documents, download verified originals and merge against shared history.
+   - Shows: Settings reports progress, connection failures, partial photo success and originals still to arrive.
+   - Changes: Record changes merge transactionally with coupled fields kept together; a fresh device merges before pushing; originals the NAS lists but this device lacks stay in what it sends.
 
-2. **Systema** Push a changed merged snapshot, retrying when the receiver reports a newer snapshot.
-   - Shows: Sync distinguishes success, partial photo uploads and failure.
-   - Changes: Sync history advances after accepted writes; idle sync creates no snapshot.
+2. **Systema** Push a changed merged snapshot, retrying once when the receiver reports a newer snapshot.
+   - Shows: Sync distinguishes success, partial photo uploads, failure, a second refusal (not finished) and a lost reply (not confirmed).
+   - Changes: Sync history advances only after accepted writes; idle sync creates no snapshot.
 
 3. **Traveller** Review edits made on two devices and choose the version to keep.
-   - Shows: Settings presents both versions of a recorded conflict.
+   - Shows: Settings presents both versions of a recorded conflict, and refuses one that no longer matches what is in place.
    - Changes: The selected resolution participates in subsequent sync.
 
-4. **Traveller** Check the NAS copy or retry failed photos.
-   - Shows: Health checks identify missing or failed files.
-   - Changes: Available missing photos can be queued again; snapshot absence alone never removes photos.
+4. **Traveller** Check the NAS copy, retry failed photos or stop looking for an original.
+   - Shows: Health checks identify missing, damaged or failed files.
+   - Changes: Available missing photos can be queued again; snapshot absence alone never removes photos; giving one up is a deletion that syncs.
 
 ## Ends with
 
@@ -150,3 +150,4 @@ _none stated_
 ## Involves
 
 _not specified_
+

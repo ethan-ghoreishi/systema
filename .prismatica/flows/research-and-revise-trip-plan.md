@@ -19,8 +19,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:03:19.715Z
-        commit: bfd8da936cb379bab7a219ff0628cc8b3df7f788
+        at: 2026-11-28T02:04:15.283Z
+        commit: 8d86fa4900189dbfd673209f07fe2ce9c6f31f03
     - actor: Traveller
       action: Run the prompt outside Systema and paste the answer, or edit the
         existing plan.
@@ -31,8 +31,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:03:19.715Z
-        commit: bfd8da936cb379bab7a219ff0628cc8b3df7f788
+        at: 2026-11-28T02:04:15.283Z
+        commit: 8d86fa4900189dbfd673209f07fe2ce9c6f31f03
     - actor: Traveller
       action: Decide each ambiguous place, review the other matches and apply the plan.
       shows: Apply stays unavailable until every ambiguous place is decided; the plan
@@ -45,8 +45,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:03:19.715Z
-        commit: bfd8da936cb379bab7a219ff0628cc8b3df7f788
+        at: 2026-11-28T02:04:15.283Z
+        commit: 8d86fa4900189dbfd673209f07fe2ce9c6f31f03
   endsWith: The revised plan and Stops are saved together with personal records retained.
   variations: []
   rules:

@@ -19,8 +19,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:02:35.902Z
-        commit: be142780d9d0649df3ab0c80864c305a7ebf0ab6
+        at: 2026-11-28T02:03:35.590Z
+        commit: 476b6fb1ae9c952ce0e4fc2843325aed30c4bc4e
     - actor: Traveller
       action: Open directions for a Stop with a pin.
       shows: Google Maps opens for the destination.
@@ -28,8 +28,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:02:35.902Z
-        commit: be142780d9d0649df3ab0c80864c305a7ebf0ab6
+        at: 2026-11-28T02:03:35.590Z
+        commit: 476b6fb1ae9c952ce0e4fc2843325aed30c4bc4e
     - actor: Traveller
       action: Mark a visit, correct its time, or edit notes, checklist and photos.
       shows: Saved feedback and the Visited view show the recorded history; a photo
@@ -40,8 +40,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:02:35.902Z
-        commit: be142780d9d0649df3ab0c80864c305a7ebf0ab6
+        at: 2026-11-28T02:03:35.590Z
+        commit: 476b6fb1ae9c952ce0e4fc2843325aed30c4bc4e
   endsWith: Actual visits are recorded while the planned order remains distinct.
   variations:
     - name: Add a place by hand
