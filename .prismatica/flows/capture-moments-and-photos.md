@@ -20,8 +20,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:01:26.964Z
-        commit: 69d5311e036ba61b9a1b873f3e74790fb5a60bcd
+        at: 2026-11-28T02:02:41.975Z
+        commit: fcf17c8480b2f6044650d282a6c9a76343c9030c
     - actor: Traveller
       action: Optionally add camera or library photographs and save.
       shows: The Moment appears; failed saves leave the entry in the sheet.
@@ -29,8 +29,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:01:26.964Z
-        commit: 69d5311e036ba61b9a1b873f3e74790fb5a60bcd
+        at: 2026-11-28T02:02:41.975Z
+        commit: fcf17c8480b2f6044650d282a6c9a76343c9030c
     - actor: Traveller
       action: Reopen the Moment to correct details or inspect photographs.
       shows: The entry, optional link and photographs appear.
@@ -39,8 +39,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:01:26.964Z
-        commit: 69d5311e036ba61b9a1b873f3e74790fb5a60bcd
+        at: 2026-11-28T02:02:41.975Z
+        commit: fcf17c8480b2f6044650d282a6c9a76343c9030c
   endsWith: A saved Moment preserves the event and its optional photographs and links.
   variations: []
   rules: []
