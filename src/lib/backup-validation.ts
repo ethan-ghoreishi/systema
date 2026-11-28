@@ -1,4 +1,15 @@
 import type { Backup } from './export';
+import {
+  CONFLICT,
+  RESOLVED_CONFLICT,
+  TOMBSTONE,
+  SYNC_TABLES,
+  DOC_LINK,
+  bookingTarget,
+  docLink,
+  type SyncRecords,
+} from './sync';
+import { isIsoDay } from './tz';
 
 /**
  * Reject malformed data before any write. Optional legacy fields stay optional,
@@ -47,14 +58,18 @@ export function validateBackup(value: unknown): asserts value is Backup {
     (object(v) &&
       optional(
         v,
-        'mode hub terminal number ref transferRef notes from transport at tz transferAt transferArr coveredBy',
+        'mode hub terminal number ref transferRef notes from transport at tz transferAt transferArr coveredBy ticketBy link day',
         'string',
       ) &&
-      optionalNumbers(v, 'journeyMin bufferMin contingencyMin prepareMin') &&
-      optional(v, 'checkedIn payOnDay', 'boolean') &&
+      optionalNumbers(v, 'journeyMin approachMin bufferMin contingencyMin prepareMin') &&
+      optional(v, 'checkedIn payOnDay ticketOnDay', 'boolean') &&
+      // A day read on its own, so it has to be one (see isIsoDay).
+      (v.day === undefined || isIsoDay(v.day)) &&
       (v.throughTicket === undefined || ['outbound', 'return'].includes(v.throughTicket)));
-  if (!object(value) || value.app !== 'systema' || value.version !== 1)
-    fail('not a version 1 systema backup');
+  // Version 2 is version 1 holding document links, which a reader before
+  // them would drop (see buildZipBackup): only that reader refuses it.
+  if (!object(value) || value.app !== 'systema' || (value.version !== 1 && value.version !== 2))
+    fail('not a version 1 or 2 systema backup');
   const data = value as Record<string, any>;
   const rows = (key: string, idKey: string, check: (r: Record<string, any>) => boolean) => {
     const list = data[key];
@@ -166,7 +181,7 @@ export function validateBackup(value: unknown): asserts value is Backup {
       (r.cityId === null || typeof r.cityId === 'string') &&
       typeof r.skeleton === 'boolean' &&
       optional(r, 'fxPending gbpManual shared', 'boolean') &&
-      optional(r, 'fxDate need', 'string') &&
+      optional(r, 'fxDate need needLeg', 'string') &&
       (r.quote === undefined ||
         (object(r.quote) &&
           typeof r.quote.amountGBP === 'number' &&
@@ -195,6 +210,9 @@ export function validateBackup(value: unknown): asserts value is Backup {
       object(v) &&
       typeof v.id === 'string' &&
       !!v.id.trim() &&
+      // Not refused for not being a real day: a version that read dates more
+      // loosely may hold one, and refusing would stop its every sync. Every
+      // reader takes such a date as unknown, and the option says so (blockers).
       strings(v, 'outDate backDate') &&
       ['outRoute', 'backRoute'].every(
         (k) => Array.isArray(v[k]) && v[k].every((a: unknown) => typeof a === 'string'),
@@ -206,7 +224,7 @@ export function validateBackup(value: unknown): asserts value is Backup {
       ) &&
       optionalNumbers(
         v,
-        'outArrDay backArrDay outFarePP backFarePP outFareLocal backFareLocal finderPP usableH groundH paidNights scenario',
+        'outArrDay backArrDay outFarePP backFarePP outFareLocal backFareLocal finderFarePP finderPP usableH groundH paidNights scenario',
       ) &&
       (v.source === undefined || v.source === 'manual') &&
       (v.finderAssumptions === undefined ||
@@ -228,7 +246,26 @@ export function validateBackup(value: unknown): asserts value is Backup {
     );
   }
   rows('fxRates', 'code', (r) => numbers(r, 'rate fetchedAt') && r.rate > 0 && strings(r, 'date'));
-  rows('settings', 'key', (r) => 'value' in r);
+  rows(
+    'settings',
+    'key',
+    (r) =>
+      'value' in r &&
+      (!r.key.startsWith(DOC_LINK) || docLink(r as { key: string; value: unknown }) !== null) &&
+      (![TOMBSTONE, RESOLVED_CONFLICT].some((prefix) => r.key.startsWith(prefix)) ||
+        Number.isFinite(r.value)) &&
+      (!r.key.startsWith(CONFLICT) ||
+        r.value === null ||
+        (object(r.value) &&
+          SYNC_TABLES.includes(r.value.table) &&
+          strings(r.value, 'recordId label keptDevice otherDevice') &&
+          numbers(r.value, 'at') &&
+          object(r.value.fields) &&
+          Object.entries(r.value.fields).every(
+            ([field, choice]) =>
+              !['__proto__', 'constructor', 'prototype'].includes(field) && object(choice),
+          ))),
+  );
   const photoMeta = (r: Record<string, any>) =>
     strings(r, 'id tripId kind') &&
     numbers(r, 'createdAt') &&
@@ -237,7 +274,7 @@ export function validateBackup(value: unknown): asserts value is Backup {
     (r.expenseId === null || typeof r.expenseId === 'string') &&
     (r.momentId === undefined || r.momentId === null || typeof r.momentId === 'string') &&
     optionalNumbers(r, 'takenAt bytes') &&
-    optional(r, 'sha256', 'string');
+    optional(r, 'sha256 name mime', 'string');
   if (!Array.isArray(data.photos)) fail('photos missing');
   const photoIds = new Set<string>();
   for (const [i, p] of data.photos.entries()) {
@@ -254,29 +291,14 @@ export function validateBackup(value: unknown): asserts value is Backup {
     photoIds.add(p.meta.id);
   }
   if (data.photosMeta !== undefined) rows('photosMeta', 'id', photoMeta);
-  const cities = new Map(data.cities.map((r: any) => [r.id, r.tripId]));
-  const stops = new Map(data.stops.map((r: any) => [r.id, r.tripId]));
-  const expenses = new Map(data.expenses.map((r: any) => [r.id, r.tripId]));
-  const moments = new Map((data.moments ?? []).map((r: any) => [r.id, r.tripId]));
-  for (const row of [...data.stops, ...data.expenses, ...(data.moments ?? [])]) {
-    if (row.cityId && cities.has(row.cityId) && cities.get(row.cityId) !== row.tripId)
-      fail(`${row.id} links to a city in another trip`);
-  }
-  for (const row of data.moments ?? []) {
-    if (row.stopId && stops.has(row.stopId) && stops.get(row.stopId) !== row.tripId)
-      fail(`moment ${row.id} links to a stop in another trip`);
-  }
-  // Links may dangle (a stop deleted on one device while the other added a
-  // photo to it): harmless, and refusing the whole file would block a restore.
-  // A link into a *different* trip is corruption.
-  for (const p of [...data.photos.map((p: any) => p.meta), ...(data.photosMeta ?? [])]) {
-    if (
-      (p.stopId && stops.has(p.stopId) && stops.get(p.stopId) !== p.tripId) ||
-      (p.expenseId && expenses.has(p.expenseId) && expenses.get(p.expenseId) !== p.tripId) ||
-      (p.momentId && moments.has(p.momentId) && moments.get(p.momentId) !== p.tripId)
-    )
-      fail(`photo ${p.id} links to a stop, expense or moment in another trip`);
-  }
+  const backup = value as Backup;
+  validateTripOwnership([
+    {
+      ...backup,
+      kv: backup.settings,
+      photosMeta: [...backup.photos.map((p) => p.meta), ...(backup.photosMeta ?? [])],
+    },
+  ]);
   const sync = data.sync;
   if (
     sync !== undefined &&
@@ -294,4 +316,77 @@ export function validateBackup(value: unknown): asserts value is Backup {
     )
   )
     fail('sync lineage');
+}
+
+/** Check references in both directions, including local links whose target is only now arriving. */
+export function validateTripOwnership(sets: SyncRecords[], sources = sets): void {
+  const owners = (table: 'cities' | 'stops' | 'expenses' | 'moments' | 'photosMeta') => {
+    const rows = sources.flatMap((s) => (s[table] ?? []) as { id: string; tripId: string }[]);
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      if (map.has(r.id) && map.get(r.id) !== r.tripId) invalid();
+      map.set(r.id, r.tripId);
+    }
+    return sources === sets
+      ? map
+      : new Map(sets.flatMap((s) => (s[table] ?? []).map((r) => [r.id, r.tripId] as const)));
+  };
+  function invalid(label = 'record'): never {
+    throw new Error(
+      `Backup IDs belong to different trips on this device: ${label} links to another trip. No data imported.`,
+    );
+  }
+  const cities = owners('cities');
+  const stops = owners('stops');
+  const expenses = owners('expenses');
+  const moments = owners('moments');
+  const photos = owners('photosMeta');
+  const check = (
+    map: Map<string, string>,
+    id: string | null | undefined,
+    trip: string,
+    label: string,
+  ) => {
+    if (id && map.has(id) && map.get(id) !== trip) invalid(label);
+  };
+  const booking = (ref: string | undefined, trip: string, label: string) => {
+    const target = bookingTarget(ref);
+    if (target) check(target.table === 'cities' ? cities : stops, target.id, trip, label);
+  };
+  for (const s of sets) {
+    for (const trip of s.trips) {
+      check(photos, trip.coverPhotoId, trip.id, 'trip cover');
+      for (const plan of [trip.outbound, trip.homeward]) {
+        booking(plan?.coveredBy, trip.id, 'transfer coverage');
+        booking(plan?.ticketBy, trip.id, 'ticket coverage');
+      }
+    }
+    for (const city of s.cities) {
+      for (const plan of [city.entry, city.exit]) {
+        booking(plan?.coveredBy, city.tripId, 'transfer coverage');
+        booking(plan?.ticketBy, city.tripId, 'ticket coverage');
+      }
+    }
+    for (const expense of s.expenses) {
+      booking(expense.need, expense.tripId, 'payment booking');
+      check(cities, expense.needLeg, expense.tripId, 'payment departure');
+    }
+    for (const row of [...s.stops, ...s.expenses, ...(s.moments ?? [])])
+      check(cities, row.cityId, row.tripId, row.id);
+    for (const m of s.moments ?? []) check(stops, m.stopId, m.tripId, `moment ${m.id}`);
+    for (const p of s.photosMeta) {
+      check(stops, p.stopId, p.tripId, `photo ${p.id}`);
+      check(expenses, p.expenseId, p.tripId, `photo ${p.id}`);
+      check(moments, p.momentId, p.tripId, `photo ${p.id}`);
+    }
+    for (const row of s.kv) {
+      const link = docLink(row);
+      if (link) {
+        check(photos, link.docId, link.tripId, `document ${link.docId}`);
+        if (link.kind === 'expense')
+          check(expenses, link.ref, link.tripId, `document ${link.docId}`);
+        else booking(link.ref, link.tripId, `document ${link.docId}`);
+      }
+    }
+  }
 }

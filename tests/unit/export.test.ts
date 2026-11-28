@@ -318,6 +318,91 @@ describe('blankFieldPatch', () => {
     expect(blankFieldPatch({ journalText: 'here' }, { journalText: '' })).toEqual({});
     expect(blankFieldPatch({ journalText: '' }, { journalText: '' })).toEqual({});
   });
+
+  // Fields that only mean something together fill together, or not at all.
+  it('fills a coupled group only where all of it is blank, and then whole', () => {
+    // A manual EUR payment gains no zloty rate, and no zloty rate line in its notes.
+    const euros = {
+      id: 'e1',
+      currency: 'EUR',
+      amountLocal: 20,
+      amountGBP: 17,
+      gbpManual: true,
+      fxRate: null as number | null,
+      fxDate: undefined as string | undefined,
+      date: '2027-01-10',
+      notes: '',
+      paymentMethod: '',
+    };
+    const zloty = {
+      ...euros,
+      currency: 'PLN',
+      amountLocal: 85,
+      amountGBP: 17,
+      gbpManual: false,
+      fxRate: 0.2,
+      fxDate: '2027-01-09',
+      notes: 'Milk bar · FX: 1 PLN = £0.2',
+      paymentMethod: 'Card Payment',
+    };
+    expect(blankFieldPatch(euros, zloty, 'expenses')).toEqual({
+      notes: 'Milk bar',
+      paymentMethod: 'Card Payment',
+    });
+    expect(
+      blankFieldPatch({ ...euros, notes: '' }, { ...zloty, notes: 'FX: 1 PLN = £0.2' }, 'expenses'),
+    ).toEqual({ paymentMethod: 'Card Payment' });
+    // Half a pin here: the backup's other half would make a place neither had.
+    const stop = {
+      id: 's1',
+      lat: 51.5 as number | undefined,
+      lng: undefined as number | undefined,
+    };
+    expect(blankFieldPatch(stop, { ...stop, lat: 45.4, lng: 11.9 }, 'stops')).toEqual({});
+    expect(
+      blankFieldPatch({ ...stop, lat: undefined }, { ...stop, lat: 45.4, lng: 11.9 }, 'stops'),
+    ).toEqual({ lat: 45.4, lng: 11.9 });
+    // A visit and its time; a cover and the photo it names.
+    expect(
+      blankFieldPatch(
+        { id: 's1', visited: false, visitedAt: undefined as number | undefined },
+        { id: 's1', visited: true, visitedAt: 5 },
+        'stops',
+      ),
+    ).toEqual({});
+    expect(
+      blankFieldPatch(
+        { id: 't1', coverMode: 'auto', coverPhotoId: undefined as string | undefined },
+        { id: 't1', coverMode: 'photo', coverPhotoId: 'p1' },
+        'trips',
+      ),
+    ).toEqual({});
+  });
+
+  it('fills a leg’s times only where the result is the backup’s own leg', () => {
+    const here = {
+      id: 'c1',
+      tz: 'Europe/Rome',
+      arrival: '2027-03-12T17:00' as string | undefined,
+      departure: undefined as string | undefined,
+    };
+    const backup = { ...here, arrival: '2027-03-12T08:00', departure: '2027-03-12T10:00' };
+    // 17:00 here beside the backup's 10:00 would leave before it arrives.
+    expect(blankFieldPatch(here, backup, 'cities')).toEqual({});
+    // The same arrival here: the backup's departure completes the backup's leg.
+    expect(blankFieldPatch({ ...here, arrival: '2027-03-12T08:00' }, backup, 'cities')).toEqual({
+      departure: '2027-03-12T10:00',
+    });
+    // Nothing here, or another zone here: whole, or not at all.
+    expect(blankFieldPatch({ id: 'c1' }, backup, 'cities')).toEqual({
+      tz: 'Europe/Rome',
+      arrival: '2027-03-12T08:00',
+      departure: '2027-03-12T10:00',
+    });
+    expect(
+      blankFieldPatch({ ...here, arrival: undefined, tz: 'Europe/London' }, backup, 'cities'),
+    ).toEqual({});
+  });
 });
 
 describe('descendsFrom', () => {

@@ -201,6 +201,8 @@ test('booking currency clears the pound quote and uses the chosen payment date',
       .modify({
         need: 'flight:outbound',
         quote: { amountGBP: 80, note: '£40 each × 2, as quoted' },
+        // A rate date left over from before: it must not stay beside a new rate.
+        fxDate: '2020-01-01',
       });
     return id;
   });
@@ -227,7 +229,25 @@ test('booking currency clears the pound quote and uses the chosen payment date',
     amountGBP: 85,
     currency: 'EUR',
     date: '2026-10-01',
+    fxRate: 0.85,
+    // The day the rate is for, as the rate service gave it: never the old one.
+    fxDate: '2026-11-04',
   });
+  // Saved again with only a reference changed: the recorded rate and its date stay together.
+  await page.getByText('1 already sorted').click();
+  await page.locator('.need', { hasText: 'Ticket out' }).getByRole('button').first().click();
+  await page.getByLabel('Booking reference').fill('ABC123');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  const again = await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    return db.expenses
+      .where('tripId')
+      .equals(id)
+      .filter((e) => e.need === 'flight:outbound')
+      .first();
+  }, id);
+  expect(again).toMatchObject({ amountGBP: 85, fxRate: 0.85, fxDate: '2026-11-04' });
 });
 
 test('unsupported-currency Expenses require a visible GBP amount and retain the saved money', async ({
@@ -353,10 +373,11 @@ test('changed Finder accommodation and airports recalculate costs, while unknown
     const edited = (await db.opportunities.get(id))!.options[0];
     const facts = { ukTransfer: {}, destTransfer: {}, hotelNight: null, partySize: 2 };
     const price = priceOption(edited, facts, 'Faro');
-    const undecided = { ...edited, paidNights: undefined, overnight: undefined };
+    await putOption(id, { ...edited, paidNights: undefined, overnight: undefined });
+    const current = (await db.opportunities.get(id))!;
     let refused = false;
     try {
-      await chooseOption((await db.opportunities.get(id))!, undecided);
+      await chooseOption(current, current.options[0]);
     } catch {
       refused = true;
     }
@@ -400,11 +421,22 @@ test('editing an option that names its hotel night keeps the night and the cost'
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   const saved = await page.evaluate(async (id) => {
     const { db } = await import('/src/lib/db.ts');
-    const { accommodationUndecided } = await import('/src/lib/options.ts');
+    const { priceOption, accommodationUndecided } = await import('/src/lib/options.ts');
     const o = (await db.opportunities.get(id))!.options[0];
-    return { overnight: o.overnight, nights: o.paidNights, undecided: accommodationUndecided(o) };
+    const cost = priceOption(o, {
+      partySize: 2,
+      ukTransfer: {},
+      destTransfer: {},
+      hotelNight: null,
+    }).adjustments.find((a) => a.label === '1 hotel night');
+    return {
+      overnight: o.overnight,
+      nights: o.paidNights,
+      undecided: accommodationUndecided(o),
+      hotel: cost?.deltaPP,
+    };
   }, oppId);
-  expect(saved).toEqual({ overnight: 'Hotel ×1', nights: 1, undecided: false });
+  expect(saved).toEqual({ overnight: 'Hotel ×1', nights: undefined, undecided: false, hotel: 30 });
 });
 
 test('an option with no cost is never labelled the best one', async ({ page }) => {
@@ -451,36 +483,45 @@ test('an option with no cost is never labelled the best one', async ({ page }) =
 test('choosing a trip rolls back all new rows when a leg cannot be written', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { db } = await import('/src/lib/db.ts');
-    const { createOpportunity, chooseOption } = await import('/src/lib/opportunities.ts');
+    const { createOpportunity, chooseOption, putOption } =
+      await import('/src/lib/opportunities.ts');
     const id = await createOpportunity('Faro', 'Portugal');
+    await putOption(id, {
+      id: 'synthetic-option',
+      outDate: '2027-02-12',
+      backDate: '2027-02-12',
+      outRoute: ['LTN', 'FAO'],
+      backRoute: ['FAO', 'LTN'],
+      outFarePP: 20,
+      backFarePP: 30,
+      paidNights: 0,
+    });
+    const opp = (await db.opportunities.get(id))!;
     const fail = () => {
       throw new Error('Synthetic disk full');
     };
     db.cities.hook('creating', fail);
-    let refused = false;
+    let refusal = '';
     try {
-      await chooseOption((await db.opportunities.get(id))!, {
-        id: 'synthetic-option',
-        outDate: '2027-02-12',
-        backDate: '2027-02-12',
-        outRoute: ['LTN', 'FAO'],
-        backRoute: ['FAO', 'LTN'],
-        outFarePP: 20,
-        backFarePP: 30,
-      });
-    } catch {
-      refused = true;
+      await chooseOption(opp, opp.options[0]);
+    } catch (err) {
+      refusal = (err as Error).message;
     } finally {
       db.cities.hook('creating').unsubscribe(fail);
     }
     return {
-      refused,
+      refusal,
       trips: await db.trips.count(),
       expenses: await db.expenses.count(),
       opportunities: await db.opportunities.count(),
     };
   });
-  expect(result).toEqual({ refused: true, trips: 0, expenses: 0, opportunities: 1 });
+  expect(result).toEqual({
+    refusal: 'Synthetic disk full',
+    trips: 0,
+    expenses: 0,
+    opportunities: 1,
+  });
 });
 
 test('booking keeps concurrent trip edits and never consumes another need’s placeholder', async ({
@@ -719,4 +760,193 @@ test('a reclassified flight payment cannot reattach itself through its old descr
     };
   });
   expect(result).toEqual({ need: '', state: 'open' });
+});
+
+// ---- Starting small, and coming back to it ----
+
+test('a trip starts from a destination alone, and a second leg joins it later', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: /new trip/i }).click();
+  await page.getByLabel('Where to?').fill('Verona');
+  // Left without saving: what was typed is still there.
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('link', { name: /new trip/i }).click();
+  await expect(page.getByLabel('Where to?')).toHaveValue('Verona');
+  await page.getByRole('button', { name: 'Save and add the rest later' }).click();
+  await expect(page.getByRole('region', { name: 'What you know so far' })).toContainText(
+    'Verona · no dates yet',
+  );
+  const records = () =>
+    page.evaluate(async () => {
+      const { db } = await import('/src/lib/db.ts');
+      const [trip, ...more] = await db.trips.toArray();
+      const cities = await db.cities.toArray();
+      return {
+        more: more.length,
+        dates: [trip.startDate, trip.endDate, trip.returnFlightAt],
+        outbound: trip.outbound,
+        accommodation: trip.accommodation,
+        expenses: await db.expenses.count(),
+        cities: cities
+          .sort((a, b) => a.order - b.order)
+          .map((c) => [c.name, c.currency, c.arrival, c.departure, c.sleep]),
+      };
+    });
+  // Nothing was made up: no date, no currency, no booking, no money.
+  expect(await records()).toEqual({
+    more: 0,
+    dates: ['', '', ''],
+    outbound: undefined,
+    accommodation: false,
+    expenses: 0,
+    cities: [['Verona', '', undefined, undefined, 'none']],
+  });
+
+  // Leave, and come back by the card on Home — after a cold start.
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.goto('/');
+  const card = page.locator('.trip-card', { hasText: 'Verona' });
+  await expect(card).toContainText('No dates yet');
+  await card.click();
+  await page.getByRole('link', { name: 'Add a place, dates or a flight' }).click();
+  await expect(page.locator('.leg')).toHaveCount(1);
+  await expect(page.locator('.leg').first().getByLabel('City name')).toHaveValue('Verona');
+  await page.getByLabel('Add a city').fill('Tirana');
+  await page.getByRole('button', { name: 'Add city' }).click();
+  await expect(page.locator('.leg')).toHaveCount(2);
+  await expect(page.locator('.trip-summary-name')).toHaveText('Verona → Tirana');
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('region', { name: 'What you know so far' })).toContainText(
+    'Verona → Tirana',
+  );
+  expect((await records()).more).toBe(0);
+  expect((await records()).cities.map((c) => c.slice(0, 2))).toEqual([
+    ['Verona', ''],
+    ['Tirana', ''],
+  ]);
+  await page.goto('/');
+  await expect(page.locator('.trip-card')).toHaveCount(1);
+});
+
+test('a flight link is a starting point: kept as it is, read only where it speaks plainly, used only when confirmed', async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(r.url()));
+  await page.goto('/#/new');
+  const link = page.getByLabel('Or a flight you found (a link, optional)');
+  const save = page.getByRole('button', { name: 'Save and add the rest later' });
+  await expect(save).toBeDisabled();
+  await link.fill('javascript:alert(1)');
+  await expect(page.getByRole('alert')).toContainText('ordinary web address');
+  await expect(save).toBeDisabled();
+
+  // Says nothing in words: still enough to start from, offline included.
+  await page.context().setOffline(true);
+  await link.fill('https://www.google.com/travel/flights/booking?tfs=CBwQAhoeEgoyMDI3');
+  await expect(page.getByText("doesn't say its airports or date in words")).toBeVisible();
+  await save.click();
+  await expect(page.getByRole('link', { name: 'Open the flight link' })).toHaveAttribute(
+    'href',
+    'https://www.google.com/travel/flights/booking?tfs=CBwQAhoeEgoyMDI3',
+  );
+  await page.context().setOffline(false);
+  const trips = () =>
+    page.evaluate(async () => {
+      const { db } = await import('/src/lib/db.ts');
+      const trips = await db.trips.orderBy('order').toArray();
+      const cities = await db.cities.toArray();
+      return trips.map((t) => ({
+        outbound: t.outbound,
+        startDate: t.startDate,
+        cities: cities.filter((c) => c.tripId === t.id).map((c) => [c.name, c.entry]),
+      }));
+    });
+  expect((await trips())[0]).toEqual({
+    outbound: { link: 'https://www.google.com/travel/flights/booking?tfs=CBwQAhoeEgoyMDI3' },
+    startDate: '',
+    cities: [],
+  });
+
+  // Says it plainly: offered, and only taken when ticked.
+  const plain =
+    'https://www.google.com/travel/flights?q=Flights%20from%20STN%20to%20TNG%20on%202027-03-12%20one%20way';
+  for (const confirm of [false, true]) {
+    await page.goto('/');
+    await page.goto('/#/new');
+    await link.fill(plain);
+    const use = page.getByLabel('The link says STN → TNG on Fri 12 Mar. Use that.');
+    await expect(use).not.toBeChecked();
+    if (confirm) await use.check();
+    await save.click();
+    await expect(page.getByRole('region', { name: 'What you know so far' })).toBeVisible();
+  }
+  const [, unconfirmed, confirmed] = await trips();
+  expect(unconfirmed).toEqual({ outbound: { link: plain }, startDate: '', cities: [] });
+  // A day, and two airports. No time, so no departure is counted down to.
+  expect(confirmed).toEqual({
+    outbound: { link: plain, mode: 'flight', hub: 'STN', day: '2027-03-12' },
+    startDate: '2027-03-12',
+    cities: [['TNG', { hub: 'TNG' }]],
+  });
+  await expect(page.getByRole('region', { name: 'What you know so far' })).toContainText(
+    'TNG · from STN · Fri 12 Mar',
+  );
+  await expect(page.getByRole('region', { name: 'Next departure' })).toHaveCount(0);
+  expect(requests.filter((u) => u.includes('google.com'))).toEqual([]);
+
+  // Either direction, on the flight itself, with the rest filled in by hand.
+  await page.getByRole('link', { name: 'Add a place, dates or a flight' }).click();
+  await page.getByRole('button', { name: /The flight home/ }).click();
+  const editor = page.locator('dialog.modal[open]');
+  await editor.getByLabel('Link to the flight or ticket').fill('ftp://nope');
+  await expect(editor.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await editor.getByLabel('Link to the flight or ticket').fill('https://example.test/back');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect(editor).toHaveCount(0);
+  expect(
+    await page.evaluate(async () => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.cities.toArray())[0].exit?.link;
+    }),
+  ).toBe('https://example.test/back');
+
+  // A link for the flight home is read as the way back: never a trip out to London.
+  const home =
+    'https://www.google.com/travel/flights?q=Flights%20from%20VRN%20to%20STN%20on%202027-03-14';
+  await page.goto('/');
+  await page.goto('/#/new');
+  await page.getByLabel('Where to?').fill('Verona');
+  await link.fill(home);
+  await page
+    .getByLabel('The link says VRN → STN on Sun 14 Mar — the flight home. Use that.')
+    .check();
+  await save.click();
+  await expect(page.getByRole('region', { name: 'What you know so far' })).toBeVisible();
+  const back = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const t = (await db.trips.orderBy('order').toArray()).at(-1)!;
+    const legs = await db.cities.where('tripId').equals(t.id).toArray();
+    return {
+      outbound: t.outbound,
+      startDate: t.startDate,
+      endDate: t.endDate,
+      legs: legs.map((c) => ({ name: c.name, entry: c.entry, exit: c.exit })),
+    };
+  });
+  // The day home ends it; when it starts is not known yet.
+  expect(back).toEqual({
+    outbound: undefined,
+    startDate: '',
+    endDate: '2027-03-14',
+    legs: [
+      {
+        name: 'Verona',
+        entry: undefined,
+        exit: { link: home, mode: 'flight', hub: 'VRN', day: '2027-03-14' },
+      },
+    ],
+  });
 });

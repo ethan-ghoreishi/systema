@@ -9,17 +9,19 @@
   import { connectivity } from '../lib/connectivity.svelte';
   import { nasBackup, type PhotoFailure } from '../lib/nas.svelte';
   import { backoffMs } from '../lib/nas-diagnostics';
-  import { photoRef } from '../lib/photos';
+  import { OUTSTANDING_KEY, RECOVERY_COPY, photoRef } from '../lib/photos';
   import { tripDisplayName } from '../lib/trip-shape';
   import { liveQuery } from 'dexie';
   import {
     buildZipBackup,
     importBackup,
     importNote,
+    PartialRestoreError,
     readBackupFile,
     type Backup,
     type ImportResult,
   } from '../lib/export';
+  import type { PhotoMeta } from '../lib/sync';
   import { downloadBlob } from '../lib/download';
   import { todayIso } from '../lib/sheet';
 
@@ -97,7 +99,13 @@
     try {
       status = await task();
     } catch (err) {
-      status = `Failed: ${err instanceof Error ? err.message : String(err)}. Nothing was changed.`;
+      const why = `Failed: ${(err instanceof Error ? err.message : String(err)).replace(/\.$/, '')}.`;
+      // Say only what is known: a restore that stopped part-way kept what it
+      // had saved, and other tasks speak for themselves.
+      status =
+        err instanceof PartialRestoreError
+          ? `${why} It stopped part-way: ${describe(err.result, false)} Choose the same file again to finish.`
+          : why;
     } finally {
       busy = false;
       void refreshUnsynced();
@@ -107,6 +115,61 @@
   const syncNow = () => run('Syncing…', async () => (await nasBackup.sync()).message);
   const retryFailed = () =>
     run('Uploading the failed photos…', async () => (await nasBackup.retryFailed()).message);
+  const giveUp = (id: string) =>
+    confirm(
+      `Stop looking for ${photoRef(id)}? It is recorded as deleted on every device. Only a backup file that holds it can bring it back.`,
+    ) &&
+    run('Updating…', async () =>
+      (await nasBackup.giveUpPhoto(id)) === 'held'
+        ? `A local copy of ${photoRef(id)} is held, so it is kept.`
+        : `${photoRef(id)} is no longer looked for.`,
+    );
+
+  // Originals something lists and this device doesn't hold: what a restore or
+  // a sync left to come (kept until they arrive or are given up), with what
+  // the NAS said of each where it was asked.
+  const outstandingQ = liveQuery(async () =>
+    Object.values(((await db.kv.get(OUTSTANDING_KEY))?.value ?? {}) as Record<string, PhotoMeta>),
+  );
+  const recoveredCopies = liveQuery(() =>
+    db.kv.where('key').startsWith(RECOVERY_COPY).primaryKeys(),
+  );
+  const heldPhotos = liveQuery(() => db.photos.toCollection().primaryKeys());
+  const notHere = $derived.by(() => {
+    const held = new Set($heldPhotos ?? []);
+    const queued = new Set(($outstandingQ ?? []).map((m) => m.id));
+    const said = nasBackup.missing?.items ?? [];
+    const waiting = ($outstandingQ ?? []).filter((m) => !said.some((x) => x.id === m.id));
+    return [
+      ...said.map((m) => ({
+        id: m.id,
+        tripId: m.tripId,
+        held: held.has(m.id),
+        localRecovery: held.has(m.id) && queued.has(m.id),
+        canGiveUp: !m.unchecked && !held.has(m.id),
+        why: m.unchecked
+          ? 'The NAS could not confirm this file. Check again later.'
+          : m.damaged
+            ? "The NAS has a file for it, but not the original's bytes."
+            : 'The NAS has no file for it.',
+      })),
+      ...waiting.map((m) => ({
+        id: m.id,
+        tripId: m.tripId,
+        held: held.has(m.id),
+        localRecovery: held.has(m.id),
+        canGiveUp: !held.has(m.id),
+        why: held.has(m.id)
+          ? 'The local copy is kept. A verified original is still needed.'
+          : nasBackup.configured
+            ? 'Not on this device yet; every sync looks for it.'
+            : 'Not on this device: a backup file that holds it can bring it back.',
+      })),
+    ];
+  });
+  const missingHere = $derived(notHere.filter((m) => !m.held).length);
+  const heldForRecovery = $derived(notHere.filter((m) => m.localRecovery).length);
+  const nasToCheck = $derived(notHere.length - missingHere - heldForRecovery);
   const testConnection = () =>
     run('Testing the connection…', async () => {
       const r = await nasBackup.testConnection();
@@ -124,6 +187,8 @@
     if (!a) return { tone: 'calm', text: 'Not synced from this device yet.' };
     if (!a.ok) {
       const where = when(a.at);
+      if (a.unconfirmed || a.kind === 'stale' || a.accepted || a.savedHere)
+        return { tone: 'warn', text: `${a.message.replace(/\.?$/, '.')} (${where})` };
       if (a.kind === 'offline' || a.kind === 'unreachable')
         return {
           tone: 'calm',
@@ -134,10 +199,19 @@
         text: `Last sync failed (${where}): ${nasBackup.lastError || a.message}`,
       };
     }
-    if (n || a.partial)
+    if (n || a.partial || notHere.length)
       return {
         tone: 'warn',
-        text: `Partly backed up: data saved ${when(nasBackup.lastSyncAt)}; ${n} photo${n === 1 ? '' : 's'} from this device not on the NAS.`,
+        text: `Partly backed up: data saved ${when(nasBackup.lastSyncAt)}${[
+          n ? `; ${n} photo${n === 1 ? '' : 's'} from this device not on the NAS` : '',
+          missingHere
+            ? `; ${missingHere} original${missingHere === 1 ? '' : 's'} listed but not on this device`
+            : '',
+          heldForRecovery
+            ? `; ${heldForRecovery} held original${heldForRecovery === 1 ? '' : 's'} awaiting recovery`
+            : '',
+          nasToCheck ? `; ${nasToCheck} NAS file${nasToCheck === 1 ? '' : 's'} to check` : '',
+        ].join('')}.`,
       };
     return { tone: 'ok', text: `Backed up ${when(a.at)}.` };
   });
@@ -165,10 +239,32 @@
     );
   const downloadFull = () =>
     run('Preparing backup…', async () => {
-      const blob = await buildZipBackup((d, t) => (status = `Preparing backup… ${d}/${t} files`));
+      const damaged: PhotoMeta[] = [];
+      const absent: PhotoMeta[] = [];
+      let unverified = 0;
+      const blob = await buildZipBackup(
+        (d, t) => (status = `Preparing backup… ${d}/${t} files`),
+        (m) => damaged.push(m),
+        (m) => absent.push(m),
+        () => unverified++,
+      );
       downloadBlob(`systema-backup-${todayIso()}.zip`, blob);
-      await nasBackup.recordFileBackup();
-      return `Backup ready (${(blob.size / 1e6).toFixed(1)} MB). Save it in Files, somewhere off this device.`;
+      await nasBackup.recordFileBackup(damaged.length + absent.length);
+      const named = (ms: PhotoMeta[]) =>
+        ms.map((m) => `${photoRef(m.id)} (${tripName(m.tripId)})`).join(', ');
+      return `${
+        damaged.length || absent.length
+          ? `Backup ready, without every original (${(blob.size / 1e6).toFixed(1)} MB).`
+          : `Backup ready (${(blob.size / 1e6).toFixed(1)} MB).`
+      } Save it in Files, somewhere off this device.${unverified ? ` ${unverified} original(s) could not be verified against a digest.` : ''}${
+        damaged.length
+          ? ` ${damaged.length} photo(s) on this device no longer match what was saved, and were left out: ${named(damaged)}. A copy on the NAS or another device may still be good.`
+          : ''
+      }${
+        absent.length
+          ? ` ${absent.length} original(s) it lists are not on this device, so it holds only their records: ${named(absent)}.`
+          : ''
+      }`;
     });
 
   // ---- Restore from a file: check it, show what it would add, then confirm ----
@@ -180,11 +276,21 @@
   // a backup holding only that kind would read as "already on this device"
   // and write nothing.
   const changes = (r: ImportResult) =>
-    r.trips + r.cities + r.stops + r.expenses + r.moments + r.opportunities + r.photos + r.filled;
+    r.trips +
+    r.cities +
+    r.stops +
+    r.expenses +
+    r.moments +
+    r.opportunities +
+    r.photos +
+    r.links +
+    r.strongerIdentities +
+    r.decisions +
+    r.filled;
   const describe = (r: ImportResult, preview: boolean) =>
     changes(r) === 0
-      ? `Everything in this backup is already on this device.${importNote(r)}`
-      : `${preview ? 'This backup would add' : 'Added'} ${r.trips} trip(s), ${r.cities ? `${r.cities} leg(s), ` : ''}${r.stops} stop(s), ${r.expenses} expense(s), ${r.moments ? `${r.moments} moment(s), ` : ''}${r.opportunities ? `${r.opportunities} destination(s) considered, ` : ''}${r.photos} photo(s).${importNote(r)}`;
+      ? `No new records ${preview ? 'to add' : 'added'}.${importNote(r)}`
+      : `${preview ? 'This backup would add' : 'Added'} ${r.trips} trip(s), ${r.cities ? `${r.cities} leg(s), ` : ''}${r.stops} stop(s), ${r.expenses} expense(s), ${r.moments ? `${r.moments} moment(s), ` : ''}${r.opportunities ? `${r.opportunities} destination(s) considered, ` : ''}${r.photos} photo(s)${r.links ? `, ${r.links} document link(s)` : ''}.${importNote(r)}`;
 
   function inspect(file: Blob): Promise<void> {
     pending = null;
@@ -194,27 +300,37 @@
         (d, t) => (status = `Checking the backup… ${d}/${t}`),
       );
       const preview = await importBackup(read.backup, read.files, { dryRun: true, fillEmpty });
-      if (changes(preview)) pending = read;
-      return `Backup checked: intact. ${describe(preview, true)}`;
+      // A NAS snapshot can hold nothing new but the originals it lists: those
+      // are worth restoring too, from the NAS.
+      const wanted = preview.outstanding;
+      if (changes(preview) || wanted.length) pending = read;
+      return `Backup checked: ${preview.damagedPhotos ? 'the records are intact, some photo files are not' : preview.unverifiedPhotos || preview.missingPhotos || wanted.length ? 'records checked' : 'intact'}. ${describe(preview, true)}${wanted.length ? ` ${wanted.length} photo(s) it lists are not on this device and not in it whole: they stay listed, and can be fetched from the NAS.` : ''}`;
     });
   }
 
   const confirmImport = () =>
     run('Restoring…', async () => {
       const { backup, files } = pending!;
-      const had = new Set(await db.trips.toCollection().primaryKeys());
       const r = await importBackup(backup, files, { fillEmpty });
       pending = null;
-      // An older NAS snapshot carries photo metadata only: fetch the photos of
-      // the trips it brought back from the NAS, where their files still are.
-      const restored = new Set(backup.trips.map((t) => t.id).filter((id) => !had.has(id)));
-      const metas = (backup.photosMeta ?? []).filter(
-        (m) => restored.has(m.tripId) && !files.has(m.id),
-      );
+      // What the restore could not store itself — a NAS snapshot carries
+      // photo records without their files — it has already remembered: fetch
+      // those now where the NAS is in reach. A trip just restored gets all of
+      // its photos back; on one already here, a photo deleted on purpose
+      // stays deleted.
+      const metas = r.outstanding;
       if (metas.length && !(nasBackup.configured && navigator.onLine))
-        return `${describe(r, false)} ${metas.length} photo(s) live only on the NAS: restore this file again when connected to it.`;
-      const got = metas.length ? await nasBackup.restorePhotos(metas) : { fetched: 0, missing: [] };
-      return `${describe(r, false)}${got.fetched ? ` ${got.fetched} photo(s) fetched from the NAS.` : ''}${got.missing.length ? ` ${got.missing.length} photo(s) this backup lists are not on the NAS — listed under Backup.` : ''}`;
+        return `${describe(r, false)} ${metas.length} photo(s) it lists are not on this device: they are remembered, and ${nasBackup.configured ? 'come down on the next sync with the NAS' : 'a backup file that holds them can still bring them back'}.`;
+      // The records are in by now, whatever happens to the files.
+      const got = metas.length
+        ? await nasBackup.restorePhotos(metas)
+        : { fetched: 0, unproven: 0, missing: [] };
+      const missing =
+        nasBackup.missing?.items.filter((item) => got.missing.some((m) => m.id === item.id)) ?? [];
+      const damaged = missing.filter((m) => m.damaged).length;
+      const unchecked = missing.filter((m) => m.unchecked).length;
+      const absent = missing.length - damaged - unchecked;
+      return `${describe(r, false)}${got.fetched ? ` ${got.fetched} photo(s) fetched from the NAS.` : ''}${got.unproven ? ` ${got.unproven} photo(s) fetched from the NAS without a verified digest.` : ''}${absent ? ` ${absent} photo(s) this backup lists are absent from the NAS.` : ''}${damaged ? ` ${damaged} photo(s) on the NAS do not match the recorded originals.` : ''}${unchecked ? ` ${unchecked} photo(s) could not be verified and are still awaiting recovery.` : ''}${got.stopped ? ` Fetching its photos from the NAS stopped (${got.stopped}). What arrived is kept; the rest are remembered, and come down on the next sync.` : ''}`;
     });
 
   async function onImportFile(e: Event): Promise<void> {
@@ -285,30 +401,76 @@
             {/each}
           </details>
         {/if}
-        {#if nasBackup.missing?.items.length}
-          <details class="backup-list">
-            <summary>
-              {nasBackup.missing.items.length} photo{nasBackup.missing.items.length > 1 ? 's' : ''}
-              listed in the NAS copy but not on the NAS
-            </summary>
-            <p class="hint">
-              Found {when(nasBackup.missing.at)}. They're not on this device either: open systema on
-              the device that took them and sync, or restore them from a backup file.
-            </p>
-            {#each nasBackup.missing.items as m (m.id)}
-              <span class="hint">{photoRef(m.id)} · {tripName(m.tripId)}</span>
-            {/each}
-          </details>
-        {/if}
       {:else}
         <p class="hint">
           NAS sync isn't set up on this device — download a backup file regularly, or set it up
           below.
         </p>
       {/if}
+      {#if $recoveredCopies?.length}
+        <details>
+          <summary>Previous copies kept after photo recovery</summary>
+          {#each $recoveredCopies as key (key)}
+            <button
+              class="btn btn--ghost btn--sm"
+              onclick={async () => {
+                const saved = await db.kv.get(key);
+                if (saved?.value instanceof Blob)
+                  downloadBlob(
+                    `previous-${photoRef(key.slice(RECOVERY_COPY.length).split(':')[0])}.bin`,
+                    saved.value,
+                  );
+              }}
+              >Save previous copy of {photoRef(
+                key.slice(RECOVERY_COPY.length).split(':')[0],
+              )}</button
+            >
+          {/each}
+        </details>
+      {/if}
+      {#if notHere.length}
+        <details class="backup-list">
+          <summary>
+            {#if missingHere}
+              {missingHere} photo{missingHere === 1 ? '' : 's'} listed but not here yet
+            {/if}
+            {#if heldForRecovery}
+              {missingHere ? ' · ' : ''}{heldForRecovery}
+              held original{heldForRecovery === 1 ? '' : 's'} awaiting recovery
+            {/if}
+            {#if nasToCheck}
+              {missingHere || heldForRecovery ? ' · ' : ''}{nasToCheck}
+              NAS file{nasToCheck === 1 ? '' : 's'} to check
+            {/if}
+          </summary>
+          <p class="hint">
+            {nasBackup.missing ? `Last looked for ${when(nasBackup.missing.at)}. ` : ''}They stay
+            listed until recovered or deliberately given up. If you still have the device that took
+            them, check it. A backup file with the originals can also bring them back.
+          </p>
+          {#each notHere as m (m.id)}
+            <div class="backup-item">
+              <span class="backup-item-head">{photoRef(m.id)} · {tripName(m.tripId)}</span>
+              <span class="hint">{m.why}</span>
+              {#if m.canGiveUp}
+                <button
+                  class="btn btn--ghost btn--sm"
+                  disabled={busy || nasBackup.running}
+                  onclick={() => giveUp(m.id)}>Stop looking for {photoRef(m.id)}</button
+                >
+              {/if}
+            </div>
+          {/each}
+        </details>
+      {/if}
       <div class="status-row">
         <span class="status-key">Last backup file</span>
-        <span class="status-val">{when(nasBackup.lastFileBackupAt)}</span>
+        <span class="status-val"
+          >{when(nasBackup.lastFileBackupAt)}{nasBackup.lastFileBackupAt &&
+          nasBackup.fileBackupLeftOut
+            ? ` · ${nasBackup.fileBackupLeftOut} original${nasBackup.fileBackupLeftOut === 1 ? '' : 's'} not in it`
+            : ''}</span
+        >
       </div>
       <div class="cluster cluster--wrap">
         {#if nasBackup.configured}

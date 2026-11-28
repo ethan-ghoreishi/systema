@@ -1,4 +1,5 @@
-import { test, expect } from './fixtures';
+import { readFileSync } from 'node:fs';
+import { test, expect, seedWalkthrough } from './fixtures';
 import type { Page } from '@playwright/test';
 import { FakeNas, device, sync } from './nas-fake';
 
@@ -928,4 +929,1225 @@ test('decimal commas record the actual payment; invalid amounts cannot silently 
   await page.getByRole('link', { name: 'Expenses', exact: true }).click();
   await page.locator('.expense-row:not(.expense-row--skeleton)').click();
   await expect(page.getByText('£12.5', { exact: true })).toBeVisible();
+});
+
+// ---- Three tickets, one original each, and what they are for ----
+
+const ticketPdf = {
+  name: 'ZZ middle ticket.pdf',
+  mimeType: 'application/pdf',
+  buffer: readFileSync('tests/fixtures/reliability/sample-ticket.pdf'),
+};
+const screenshot = {
+  name: 'IMG_0042.PNG',
+  mimeType: 'image/png',
+  buffer: readFileSync('tests/fixtures/reliability/sample.png'),
+};
+const stored = (page: Page) =>
+  page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const docs = (await db.photos.toArray()).filter((p) => p.kind === 'receipt');
+    const links = await db.kv.where('key').startsWith('doc-link:').toArray();
+    const name = (id: string) => docs.find((d) => d.id === id)?.name;
+    return {
+      docs: docs.map((d) => d.name).sort(),
+      links: links
+        .map((l) => l.value as { docId: string; kind: string; ref: string; off?: boolean })
+        .filter((l) => !l.off)
+        .map((l) => `${name(l.docId)} → ${l.kind === 'need' ? l.ref : 'payment'}`)
+        .sort(),
+    };
+  });
+
+test('a document saved before it is placed opens from the trip, the booking and the expense, stored once', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2027-03-01T12:00:00Z'));
+  await page.goto('/');
+  const t = await seedWalkthrough(page);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  const docs = page.getByRole('region', { name: 'Tickets and documents' });
+  await docs
+    .locator('input[type="file"]')
+    .setInputFiles([
+      ticketPdf,
+      screenshot,
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a ticket') },
+    ]);
+  await expect(docs.getByRole('status')).toHaveText('2 saved with the trip.');
+  await expect(docs.getByRole('alert')).toContainText('notes.txt is not a picture or a PDF');
+  await expect(docs.getByText('Not matched yet')).toHaveCount(2);
+  await capture(page, 'documents-unmatched');
+
+  // Book the middle flight and pay for it: one payment.
+  const middle = need(page, 'Ticket Verona → Tirana');
+  await expect(middle).toContainText('VRN ZZ 202');
+  await middle.getByRole('button', { name: /Book it/ }).click();
+  const sheet = page.locator('dialog.modal[open]');
+  await sheet.getByLabel('What it cost, for everyone').fill('41.50');
+  await sheet.getByLabel('Booking reference').fill('SAMPLE-MID-7');
+  await save(page);
+  await expect(page.getByText(/£41.50 is in Expenses/)).toBeVisible();
+
+  // Matched later, twice, without picking the file again.
+  await docs.getByRole('button', { name: 'Match ZZ middle ticket.pdf' }).click();
+  const what = docs.getByLabel('What it is for');
+  await what.selectOption({ label: 'Ticket Verona → Tirana' });
+  await expect(docs.getByRole('status')).toHaveText('Matched to Ticket Verona → Tirana.');
+  await what.selectOption({ label: 'Flight — Verona to Tirana, £41.50' });
+  await expect(docs.locator('.doc', { hasText: 'ZZ middle ticket.pdf' })).toContainText(
+    'For Ticket Verona → Tirana · Flight — Verona to Tirana, £41.50',
+  );
+  expect(await stored(page)).toEqual({
+    docs: ['IMG_0042.PNG', 'ZZ middle ticket.pdf'],
+    links: [
+      'ZZ middle ticket.pdf → need'.replace('need', `flight:${t.verona}`),
+      'ZZ middle ticket.pdf → payment',
+    ],
+  });
+
+  // From the line on Before you go.
+  await page.reload();
+  await sorted(page);
+  await page
+    .getByRole('button', { name: 'Open ZZ middle ticket.pdf for Ticket Verona → Tirana' })
+    .click();
+  const viewer = page.getByRole('dialog', { name: 'Document' });
+  await expect(viewer).toContainText('ZZ middle ticket.pdf');
+  const href = await viewer.getByRole('link', { name: 'Open the PDF' }).getAttribute('href');
+  expect(
+    await page.evaluate(
+      async (u) => Array.from(new Uint8Array(await (await fetch(u!)).arrayBuffer())),
+      href,
+    ),
+  ).toEqual(Array.from(ticketPdf.buffer));
+  // Escape closes it, and the focus is back on what opened it.
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Open ZZ middle ticket.pdf for Ticket Verona → Tirana' }),
+  ).toBeFocused();
+
+  // From the booking's own sheet, and the screenshot added to it from there.
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Edit' }).click();
+  await expect(sheet.getByRole('button', { name: 'Open ZZ middle ticket.pdf' })).toBeVisible();
+  await sheet.getByLabel('Use one already saved').selectOption({ label: 'IMG_0042.PNG' });
+  await expect(sheet.getByRole('button', { name: 'Open IMG_0042.PNG' })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Open IMG_0042.PNG' }).click();
+  await expect(page.getByRole('dialog', { name: 'Photograph' }).locator('img')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Photograph' })).toHaveCount(0);
+  await expect(sheet.getByRole('heading', { name: 'Ticket Verona → Tirana' })).toBeVisible();
+  // Added there, it is saved with the booking.
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+
+  // From the reopened expense; taken off there, it stays with the booking.
+  await page.goto(`/#/trip/${t.trip}/expenses`);
+  await page.locator('.expense-row', { hasText: 'Verona to Tirana' }).click();
+  await sheet.getByRole('button', { name: 'Open ZZ middle ticket.pdf' }).click();
+  await expect(viewer.getByRole('link', { name: 'Open the PDF' })).toBeVisible();
+  await viewer.getByRole('button', { name: 'Close document' }).click();
+  await sheet.getByRole('button', { name: 'Take off ZZ middle ticket.pdf' }).click();
+  await sheet.getByRole('button', { name: 'Cancel' }).click(); // dropped with the edit
+  expect((await stored(page)).links).toContain('ZZ middle ticket.pdf → payment');
+  await page.locator('.expense-row', { hasText: 'Verona to Tirana' }).click();
+  await sheet.getByRole('button', { name: 'Take off ZZ middle ticket.pdf' }).click();
+  await sheet.getByLabel('Use one already saved').selectOption({ label: 'IMG_0042.PNG' });
+  await sheet.locator('input[type="file"]').setInputFiles({ ...screenshot, name: 'till.png' });
+  await expect(sheet.getByText('Saved with this expense')).toBeVisible();
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  expect(await stored(page)).toEqual({
+    docs: ['IMG_0042.PNG', 'ZZ middle ticket.pdf', 'till.png'],
+    links: [
+      `IMG_0042.PNG → flight:${t.verona}`,
+      'IMG_0042.PNG → payment',
+      `ZZ middle ticket.pdf → flight:${t.verona}`,
+      'till.png → payment',
+    ],
+  });
+
+  // Deleting the payment leaves every original, and reopens nothing booked.
+  page.on('dialog', (d) => d.accept());
+  await page.locator('.expense-row', { hasText: 'Verona to Tirana' }).click();
+  await sheet.getByRole('button', { name: 'Delete expense' }).click();
+  await expect(sheet).toHaveCount(0);
+  expect((await stored(page)).docs).toEqual(['IMG_0042.PNG', 'ZZ middle ticket.pdf', 'till.png']);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await sorted(page);
+  await expect(need(page, 'Ticket Verona → Tirana').first()).toContainText('Booking SAMPLE-MID-7');
+
+  // The original goes only when it is itself deleted, and from everywhere.
+  await docs.getByRole('button', { name: 'Match ZZ middle ticket.pdf' }).click();
+  await docs.getByRole('button', { name: 'Delete document' }).click();
+  await expect(docs.getByRole('status')).toHaveText('Document deleted.');
+  expect((await stored(page)).docs).toEqual(['IMG_0042.PNG', 'till.png']);
+
+  // None of it is in anything shown or shared as the trip's own pictures.
+  await page.goto(`/#/trip/${t.trip}/export`);
+  await page.locator('summary', { hasText: 'Photo list (2' }).click(); // the two journal photos
+  await page.locator('summary', { hasText: 'Preview trip pack' }).click();
+  await expect(page.locator('.pack-preview')).not.toContainText(/IMG_0042|till\.png|middle ticket/);
+});
+
+test('a failed save of documents keeps what was saved and offers the rest again', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const t = await seedWalkthrough(page);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    let n = 0;
+    const real = db.photos.bulkAdd.bind(db.photos);
+    (db.photos as any).bulkAdd = (...a: any[]) => {
+      n += 1;
+      if (n === 2) throw new Error('Synthetic quota exceeded');
+      return (real as any)(...a);
+    };
+  });
+  const docs = page.getByRole('region', { name: 'Tickets and documents' });
+  await docs.locator('input[type="file"]').setInputFiles([ticketPdf, screenshot]);
+  await expect(docs.getByRole('alert')).toContainText('Not saved: Synthetic quota exceeded');
+  expect((await stored(page)).docs).toEqual(['ZZ middle ticket.pdf']);
+  await docs.getByRole('button', { name: 'Try the rest again (1)' }).click();
+  await expect(docs.getByRole('status')).toHaveText('1 saved with the trip.');
+  expect((await stored(page)).docs).toEqual(['IMG_0042.PNG', 'ZZ middle ticket.pdf']);
+});
+
+test('London → Verona → Tirana → London: three tickets, when to leave and land, and a connection that is not one', async ({
+  makeContext,
+}) => {
+  // A UK phone: a device on another zone rightly adds "(UK time)" to the card.
+  const context = await makeContext({ timezoneId: 'Europe/London' });
+  const page = context.pages()[0] ?? (await context.newPage());
+  await page.clock.setFixedTime(new Date('2027-03-11T12:00:00Z'));
+  await page.goto('/');
+  const t = await seedWalkthrough(page);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+
+  // Three tickets, and the times at each end of the trip.
+  const labels = page.locator('.before > .need .need-label');
+  await expect(labels.filter({ hasText: 'Ticket' })).toHaveText([
+    'Ticket out',
+    'Ticket Verona → Tirana',
+    'Ticket home',
+  ]);
+  const card = page.getByRole('region', { name: 'Next departure' });
+  await expect(card).toContainText('Leave for STN by Fri 12 Mar, 02:13.');
+  await expect(card).toContainText('It takes 34 min to reach');
+  await expect(card).toContainText('lands Verona Fri 12 Mar, 09:35');
+  await expect(card).toContainText('Flight home lands Mon 15 Mar, 00:35 at STN · home at 02:20.');
+  await capture(page, 'three-tickets');
+  await page.goto('/');
+  await expect(page.locator('.trip-card', { hasText: 'ZZ Verona' })).toContainText(
+    'Leave for STN by Fri 12 Mar, 02:13',
+  );
+  await page.goto(`/#/trip/${t.trip}/plan`);
+
+  // The calendar has the same two times.
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    card.getByRole('button', { name: 'Calendar reminders' }).click(),
+  ]);
+  const ics = Buffer.concat(await (await file.createReadStream()).toArray())
+    .toString()
+    .replace(/\r\n /g, '');
+  expect(ics).toContain('DTSTART:20270312T012800Z\r\nDTEND:20270312T021300Z'); // get ready
+  expect(ics).toContain('DTSTART:20270312T021300Z\r\nDTEND:20270312T042000Z'); // leave, until STN
+  expect(ics).toContain('the 03:02 Coach to STN\\, 34 min to reach it');
+
+  // The editor says the sum, and clearing the approach says it is not set.
+  await card.getByRole('button', { name: 'Adjust Home → Verona' }).click();
+  const sheet = page.locator('dialog.modal[open]');
+  await expect(sheet.getByRole('status')).toContainText(
+    'Leave by 02:13 — the 03:02 coach, 34 min to reach it, 15 min spare. Past 02:28 the spare is gone.',
+  );
+  await sheet.getByLabel('How long it takes to reach it (min)').fill('');
+  await expect(sheet.getByRole('status')).toContainText(
+    'Leave by 02:47 — the 03:02 coach, time to reach it not set, 15 min spare.',
+  );
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+
+  // The phases, as the clock reaches them.
+  for (const [at, stage, words] of [
+    ['2027-03-12T01:40:00Z', 'Prepare', 'Start getting ready'],
+    ['2027-03-12T02:05:00Z', 'Leave by', 'by 02:13'],
+    ['2027-03-12T02:20:00Z', 'Time to go', 'go by 02:28'],
+    ['2027-03-12T02:40:00Z', 'Plan B', 'no longer reach the 03:02'],
+    ['2027-03-12T07:00:00Z', 'Later', 'Leave for VRN'],
+  ]) {
+    await page.clock.setFixedTime(new Date(at));
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(card.locator('.depart-stage')).toHaveText(stage);
+    await expect(card).toContainText(words);
+  }
+  await page.clock.setFixedTime(new Date('2027-03-11T12:00:00Z'));
+  await page.reload();
+
+  // The middle flight is said to be on the ticket out: nothing to buy for it,
+  // and not sorted until that ticket is.
+  await need(page, 'Ticket Verona → Tirana').getByRole('button').click();
+  await sheet.getByLabel('This journey is on').selectOption({ label: 'The ticket out' });
+  await expect(sheet.getByLabel('What it cost, for everyone')).toHaveCount(0);
+  await expect(sheet.getByLabel('Booking reference')).toHaveCount(0);
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  await expect(need(page, 'Ticket out').first()).toContainText('also covers Verona → Tirana');
+  await expect(need(page, 'Ticket Verona → Tirana')).toContainText('on the ticket out');
+  await expect(
+    page.getByRole('region', { name: 'Before you go' }).locator('.before-count'),
+  ).toHaveText('11 to sort out');
+  await need(page, 'Ticket out').first().getByRole('button').click();
+  await sheet.getByLabel('Booking reference').fill('THRU-1');
+  await save(page);
+  await expect(page.getByText('Ticket out: booked.')).toBeVisible();
+  await sorted(page);
+  await expect(page.locator('.before-done')).toContainText('On the ticket out');
+
+  // A reference of its own is never thrown away by that choice: it says the
+  // journey is not on another ticket, and has to be taken out in plain sight.
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Change' }).click();
+  await sheet.getByLabel('This journey is on').selectOption({ label: 'A ticket of its own' });
+  await sheet.getByLabel('Booking reference').fill('OWN-REF-9');
+  await expect(sheet.getByLabel('This journey is on')).toBeDisabled();
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Price it' }).click();
+  await expect(sheet.getByLabel('Booking reference')).toHaveValue('OWN-REF-9');
+  await expect(sheet.getByLabel('This journey is on')).toBeDisabled();
+  await sheet.getByLabel('Link to the flight or ticket').fill('https://example.test/mid');
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  const exit = () =>
+    page.evaluate(async (id) => {
+      const { db } = await import('/src/lib/db.ts');
+      const { ref, ticketBy, link } = (await db.cities.get(id))!.exit!;
+      return { ref, ticketBy, link };
+    }, t.verona);
+  expect(await exit()).toEqual({
+    ref: 'OWN-REF-9',
+    ticketBy: undefined,
+    link: 'https://example.test/mid',
+  });
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Price it' }).click();
+  await sheet.getByLabel('Booking reference').fill('');
+  await sheet.getByLabel('This journey is on').selectOption({ label: 'The ticket out' });
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  expect(await exit()).toEqual({
+    ref: undefined,
+    ticketBy: 'flight:outbound',
+    link: 'https://example.test/mid',
+  });
+
+  // The ticket's PDF opens from both, kept once — saved with the booking.
+  await page.getByRole('button', { name: 'Ticket out: Price it' }).click();
+  await sheet.locator('input[type="file"]').setInputFiles(ticketPdf);
+  await expect(sheet.getByText('Saved with this booking')).toBeVisible();
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Open ZZ middle ticket.pdf for Ticket Verona → Tirana' }),
+  ).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Open ZZ middle ticket.pdf' })).toBeVisible();
+
+  // Cancelled: it is a ticket of its own after all, and to be bought again.
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Change' }).click();
+  await sheet.getByLabel('This journey is on').selectOption({ label: 'A ticket of its own' });
+  await save(page);
+  await expect(need(page, 'Ticket Verona → Tirana').first()).not.toContainText('ticket out');
+  await expect(
+    page.getByRole('region', { name: 'Before you go' }).locator('.before-count'),
+  ).toHaveText('11 to sort out');
+
+  // Entered from Expenses instead: matched to the flight as it is typed, and
+  // edited there and here as the same one payment.
+  await page.goto(`/#/trip/${t.trip}/expenses`);
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await sheet.getByRole('button', { name: 'GBP', exact: true }).click();
+  await sheet.getByLabel('Amount (GBP)').fill('41.50');
+  await sheet.getByRole('button', { name: 'Flight', exact: true }).first().click();
+  await sheet.locator('.more-details summary').click();
+  await sheet.getByLabel('Pays for').selectOption({ label: 'Ticket Verona → Tirana' });
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await sorted(page);
+  await expect(page.locator('.before-done')).toContainText('£41.50');
+  await page.getByRole('button', { name: 'Ticket Verona → Tirana: Edit' }).click();
+  await expect(sheet.getByLabel('What it cost, for everyone')).toHaveValue('41.5');
+  // Its own payment answers for it, so it cannot also be on another ticket.
+  await expect(sheet.getByLabel('This journey is on')).toHaveCount(0);
+  await sheet.getByLabel('What it cost, for everyone').fill('45');
+  await save(page);
+  await page.goto(`/#/trip/${t.trip}/expenses`);
+  await expect(page.locator('.expense-row')).toHaveCount(1);
+  await expect(page.locator('.expense-row')).toContainText('£45.00');
+  // Unlinked: still spent, and the flight is asked for again.
+  await page.locator('.expense-row').click();
+  await sheet.getByLabel('Pays for').selectOption({ label: 'Nothing on Before you go' });
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await expect(
+    page.locator('.before > .need', { hasText: 'Ticket Verona → Tirana' }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(async () => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.expenses.toArray()).map((e) => [e.amountGBP, e.need]);
+    }),
+  ).toEqual([[45, '']]);
+
+  // Checking in is asked for close to each flight, the middle one included.
+  await page.clock.setFixedTime(new Date('2027-03-12T20:00:00Z'));
+  await page.reload();
+  const checkIn = page.locator('.before > .need', { hasText: 'Check in — flight from Verona' });
+  await checkIn.getByRole('button', { name: 'Checked in' }).click();
+  await expect(checkIn).toHaveCount(0);
+
+  // A city after Tirana: its flight home is a new one to book, and Tirana's
+  // keeps whatever was bought for it.
+  await page.evaluate(
+    async ([trip]) => {
+      const { db } = await import('/src/lib/db.ts');
+      const { bookNeed, tripNeeds } = await import('/src/lib/needs.ts');
+      const tr = (await db.trips.get(trip))!;
+      const cities = await db.cities.where('tripId').equals(trip).toArray();
+      const home = tripNeeds(tr, cities, [], []).find((n) => n.key === 'flight:inbound')!;
+      await bookNeed(tr, home, { amountGBP: 60 });
+    },
+    [t.trip],
+  );
+  await page.goto(`/#/trip/${t.trip}/edit`);
+  await page.getByLabel('Add a city').fill('Athens');
+  await page.getByRole('button', { name: 'Add city' }).click();
+  await expect(page.locator('.leg')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.locator('.before > .need', { hasText: 'Ticket home' })).toBeVisible();
+  await sorted(page);
+  await expect(
+    page.locator('.before-done .need', { hasText: 'Ticket Tirana → Athens' }),
+  ).toContainText('£60');
+});
+
+// ---- A ticket stays with the departure it was for ----
+
+test('a ticket’s quote, coverage and payment stay with their departure as legs are added and deleted', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const r = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { createTrip, addCity, updateCity, deleteCity } = await import('/src/lib/trips.ts');
+    const { bookNeed, tripNeeds } = await import('/src/lib/needs.ts');
+    const trip = await createTrip('custom');
+    const ver = await addCity(trip, 'Verona', 'EUR', { exit: { hub: 'VRN' } });
+    const tia = await addCity(trip, 'Tirana', 'ALL', { exit: { hub: 'TIA' } });
+    await db.expenses.add({
+      id: 'quote-home',
+      tripId: trip,
+      cityId: null,
+      date: '',
+      destination: '',
+      category: 'Transportation',
+      subcategory: 'Flight',
+      description: 'Inbound flight',
+      paymentMethod: '',
+      amountGBP: 0,
+      amountLocal: 0,
+      currency: 'GBP',
+      fxRate: null,
+      notes: '',
+      skeleton: true,
+      need: 'flight:inbound',
+      quote: { amountGBP: 74, note: '£37 each × 2' },
+      order: 0,
+      createdAt: 1,
+    });
+    // The hop is on the ticket home, said while Tirana's flight was that.
+    await updateCity(ver, { exit: { hub: 'VRN', ticketBy: 'flight:inbound' } });
+    const needs = async () =>
+      tripNeeds(
+        (await db.trips.get(trip))!,
+        await db.cities.where('tripId').equals(trip).toArray(),
+        await db.expenses.where('tripId').equals(trip).toArray(),
+        [],
+      );
+    const of = async (key: string) => (await needs()).find((n) => n.key === key)!;
+    const opened = await of('flight:inbound'); // a form open on Tirana's flight home
+    await addCity(trip, 'Athens', 'EUR', { exit: { hub: 'ATH' } });
+    const afterAdd = {
+      hop: (await of(`flight:${ver}`)).coveredBy,
+      tiaQuote: (await of(`flight:${tia}`)).detail.includes('historical quote £74'),
+      homeQuote: (await of('flight:inbound')).detail.includes('quote'),
+    };
+    // That open form now names another departure: refused, nothing written.
+    const stale = await bookNeed((await db.trips.get(trip))!, opened, { amountGBP: 60 }).then(
+      () => 'saved',
+      (e: Error) => e.message,
+    );
+    const rowsAfterStale = await db.expenses.where('tripId').equals(trip).count();
+    // Paid as what it now is: the hop from Tirana, filling its waiting row.
+    await bookNeed((await db.trips.get(trip))!, await of(`flight:${tia}`), { amountGBP: 60 });
+    const paidRows = (await db.expenses.where('tripId').equals(trip).toArray()).filter(
+      (e) => e.amountGBP > 0,
+    );
+    await deleteCity(tia);
+    return {
+      afterAdd,
+      stale,
+      rowsAfterStale,
+      paidRows: paidRows.map((e) => [e.id, e.need, e.amountGBP]),
+      homeAfterDelete: (await of('flight:inbound')).state,
+      stillSpent: (await db.expenses.get('quote-home'))?.amountGBP,
+      tia,
+    };
+  });
+  expect(r.afterAdd).toEqual({ hop: `flight:${r.tia}`, tiaQuote: true, homeQuote: false });
+  expect(r.stale).toContain('This journey changed since it was opened');
+  expect(r.rowsAfterStale).toBe(1);
+  expect(r.paidRows).toEqual([['quote-home', `flight:${r.tia}`, 60]]);
+  // Tirana gone: the £60 it bought is still spent, and pays for no other flight.
+  expect(r.homeAfterDelete).toBe('open');
+  expect(r.stillSpent).toBe(60);
+});
+
+test('Add expense for a booking fills the row waiting for it, and never pays for it twice', async ({
+  page,
+}) => {
+  const { id } = await seed(page);
+  const rows = () =>
+    page.evaluate(async (id) => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.expenses.where('tripId').equals(id).toArray())
+        .filter((e) => e.need === 'flight:outbound')
+        .map((e) => ({ skeleton: !!e.skeleton, amountGBP: e.amountGBP }));
+    }, id);
+  expect(await rows()).toEqual([{ skeleton: true, amountGBP: 0 }]);
+  await page.goto(`/#/trip/${id}/expenses`);
+  await expect(page.locator('.expense-row--skeleton', { hasText: 'Outbound flight' })).toHaveCount(
+    1,
+  );
+  const sheet = page.locator('dialog[open]');
+  const add = async (amount: string) => {
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await sheet.getByRole('button', { name: 'GBP', exact: true }).click();
+    await sheet.getByLabel('Amount (GBP)').fill(amount);
+    await sheet.getByRole('button', { name: 'Flight', exact: true }).first().click();
+    await sheet.locator('.more-details summary').click();
+  };
+  await add('64');
+  await sheet.getByLabel('Pays for').selectOption({ label: 'Ticket out' });
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  // One row for one purchase: the waiting one, filled — no longer one to add.
+  expect(await rows()).toEqual([{ skeleton: false, amountGBP: 64 }]);
+  await expect(page.locator('.expense-row--skeleton', { hasText: 'Outbound flight' })).toHaveCount(
+    0,
+  );
+
+  // Paid elsewhere while this one was open: refused, the draft kept.
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.expenses
+      .where('tripId')
+      .equals(id)
+      .filter((e) => e.need === 'flight:outbound')
+      .modify({ need: '' });
+  }, id);
+  await add('70');
+  await sheet.getByLabel('Pays for').selectOption({ label: 'Ticket out' });
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.expenses
+      .where('tripId')
+      .equals(id)
+      .filter((e) => e.amountGBP === 64)
+      .modify({ need: 'flight:outbound' });
+  }, id);
+  await save(page);
+  await expect(sheet.getByText('already has a payment in Expenses')).toBeVisible();
+  await expect(sheet.getByLabel('Amount (GBP)')).toHaveValue('70');
+  expect(await rows()).toEqual([{ skeleton: false, amountGBP: 64 }]);
+});
+
+// ---- What a booking or an expense sheet saves, and when ----
+
+test('documents in Book it are saved with the booking or not at all, and Expenses asks before dropping an edit', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2027-03-01T12:00:00Z'));
+  await page.goto('/');
+  const t = await seedWalkthrough(page);
+  const docsNow = () =>
+    page.evaluate(async () => {
+      const { db } = await import('/src/lib/db.ts');
+      const docs = await db.photos.filter((p) => p.kind === 'receipt').toArray();
+      const links = await db.kv.where('key').startsWith('doc-link:').toArray();
+      return {
+        docs: docs.map((d) => d.name).sort(),
+        links: links
+          .map((l) => l.value as { docId: string; ref: string; off?: boolean })
+          .filter((l) => !l.off)
+          .map((l) => `${docs.find((d) => d.id === l.docId)?.name} → ${l.ref}`)
+          .sort(),
+      };
+    });
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  const trip = page.getByRole('region', { name: 'Tickets and documents' });
+  await trip.locator('input[type="file"]').setInputFiles(screenshot);
+  await expect(trip.getByRole('status')).toHaveText('1 saved with the trip.');
+  const start = await docsNow();
+  const sheet = page.locator('dialog.modal[open]');
+  const open = () => need(page, 'Ticket Verona → Tirana').getByRole('button').first().click();
+
+  // Linked and picked, then cancelled: as it was.
+  await open();
+  await sheet.getByLabel('Use one already saved').selectOption({ index: 1 });
+  await sheet.locator('input[type="file"]').setInputFiles(ticketPdf);
+  await expect(sheet.getByText('Saved with this booking')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(sheet).toHaveCount(0);
+  expect(await docsNow()).toEqual(start);
+
+  // A save that fails part-way (storage full): the booking, its payment and
+  // its documents roll back together, and the draft is still on screen.
+  const paid = () =>
+    page.evaluate(async (trip) => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.expenses.where('tripId').equals(trip).toArray()).filter(
+        (e) => !e.skeleton && e.amountGBP > 0,
+      ).length;
+    }, t.trip);
+  const paidBefore = await paid();
+  await open();
+  await sheet.getByLabel('Use one already saved').selectOption({ index: 1 });
+  await sheet.locator('input[type="file"]').setInputFiles(ticketPdf);
+  await sheet.getByLabel('What it cost, for everyone').fill('41.50');
+  await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const original = db.photos.bulkAdd.bind(db.photos);
+    db.photos.bulkAdd = (() => {
+      throw new Error('Synthetic quota exceeded');
+    }) as typeof db.photos.bulkAdd;
+    (window as any).heal = () => (db.photos.bulkAdd = original);
+  });
+  await save(page);
+  await expect(sheet.getByRole('alert')).toContainText('Not saved: Synthetic quota exceeded');
+  expect(await docsNow()).toEqual(start);
+  expect(await paid()).toBe(paidBefore);
+  await expect(sheet.getByText('Saved with this booking')).toBeVisible();
+  await expect(sheet.getByLabel('What it cost, for everyone')).toHaveValue('41.50');
+  await page.evaluate(() => (window as any).heal());
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  expect(await paid()).toBe(paidBefore + 1);
+  expect((await docsNow()).links.length).toBe(start.links.length + 2);
+
+  // Expenses: a payment method or a hand-typed £ changed is asked about
+  // before going to the booking's own editor.
+  await page.goto(`/#/trip/${t.trip}/expenses`);
+  await page.locator('.expense-row', { hasText: '£41.50' }).click();
+  await sheet.locator('.more-details summary').click();
+  const method = await page.evaluate(async (trip) => {
+    const { db } = await import('/src/lib/db.ts');
+    return (await db.expenses.where('tripId').equals(trip).toArray()).find((e) => e.amountGBP > 0)!
+      .paymentMethod;
+  }, t.trip);
+  expect(method).not.toBe('Cash Payment');
+  await sheet.getByRole('button', { name: 'Cash Payment', exact: true }).click();
+  await expect(sheet.getByRole('button', { name: 'Cash Payment', exact: true })).toHaveClass(
+    /chip--on/,
+  );
+  const asked: string[] = [];
+  page.once('dialog', (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  await sheet.getByRole('button', { name: 'Reference and journey details' }).click();
+  expect(asked).toEqual(['Leave this expense without saving the changes here?']);
+  // Stayed, with the change still on screen.
+  await expect(sheet.getByRole('button', { name: 'Cash Payment', exact: true })).toHaveClass(
+    /chip--on/,
+  );
+});
+
+test('the ride home stays on screen after landing until you are home, and a long day is not a mistake', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2027-03-15T10:00:00Z'));
+  await page.goto('/');
+  const id = await page.evaluate(async () => {
+    const { createTrip, addCity, updateTrip } = await import('/src/lib/trips.ts');
+    const id = await createTrip('custom');
+    await addCity(id, 'Verona', 'EUR', {
+      arrival: '2027-03-12T10:00',
+      departure: '2027-03-15T04:00',
+      tz: 'Europe/Rome',
+      exit: { hub: 'VRN' },
+    });
+    // Lands at 06:00; the coach home is the 19:00, in at 20:30.
+    await updateTrip(id, {
+      status: 'active',
+      homeward: {
+        at: '2027-03-15T06:00',
+        tz: 'Europe/London',
+        hub: 'STN',
+        transport: 'Coach',
+        transferAt: '19:00',
+        transferArr: '20:30',
+      },
+    });
+    return id;
+  });
+  await page.goto(`/#/trip/${id}/plan`);
+  const way = page.getByRole('region', { name: 'On the way home' });
+  await expect(way).toContainText('home at 20:30');
+  await expect(way).not.toContainText('before you land');
+  await page.goto('/');
+  await expect(page.getByText('Ride home at 19:00')).toBeVisible();
+  // Home: nothing left to show.
+  await page.clock.setFixedTime(new Date('2027-03-15T21:00:00Z'));
+  await page.goto(`/#/trip/${id}/plan`);
+  await expect(page.getByRole('region', { name: 'Tickets and documents' })).toBeVisible();
+  await expect(way).toHaveCount(0);
+});
+
+test('an expense chosen to pay for the flight home is refused if that flight changes before it is saved', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const { trip } = await page.evaluate(async () => {
+    const { createTrip, addCity } = await import('/src/lib/trips.ts');
+    const trip = await createTrip('custom');
+    await addCity(trip, 'Verona', 'EUR', { exit: { hub: 'VRN' } });
+    await addCity(trip, 'Tirana', 'ALL', { exit: { hub: 'TIA' } });
+    return { trip };
+  });
+  const paidFor = () =>
+    page.evaluate(async (trip) => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.expenses.where('tripId').equals(trip).toArray())
+        .filter((e) => e.amountGBP > 0)
+        .map((e) => [e.need, e.needLeg]);
+    }, trip);
+  await page.goto(`/#/trip/${trip}/expenses`);
+  const sheet = page.locator('dialog.modal[open]');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await sheet.getByRole('button', { name: 'GBP', exact: true }).click();
+  await sheet.getByLabel('Amount (GBP)').fill('60');
+  await sheet.getByRole('button', { name: 'Flight', exact: true }).first().click();
+  await sheet.locator('.more-details summary').click();
+  // Chosen while Tirana's is the flight home…
+  await sheet.getByLabel('Pays for').selectOption({ label: 'Ticket home' });
+  // …and Athens added after it, elsewhere, before this is saved.
+  await page.evaluate(async (trip) => {
+    const { addCity } = await import('/src/lib/trips.ts');
+    await addCity(trip, 'Athens', 'EUR', { exit: { hub: 'ATH' } });
+  }, trip);
+  await save(page);
+  await expect(sheet.getByRole('alert')).toContainText('That journey changed since it was chosen');
+  await expect(sheet.getByLabel('Amount (GBP)')).toHaveValue('60');
+  expect(await paidFor()).toEqual([]);
+});
+
+test('a payment, a waiting row and a covering choice keep the departure they were about', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const t = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { createTrip, addCity } = await import('/src/lib/trips.ts');
+    const trip = await createTrip('custom');
+    const ver = await addCity(trip, 'Verona', 'EUR', { exit: { hub: 'VRN' } });
+    const tia = await addCity(trip, 'Tirana', 'ALL', { exit: { hub: 'TIA', ref: 'REF-TIA' } });
+    const ath = await addCity(trip, 'Athens', 'EUR', { exit: { hub: 'ATH' } });
+    const row = {
+      tripId: trip,
+      cityId: null,
+      date: '2027-02-01',
+      destination: '',
+      category: 'Transportation',
+      subcategory: 'Flight',
+      paymentMethod: 'Online Payment',
+      amountLocal: 0,
+      currency: 'GBP',
+      fxRate: null,
+      skeleton: false,
+      order: 0,
+      createdAt: 1,
+    };
+    // An older payment, unstamped, whose booking reference is Tirana's flight.
+    await db.expenses.add({
+      ...row,
+      id: 'old-home',
+      description: 'Inbound flight',
+      amountGBP: 60,
+      notes: 'Booking REF-TIA',
+    });
+    return { trip, ver, tia, ath };
+  });
+  const state = () =>
+    page.evaluate(async (t) => {
+      const { db } = await import('/src/lib/db.ts');
+      const { tripNeeds } = await import('/src/lib/needs.ts');
+      const needs = tripNeeds(
+        (await db.trips.get(t.trip))!,
+        await db.cities.where('tripId').equals(t.trip).toArray(),
+        await db.expenses.where('tripId').equals(t.trip).toArray(),
+        [],
+      );
+      return {
+        paid: needs.filter((n) => n.state === 'paid').map((n) => n.key),
+        needLeg: (await db.expenses.get('old-home'))?.needLeg,
+      };
+    }, t);
+  // Read as Tirana's flight, and anchored there when a city is added after Athens.
+  expect(await state()).toEqual({ paid: [`flight:${t.tia}`], needLeg: undefined });
+  await page.evaluate(async (t) => {
+    const { addCity } = await import('/src/lib/trips.ts');
+    await addCity(t.trip, 'Sofia', 'BGN', { exit: { hub: 'SOF' } });
+  }, t);
+  expect(await state()).toEqual({ paid: [`flight:${t.tia}`], needLeg: t.tia });
+
+  // A covering choice made in Book it, with a city added before it is saved:
+  // it stays the flight it was chosen as (Sofia's), not the new one home.
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await need(page, 'Ticket Verona → Tirana').getByRole('button').click();
+  const sheet = page.locator('dialog.modal[open]');
+  await sheet.getByLabel('This journey is on').selectOption({ label: 'The ticket home' });
+  const sofia = await page.evaluate(async (t) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { addCity } = await import('/src/lib/trips.ts');
+    const legs = await db.cities.where('tripId').equals(t.trip).sortBy('order');
+    await addCity(t.trip, 'Varna', 'BGN', { exit: { hub: 'VAR' } });
+    return legs.at(-1)!.id;
+  }, t);
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  expect(
+    await page.evaluate(async (ver) => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.cities.get(ver))!.exit?.ticketBy;
+    }, t.ver),
+  ).toBe(`flight:${sofia}`);
+
+  // A waiting row for a ticket whose leg has gone opens as the row it is, never
+  // as the ticket home it is not.
+  await page.evaluate(async (t) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.expenses.add({
+      id: 'orphan',
+      tripId: t.trip,
+      cityId: null,
+      date: '',
+      destination: '',
+      category: 'Transportation',
+      subcategory: 'Flight',
+      description: 'Inbound flight',
+      paymentMethod: '',
+      amountGBP: 0,
+      amountLocal: 0,
+      currency: 'GBP',
+      fxRate: null,
+      notes: '',
+      skeleton: true,
+      need: 'flight:inbound',
+      needLeg: 'a-leg-since-deleted',
+      order: 9,
+      createdAt: 9,
+    });
+  }, t);
+  await page.goto(`/#/trip/${t.trip}/expenses`);
+  await page.locator('.skeleton-row, .expense-row', { hasText: 'Inbound flight' }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Ticket home' })).toHaveCount(0);
+  await expect(page.locator('dialog.modal[open]')).toBeVisible();
+});
+
+test('saving one change keeps what was saved elsewhere since the form opened', async ({ page }) => {
+  const { id, cityId } = await seed(page);
+  const exit = () =>
+    page.evaluate(async (cityId) => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.cities.get(cityId))!.exit;
+    }, cityId);
+  // Book it opened with OLD; NEW is saved elsewhere; another detail is changed here.
+  await page.goto(`/#/trip/${id}/plan`);
+  await sorted(page);
+  await need(page, 'Ticket home').getByRole('button').click();
+  const sheet = page.locator('dialog.modal[open]');
+  await expect(sheet.getByLabel('Booking reference', { exact: true })).toHaveValue('FLIGHT-HOME');
+  await page.evaluate(async (cityId) => {
+    const { db } = await import('/src/lib/db.ts');
+    const c = (await db.cities.get(cityId))!;
+    await db.cities.update(cityId, { exit: { ...c.exit, ref: 'NEW-REF' } });
+  }, cityId);
+  await sheet.getByLabel('Link to the flight or ticket').fill('https://example.test/home');
+  await save(page);
+  await expect(sheet).toHaveCount(0);
+  expect(await exit()).toMatchObject({ ref: 'NEW-REF', link: 'https://example.test/home' });
+  // The same field changed both here and there: refused, not overwritten.
+  await need(page, 'Ticket home').getByRole('button').click();
+  await page.evaluate(async (cityId) => {
+    const { db } = await import('/src/lib/db.ts');
+    const c = (await db.cities.get(cityId))!;
+    await db.cities.update(cityId, { exit: { ...c.exit, ref: 'NEWER' } });
+  }, cityId);
+  await sheet.getByLabel('Booking reference', { exact: true }).fill('MINE');
+  await save(page);
+  await expect(sheet.getByRole('alert')).toContainText('This booking changed elsewhere');
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  expect((await exit())?.ref).toBe('NEWER');
+
+  // Checking in from a screen that loaded the trip before a reference and hub
+  // were changed keeps both.
+  const kept = await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { setCheckedIn } = await import('/src/lib/needs.ts');
+    const older = (await db.trips.get(id))!;
+    await db.trips.update(id, { outbound: { ...older.outbound, ref: 'OUT-NEW', hub: 'LTN' } });
+    await setCheckedIn(older, 'outbound', true);
+    return (await db.trips.get(id))!.outbound;
+  }, id);
+  expect(kept).toMatchObject({ ref: 'OUT-NEW', hub: 'LTN', checkedIn: true });
+
+  // The departure editor writes only what it changed.
+  await page.goto(`/#/trip/${id}/edit`);
+  await page.getByRole('button', { name: /^The flight home/ }).click();
+  const editor = page.locator('dialog.modal[open]');
+  await page.evaluate(async (cityId) => {
+    const { db } = await import('/src/lib/db.ts');
+    const c = (await db.cities.get(cityId))!;
+    await db.cities.update(cityId, { exit: { ...c.exit, checkedIn: true, ref: 'SINCE' } });
+  }, cityId);
+  await editor.getByLabel('Terminal').fill('2');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect(editor).toHaveCount(0);
+  expect(await exit()).toMatchObject({ terminal: '2', checkedIn: true, ref: 'SINCE' });
+});
+
+test('two stays with the same name keep independent payments and a legacy transfer stays with its coach', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { createTrip, addCity } = await import('/src/lib/trips.ts');
+    const { bookNeed, bookingDetails, tripNeeds, needForRow } = await import('/src/lib/needs.ts');
+    const { tripDepartures } = await import('/src/lib/readiness.ts');
+    const tripId = await createTrip('custom');
+    const first = await addCity(tripId, 'Verona', 'EUR', {
+      sleep: 'hotel',
+      departure: '2027-03-12T10:00',
+      exit: { ref: 'COACH-X' },
+    });
+    const second = await addCity(tripId, 'Verona', 'EUR', { sleep: 'hotel' });
+    const third = await addCity(tripId, 'Tirana', 'ALL');
+    const trip = (await db.trips.get(tripId))!;
+    const rows = () => db.expenses.where('tripId').equals(tripId).toArray();
+    const cities = () => db.cities.where('tripId').equals(tripId).sortBy('order');
+    const needs = async () => tripNeeds(trip, await cities(), await rows(), []);
+    const hotel = (id: string) => 'hotel:' + id;
+    const initial = await bookNeed(trip, (await needs()).find((n) => n.key === hotel(first))!, {
+      amountGBP: 120,
+    });
+    await db.expenses.update(initial.expenseId!, { need: undefined });
+    const older = (await rows()).find((e) => e.id === initial.expenseId)!;
+    const reported = needForRow(await needs(), older)?.key;
+    await bookNeed(trip, (await needs()).find((n) => n.key === hotel(second))!, { amountGBP: 80 });
+    await db.expenses.add({
+      ...older,
+      id: 'old-coach',
+      need: 'transfer:' + first,
+      notes: 'Booking COACH-X · other note',
+      amountGBP: 0,
+    });
+    // Another itinerary order puts that coach first, middle, then last.
+    const facts = [];
+    for (const order of [
+      [first, third, second],
+      [second, first, third],
+      [third, second, first],
+    ]) {
+      const legs = (await cities())
+        .map((c) => ({ ...c, order: order.indexOf(c.id) }))
+        .sort((a, b) => a.order - b.order);
+      const p = await rows();
+      const n = tripNeeds(trip, legs, p, []);
+      const ticket = n.find((v) => v.kind === 'flight' && v.departureKey === first);
+      const transfer = n.find((v) => v.key === 'transfer-out:' + first)!;
+      if (ticket)
+        facts.push([
+          ticket.state,
+          bookingDetails(trip, ticket, legs, [], p).ref ?? null,
+          bookingDetails(trip, transfer, legs, [], p).ref,
+          tripDepartures(trip, legs, p).find((d) => d.key === first)?.plan.transferRef,
+        ]);
+    }
+    return {
+      reported,
+      first,
+      second,
+      payments: (await rows())
+        .filter((e) => e.amountGBP > 0)
+        .map((e) => [e.cityId, e.amountGBP])
+        .sort(),
+      facts,
+    };
+  });
+  expect(result.reported).toBe('hotel:' + result.first);
+  expect(result.payments).toEqual(
+    [
+      [result.first, 120],
+      [result.second, 80],
+    ].sort(),
+  );
+  expect(result.facts).toEqual(Array(3).fill(['open', null, 'COACH-X', 'COACH-X']));
+});
+
+test('notes-only departure edits preserve absence and a concurrent service mode on either London journey', async ({
+  page,
+}) => {
+  const { id } = await seed(page);
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.trips.update(id, { outbound: { at: '2027-03-12T10:00' }, homeward: { hub: 'STN' } });
+  }, id);
+  await page.goto('/#/trip/' + id + '/edit');
+  for (const [key, button] of [
+    ['outbound', /^Flight out/],
+    ['homeward', /^Getting home from/],
+  ] as const) {
+    await page.getByRole('button', { name: button }).click();
+    const dialog = page.getByRole('dialog');
+    if (key === 'outbound')
+      await page.evaluate(async (id) => {
+        const { db } = await import('/src/lib/db.ts');
+        await db.trips.update(id, { 'outbound.mode': 'train' });
+      }, id);
+    await dialog.getByLabel('Notes', { exact: true }).fill('Keep this note');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const saved = await page.evaluate(
+      async ({ id, key }) => {
+        const { db } = await import('/src/lib/db.ts');
+        return (await db.trips.get(id))![key];
+      },
+      { id, key },
+    );
+    expect(saved?.notes).toBe('Keep this note');
+    expect(saved?.mode).toBe(key === 'outbound' ? 'train' : undefined);
+  }
+});
+
+test('clearing the last outbound date removes the derived span and contradictory times cannot fill or sync over an existing leg', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { createTrip, addCity, updateTrip, saveDeparture } = await import('/src/lib/trips.ts');
+    const { db } = await import('/src/lib/db.ts');
+    const { buildDataBackup, importBackup, toRecords } = await import('/src/lib/export.ts');
+    const { mergeRecords } = await import('/src/lib/sync.ts');
+    const trip = await createTrip('custom');
+    const at = '2027-03-12T09:00';
+    await updateTrip(trip, { outbound: { at } });
+    const before = (await db.trips.get(trip))!;
+    await saveDeparture(
+      trip,
+      'outbound',
+      { plan: before.outbound!, wall: at },
+      { plan: {}, wall: '' },
+    );
+    const after = (await db.trips.get(trip))!;
+    const city = await addCity(trip, 'Verona', 'EUR');
+    const base = await buildDataBackup();
+    const invalid = {
+      ...base,
+      cities: base.cities.map((c) => ({
+        ...c,
+        arrival: '2027-03-12T13:00',
+        departure: '2027-03-12T10:00',
+      })),
+    };
+    const fill = await importBackup(invalid, new Map(), { fillEmpty: true });
+    const saved = (await db.cities.get(city))!;
+    const reasons = [
+      [base, invalid],
+      [invalid, base],
+    ].map(([a, b]) => {
+      try {
+        mergeRecords(toRecords(base), toRecords(a), toRecords(b), true);
+        return 'accepted';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    });
+    return {
+      before: [before.startDate, before.endDate],
+      after: [after.startDate, after.endDate],
+      filled: fill.filled,
+      arr: saved.arrival,
+      dep: saved.departure,
+      reasons,
+    };
+  });
+  expect(result).toMatchObject({
+    before: ['2027-03-12', ''],
+    after: ['', ''],
+    filled: 0,
+    arr: undefined,
+    dep: undefined,
+  });
+  for (const reason of result.reasons) expect(reason).toContain('before arrival');
+});
+
+test('add-only restore preserves recorded endpoints and a cleared return leaves duration unknown', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { createTrip, updateTrip } = await import('/src/lib/trips.ts');
+    const { db } = await import('/src/lib/db.ts');
+    const { buildDataBackup, importBackup } = await import('/src/lib/export.ts');
+    const { tripStartIso, tripEndIso, tripDays } = await import('/src/lib/trip-shape.ts');
+    const id = await createTrip('custom');
+    await updateTrip(id, { startDate: '2027-03-12', homeward: { day: '2027-03-18' } });
+    await db.trips.update(id, { endDate: '2027-03-17' });
+    const backup = await buildDataBackup();
+    const preview = await importBackup(backup, new Map(), { dryRun: true });
+    const saved = await importBackup(backup);
+    const unchanged = (await db.trips.get(id))!.endDate;
+    await db.trips.update(id, { endDate: '2027-03-18' }); // This endpoint is derived.
+    await updateTrip(id, { homeward: {} });
+    const afterClear = (await db.trips.get(id))!;
+    return {
+      filled: [preview.filled, saved.filled],
+      unchanged,
+      dates: [afterClear.endDate, tripStartIso(afterClear, []), tripEndIso(afterClear, [])],
+      days: tripDays(afterClear, []),
+    };
+  });
+  expect(result).toEqual({
+    filled: [0, 0],
+    unchanged: '2027-03-17',
+    dates: ['', '2027-03-12', ''],
+    days: 0,
+  });
+});
+
+test('legacy trip dates follow deliberate edits and restored dates agree across screens and exports', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { createTrip, updateTrip, addCity, updateCity, saveDeparture } =
+      await import('/src/lib/trips.ts');
+    const { importBackup, buildDataBackup, buildTripPack, buildMemoryPrompt } =
+      await import('/src/lib/export.ts');
+    const { addExpense } = await import('/src/lib/expenses.ts');
+    const legacy = async (nameManual: string) => {
+      const id = await createTrip('custom');
+      await updateTrip(id, { nameManual, startDate: '2027-03-10', endDate: '2027-03-15' });
+      return id;
+    };
+    const bounds = async (id: string) => {
+      const t = (await db.trips.get(id))!;
+      return [t.startDate, t.endDate];
+    };
+
+    const fromLeg = await legacy('Edited leg');
+    const leg = await addCity(fromLeg, 'Verona', 'EUR', {
+      arrival: '2027-03-12',
+      departure: '2027-03-18',
+    });
+    const fromLondon = await legacy('Edited London flights');
+    const blank = { wall: '', plan: {} };
+    await saveDeparture(fromLondon, 'outbound', blank, { wall: '', plan: { day: '2027-03-12' } });
+    const onlyOutbound = await bounds(fromLondon);
+    await saveDeparture(fromLondon, 'homeward', blank, { wall: '', plan: { day: '2027-03-18' } });
+
+    const restored = await legacy('Restored itinerary');
+    await updateTrip(restored, { journalText: 'Synthetic history' });
+    const backup = await buildDataBackup();
+    backup.cities.push({
+      ...(await db.cities.get(leg))!,
+      id: 'restored-date-leg',
+      tripId: restored,
+    });
+    const restoredLegs = (await importBackup(backup)).cities;
+    await updateCity('restored-date-leg', { name: 'Verona, Italy' });
+    const trip = (await db.trips.get(restored))!;
+    const cities = await db.cities.where('tripId').equals(restored).toArray();
+    const packed = buildTripPack({ trip, cities, stops: [], expenses: [], photos: [] });
+    const prompt = buildMemoryPrompt(trip, cities, [], []);
+
+    const earlier = await createTrip('custom');
+    await updateTrip(earlier, {
+      nameManual: 'Earlier itinerary',
+      startDate: '2027-03-11',
+      endDate: '2027-03-11',
+    });
+    for (const [id, description] of [
+      [restored, 'Restored meal'],
+      [earlier, 'Earlier meal'],
+    ])
+      await addExpense(id, {
+        cityId: null,
+        description,
+        destination: '',
+        date: '2027-03-11',
+        category: 'Food',
+        subcategory: 'Lunch',
+        paymentMethod: 'Card',
+        amountGBP: 5,
+        amountLocal: 5,
+        currency: 'GBP',
+        fxRate: null,
+        notes: '',
+      });
+    return {
+      restored,
+      restoredLegs,
+      recorded: await bounds(restored),
+      legDates: await bounds(fromLeg),
+      onlyOutbound,
+      londonDates: await bounds(fromLondon),
+      packDate: packed.match(/^\*\*Dates:\*\* (.+)$/m)?.[1].trim(),
+      promptDate: prompt.match(/^Dates: (.+)$/m)?.[1],
+    };
+  });
+  expect(result).toMatchObject({
+    restoredLegs: 1,
+    recorded: ['2027-03-10', '2027-03-15'],
+    legDates: ['2027-03-12', '2027-03-18'],
+    onlyOutbound: ['2027-03-12', '2027-03-15'],
+    londonDates: ['2027-03-12', '2027-03-18'],
+    packDate: '12 Mar – 18 Mar',
+    promptDate: '12 Mar – 18 Mar',
+  });
+
+  await page.goto(`/#/trip/${result.restored}/plan`);
+  await expect(page.getByRole('region', { name: 'What you know so far' })).toContainText(
+    '12–18 Mar',
+  );
+  await page.getByRole('tab', { name: 'Journal' }).click();
+  await expect(page.locator('.journal-stats')).toContainText('12 Mar – 18 Mar');
+  await page.goto('/#/insights');
+  const rows = page.locator('a.bar-row--link[href$="/expenses"]');
+  await expect(rows).toHaveText([
+    /Restored itinerary\s*12 Mar – 18 Mar/,
+    /Earlier itinerary\s*11 Mar/,
+  ]);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download all expenses (CSV, sheet format)' }).click(),
+  ]);
+  const csv = readFileSync(await download.path(), 'utf8');
+  expect(csv.trim().split('\n')[1]).toContain('Earlier meal');
+  expect(csv.trim().split('\n')[3]).toContain('Restored meal');
 });

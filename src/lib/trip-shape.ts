@@ -1,5 +1,6 @@
 import type { City, SleepKind, Trip } from './db';
-import { HOME_TZ, wallLabel, wallToInstant } from './tz';
+import { formatDateRange } from './format';
+import { HOME_TZ, isIsoDay, wallLabel, timedInstant, wallToInstant } from './tz';
 
 /**
  * Everything derived from a trip's legs — pure and testable, so the UI never
@@ -52,8 +53,8 @@ export function tripLegs(cities: City[]): Leg[] {
       departure: c.departure,
       sleep: c.sleep ?? 'none',
       tz: c.tz,
-      arrivalMs: wallToInstant(c.arrival, c.tz),
-      departureMs: wallToInstant(c.departure, c.tz),
+      arrivalMs: timedInstant(c.arrival, c.tz),
+      departureMs: timedInstant(c.departure, c.tz),
     }));
 }
 
@@ -68,62 +69,104 @@ export function tripCityNames(cities: City[]): string[] {
 }
 
 /**
- * Leg times as wall-clock strings (each city's own time), in real
- * chronological order: sorted by instant, so a westward hop sorts right. The
- * dates derived from them are the dates on the tickets, the same on every
- * device.
+ * The trip's span from every day it is known to touch, each with the end it
+ * speaks for: leaving London and arriving in a city say when it starts; leaving
+ * a city and landing back say when it ends. A day is known with or without its
+ * clock time (DepartPlan.day), so a flight known to be on the 12th, time not
+ * yet chosen, still dates the trip. One end known is not the other: a lone
+ * outbound day starts a trip whose end is not known yet.
+ *
+ * Undefined when nothing dates the trip (older trips keep their stored dates).
  */
-function legTimes(cities: City[], only?: 'departure'): string[] {
-  return cities
-    .flatMap((c) =>
-      (only ? [c.departure] : [c.arrival, c.departure]).map((v) => ({
-        v,
-        t: wallToInstant(v, c.tz),
-      })),
-    )
-    .filter((x): x is { v: string; t: number } => !!x.v && x.t != null)
-    .sort((a, b) => a.t - b.t || a.v.localeCompare(b.v))
-    .map((x) => x.v);
+function knownSpan(
+  trip: Pick<Trip, 'outbound' | 'homeward'>,
+  cities: City[],
+): { start: string; end: string } | undefined {
+  const day = (wall: string | undefined, tz?: string) =>
+    wall && wallToInstant(wall, tz) != null ? wall.slice(0, 10) : undefined;
+  const ordered = [...cities].sort((a, b) => a.order - b.order);
+  const first = ordered[0],
+    last = ordered.at(-1);
+  const start =
+    day(trip.outbound?.at, trip.outbound?.tz ?? HOME_TZ) ||
+    (isIsoDay(trip.outbound?.day) ? trip.outbound.day : '') ||
+    day(first?.arrival, first?.tz) ||
+    '';
+  const end =
+    day(trip.homeward?.at, trip.homeward?.tz ?? HOME_TZ) ||
+    (isIsoDay(trip.homeward?.day) ? trip.homeward.day : '') ||
+    day(last?.departure, last?.tz) ||
+    (isIsoDay(last?.exit?.day) ? last.exit.day : '');
+  return start || end || hasLegDates(cities) ? { start, end } : undefined;
 }
 
-/** Trip start date ('YYYY-MM-DD'): earliest leg time, else the stored fallback. */
+/** The inputs that currently supply each separately recorded endpoint. */
+export function tripDateSources(trip: Trip, cities: City[]) {
+  const span = knownSpan(trip, cities);
+  const last = [...cities].sort((a, b) => a.order - b.order).at(-1);
+  return {
+    startDate: span?.start || '',
+    endDate: span?.end || '',
+    returnFlightAt: timedInstant(last?.departure, last?.tz) != null ? last!.departure! : '',
+  };
+}
+
 export function tripStartIso(trip: Trip, cities: City[]): string {
-  return legTimes(cities)[0]?.slice(0, 10) ?? (trip.startDate || '');
+  return knownSpan(trip, cities)?.start || trip.startDate || '';
 }
 
-/** Trip end date ('YYYY-MM-DD'): latest leg time, else the stored fallback. */
 export function tripEndIso(trip: Trip, cities: City[]): string {
-  return legTimes(cities).at(-1)?.slice(0, 10) ?? (trip.endDate || trip.startDate || '');
+  return knownSpan(trip, cities)?.end || trip.endDate || '';
 }
 
-/** Countdown target: the last leg departure (local wall-clock), else the stored one. */
+/** The displayed itinerary takes precedence over the recorded fallback at each end. */
+export function tripDateRange(trip: Trip, cities: City[]): string {
+  const start = tripStartIso(trip, cities);
+  const end = tripEndIso(trip, cities);
+  const dates = formatDateRange(start, end);
+  if (start && !end) return `From ${dates}`;
+  if (end && !start) return `Until ${dates}`;
+  return dates;
+}
+
+/** A known end can place a return-only trip in order without supplying a start. */
+export function tripSortDate(trip: Trip, cities: City[]): string {
+  return tripStartIso(trip, cities) || tripEndIso(trip, cities);
+}
+
+export function tripsByDate(trips: Trip[], cities: City[], direction: 'oldest' | 'newest'): Trip[] {
+  const legsByTrip = new Map<string, City[]>();
+  for (const city of cities) {
+    const legs = legsByTrip.get(city.tripId) ?? [];
+    legs.push(city);
+    legsByTrip.set(city.tripId, legs);
+  }
+  return trips
+    .map((trip) => ({ trip, date: tripSortDate(trip, legsByTrip.get(trip.id) ?? []) }))
+    .sort((a, b) => {
+      if (!a.date || !b.date) return Number(!a.date) - Number(!b.date);
+      return direction === 'oldest' ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date);
+    })
+    .map(({ trip }) => trip);
+}
+
 export function tripDepartureLocal(trip: Trip, cities: City[]): string {
-  return legTimes(cities, 'departure').at(-1) ?? trip.returnFlightAt;
+  return tripDateSources(trip, cities).returnFlightAt || trip.returnFlightAt;
 }
 
-/**
- * The stored trip fields that mirror the legs, as a patch of only what changed.
- * Legacy/imported trips whose legs carry no dates keep their stored dates —
- * unless `lastDateRemoved`, i.e. this edit cleared the last leg date, in which
- * case the now-stale dates and countdown are cleared too.
- */
+/** A new itinerary date updates the stored date. A clear only removes a derived value. */
 export function derivedTripFields(
   trip: Trip,
   cities: City[],
-  lastDateRemoved = false,
+  before: ReturnType<typeof tripDateSources>[] = [],
 ): Partial<Trip> {
-  const times = legTimes(cities);
-  const departure = legTimes(cities, 'departure').at(-1);
+  const sources = tripDateSources(trip, cities);
   const next: Partial<Trip> = {};
-  if (times.length) {
-    next.startDate = times[0].slice(0, 10);
-    next.endDate = times.at(-1)!.slice(0, 10);
-  } else if (lastDateRemoved) {
-    next.startDate = '';
-    next.endDate = '';
+  for (const key of ['startDate', 'endDate', 'returnFlightAt'] as const) {
+    const wasDerived = before.some((previous) => previous[key] && previous[key] === trip[key]);
+    const isNewSourceDate = !before.some((previous) => previous[key] === sources[key]);
+    if (wasDerived || (sources[key] && (!trip[key] || isNewSourceDate))) next[key] = sources[key];
   }
-  if (departure) next.returnFlightAt = departure;
-  else if (lastDateRemoved) next.returnFlightAt = '';
   if (cities.some((c) => c.arrival || c.departure || (c.sleep && c.sleep !== 'none'))) {
     next.accommodation = cities.some((c) => c.sleep === 'hotel');
   }
@@ -133,16 +176,37 @@ export function derivedTripFields(
 }
 
 /** Whether any leg carries an arrival or departure time. */
-export function hasLegDates(cities: City[]): boolean {
-  return legTimes(cities).length > 0;
+export function hasTripDates(trip: Pick<Trip, 'outbound' | 'homeward'>, cities: City[]): boolean {
+  return !!knownSpan(trip, cities);
 }
 
-/** Inclusive day span of the trip (1 for a same-day trip; 0 if no dates at all). */
+export function hasLegDates(cities: City[]): boolean {
+  return cities.some(
+    (c) =>
+      wallToInstant(c.arrival, c.tz) != null ||
+      wallToInstant(c.departure, c.tz) != null ||
+      isIsoDay(c.exit?.day),
+  );
+}
+
+/** Inclusive day span of the trip (1 for a same-day trip; 0 unless both ends are known). */
 export function tripDays(trip: Trip, cities: City[]): number {
   const s = tripStartIso(trip, cities);
-  if (!s) return 0;
-  const e = tripEndIso(trip, cities) || s;
-  return Math.max(1, dayDiff(s, e) + 1);
+  const e = tripEndIso(trip, cities);
+  if (!s || !e) return 0;
+  return Math.max(0, dayDiff(s, e) + 1);
+}
+
+/**
+ * The nights one stay is known to have lasted: its arrival and its departure
+ * both on the clock. Undefined otherwise — a stay with no dates is a stay of
+ * unknown length, not a night.
+ */
+export function knownStayNights(c: Pick<City, 'arrival' | 'departure' | 'tz'>): number | undefined {
+  const [arr, dep] = [wallToInstant(c.arrival, c.tz), wallToInstant(c.departure, c.tz)];
+  // A departure before the arrival is a stay of no known length, not a night.
+  if (arr == null || dep == null || legOrderProblem({ ...c, name: '' })) return undefined;
+  return Math.max(1, dayDiff(c.arrival!, c.departure!));
 }
 
 /** Hotel nights: summed from hotel legs when times exist, else inferred from the span. */
@@ -153,14 +217,13 @@ export function tripHotelNights(trip: Trip, cities: City[]): number {
   for (const l of legs) {
     if (l.sleep === 'hotel') {
       haveInfo = true;
-      nights +=
-        l.arrivalMs != null && l.departureMs != null
-          ? Math.max(1, dayDiff(l.arrival!, l.departure!))
-          : 1;
+      const stay = knownStayNights(l);
+      if (stay == null) return 0;
+      nights += stay;
     }
   }
   if (haveInfo) return nights;
-  if (trip.accommodation) return Math.max(1, tripDays(trip, cities) - 1);
+  if (trip.accommodation) return Math.max(0, tripDays(trip, cities) - 1);
   return 0;
 }
 
@@ -214,9 +277,11 @@ export function tripDisplayName(trip: Trip, cities: City[]): string {
 
 /** Compact date label: 'Oct 2024', 'Oct–Nov 2024', or 'Dec 2024 – Jan 2025'. */
 export function tripDateLabel(trip: Trip, cities: City[]): string {
-  const s = tripStartIso(trip, cities);
+  // Whichever end is known places the trip in its month.
+  const [start, end] = [tripStartIso(trip, cities), tripEndIso(trip, cities)];
+  const s = start || end;
   if (!s) return '';
-  const e = tripEndIso(trip, cities) || s;
+  const e = end || s;
   const sd = new Date(`${s}T00:00:00`);
   const ed = new Date(`${e}T00:00:00`);
   const mon = (d: Date) => d.toLocaleDateString('en-GB', { month: 'short' });
@@ -332,7 +397,7 @@ export function scenarioPattern(n: StopoverScenario): {
 export interface LegIssue {
   cityId: string;
   /** 'order': departs before it arrives (refused on save). Others are warnings. */
-  kind: 'order' | 'overlap' | 'outbound' | 'pattern';
+  kind: 'order' | 'overlap' | 'outbound' | 'home' | 'pattern';
   message: string;
 }
 
@@ -346,6 +411,11 @@ export function legOrderProblem(
   const arr = wallToInstant(c.arrival, c.tz);
   const dep = wallToInstant(c.departure, c.tz);
   if (arr == null || dep == null || dep >= arr) return undefined;
+  if (
+    c.arrival!.slice(0, 10) === c.departure!.slice(0, 10) &&
+    (timedInstant(c.arrival, c.tz) == null || timedInstant(c.departure, c.tz) == null)
+  )
+    return undefined;
   return `${c.name || 'This leg'}: departure (${wallLabel(c.departure!)}) is before arrival (${wallLabel(c.arrival!)}). Change the one that's wrong — if you're moving both later, set the departure first.`;
 }
 
@@ -374,12 +444,22 @@ export function legIssues(trip: Trip, cities: City[]): LegIssue[] {
   }
   const out0 = trip.outbound;
   const firstLeg = legs[0];
-  const outAt = wallToInstant(out0?.at, out0?.tz ?? HOME_TZ);
+  const outAt = timedInstant(out0?.at, out0?.tz ?? HOME_TZ);
   if (outAt != null && firstLeg?.arrivalMs != null && firstLeg.arrivalMs < outAt) {
     out.push({
       cityId: firstLeg.id,
       kind: 'outbound',
       message: `${firstLeg.name} arrival (${wallLabel(firstLeg.arrival!)}) is before you leave home (${wallLabel(out0!.at!)}). Check the date of either.`,
+    });
+  }
+  const lastLeg = legs.at(-1);
+  const home = trip.homeward;
+  const landsAt = timedInstant(home?.at, home?.tz ?? HOME_TZ);
+  if (landsAt != null && lastLeg?.departureMs != null && landsAt <= lastLeg.departureMs) {
+    out.push({
+      cityId: lastLeg.id,
+      kind: 'home',
+      message: `The flight home lands (${wallLabel(home!.at!)}) before it leaves ${lastLeg.name} (${wallLabel(lastLeg.departure!)}). Check the date of either.`,
     });
   }
   return out;
@@ -470,7 +550,8 @@ export function journeyRhythm(cities: City[]): { name: string; part: string }[] 
     .filter((l) => l.name)
     .map((l) => {
       if (l.sleep === 'hotel') {
-        const n = l.arrival && l.departure ? Math.max(1, dayDiff(l.arrival, l.departure)) : 1;
+        const n = knownStayNights(l);
+        if (n == null) return { name: l.name, part: 'hotel stay' };
         return { name: l.name, part: `${n} night${n > 1 ? 's' : ''}` };
       }
       if (l.sleep === 'airport') return { name: l.name, part: 'airport night' };
@@ -478,15 +559,17 @@ export function journeyRhythm(cities: City[]): { name: string; part: string }[] 
         l.arrivalMs != null && l.departureMs != null
           ? Math.round((l.departureMs - l.arrivalMs) / 3_600_000)
           : 0;
-      return { name: l.name, part: h && h < 5 ? `${h}h stop` : 'day' };
+      return { name: l.name, part: h > 0 && h < 5 ? `${h}h stop` : 'day' };
     });
 }
 
-/** '16–17 Oct', '30 Oct – 2 Nov', or '' — from the legs' local dates. */
+/** '16–17 Oct', '30 Oct – 2 Nov', 'from 16 Oct', or '' — from the legs' local dates. */
 export function shortDateSpan(trip: Trip, cities: City[]): string {
   const s = tripStartIso(trip, cities);
-  if (!s) return '';
-  const e = tripEndIso(trip, cities) || s;
+  const e = tripEndIso(trip, cities);
+  // One end known is not a one-day trip.
+  if (!s || !e)
+    return s || e ? `${s ? 'from' : 'until'} ${wallLabel(s || e, { weekday: false })}` : '';
   const a = wallLabel(s, { weekday: false });
   const b = wallLabel(e, { weekday: false });
   if (a === b) return a;

@@ -12,7 +12,7 @@
   } from '../lib/moments';
   import { liveQuery } from 'dexie';
   import { db } from '../lib/db';
-  import { preparePhotos, photoTime } from '../lib/photos';
+  import { originalAtCurrentMoment, preparePhotos, photoTime } from '../lib/photos';
   import { hasPin } from '../lib/maps';
   import PhotoGallery from './PhotoGallery.svelte';
   import { activeLegId } from '../lib/trip-shape';
@@ -188,14 +188,22 @@
       };
       const addedPhotos = await preparePhotos(files, { tripId: trip.id, kind: 'stop', stopId, tz });
       let writtenId: string | undefined;
-      await db.transaction('rw', db.moments, db.photos, db.stops, db.cities, async () => {
-        if (savedId) await updateMoment(savedId, fields, original ?? undefined);
-        else writtenId = await addMoment({ tripId: trip.id, ...fields });
-        if (addedPhotos.length)
-          await db.photos.bulkAdd(
-            addedPhotos.map((p) => ({ ...p, momentId: savedId ?? writtenId! })),
-          );
-      });
+      await db.transaction(
+        'rw',
+        [db.trips, db.moments, db.photos, db.stops, db.cities, db.kv],
+        async () => {
+          if (savedId) await updateMoment(savedId, fields, original ?? undefined);
+          else writtenId = await addMoment({ tripId: trip.id, ...fields });
+          if (addedPhotos.length)
+            await db.photos.bulkAdd(
+              await Promise.all(
+                addedPhotos.map((p) =>
+                  originalAtCurrentMoment({ ...p, momentId: savedId ?? writtenId! }),
+                ),
+              ),
+            );
+        },
+      );
       savedId = savedId ?? writtenId;
       files = [];
       dialogEl.close();

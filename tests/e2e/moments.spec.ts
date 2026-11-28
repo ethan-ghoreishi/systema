@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, seedWalkthrough } from './fixtures';
 import { FakeNas, device, sync } from './nas-fake';
 
 // Off-plan moments, library imports in capture order, and journal photos by
@@ -133,6 +133,7 @@ test('a moment off the plan, with library photos in the order they were taken', 
   await page.getByRole('link', { name: 'Plan' }).click();
   await page.getByRole('tab', { name: 'Journal' }).click();
   await expect(page.locator('.journal-photo figcaption').first()).toHaveText('Portico concert');
+
   await expect(page.locator('.journal-gallery .journal-photo')).toHaveCount(1); // the other one
 });
 
@@ -669,4 +670,72 @@ test('retrospective Moments keep unknown, approximate and date-only times throug
       { title: 'approximate memory', precision: 'approximate' },
     ]),
   );
+});
+
+test('both journal photographs open enlarged, the right one each time, and close to the same place', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const t = await seedWalkthrough(page);
+  await page.goto(`/#/trip/${t.trip}/plan`);
+  await page.getByRole('tab', { name: 'Journal' }).click();
+  const viewer = page.getByRole('dialog', { name: 'Photograph' });
+  const pane = page.locator('.screen-body');
+  const scroll = () => pane.evaluate((e) => e.scrollTop);
+  const hashOf = (id: string) =>
+    page.evaluate(async (id) => {
+      const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+      const { sha256Hex } = await import(/* @vite-ignore */ '/src/lib/photos.ts');
+      return sha256Hex(await (await db.photos.get(id))!.blob.arrayBuffer());
+    }, id);
+  const shown = () =>
+    viewer.locator('img').evaluate(async (img: HTMLImageElement) => {
+      const { sha256Hex } = await import(/* @vite-ignore */ '/src/lib/photos.ts' as string);
+      return sha256Hex(await (await fetch(img.src)).arrayBuffer());
+    });
+
+  for (const [label, caption, id, how] of [
+    ['Enlarge photo of Courtyard music', 'Courtyard music', t.inline, 'button'],
+    ['Enlarge photo of Market hall', 'Market hall', t.leftover, 'escape'],
+  ] as const) {
+    const open = page.getByRole('button', { name: label });
+    await open.scrollIntoViewIfNeeded();
+    await expect(open.locator('img')).toBeVisible();
+    // A lazy thumbnail can change the button's height before the tap.
+    await open.locator('img').evaluate((img: HTMLImageElement) => img.decode());
+    await open.scrollIntoViewIfNeeded();
+    const at = await scroll();
+    expect(at).toBeGreaterThan(0);
+    // With the keyboard as well as a tap.
+    if (how === 'escape') {
+      await open.focus();
+      await page.keyboard.press('Enter');
+    } else await open.click();
+    await expect(viewer.getByRole('heading', { name: caption })).toBeVisible();
+    await expect(viewer.locator('img')).toBeVisible();
+    expect(await shown()).toBe(await hashOf(id));
+    // Enlarged: as wide as the sheet, and wider when zoomed.
+    const width = () => viewer.locator('img').evaluate((i) => i.getBoundingClientRect().width);
+    const fit = await width();
+    expect(fit).toBeGreaterThan(250);
+    await viewer.getByRole('button', { name: 'Zoom in' }).click();
+    expect(await width()).toBeGreaterThan(fit * 2);
+    await viewer.getByRole('button', { name: 'Fit to screen' }).click();
+    if (how === 'escape') await page.keyboard.press('Escape');
+    else await viewer.getByRole('button', { name: 'Close photo' }).click();
+    await expect(viewer).toHaveCount(0);
+    expect(Math.abs((await scroll()) - at)).toBeLessThanOrEqual(1);
+    await expect(open).toBeFocused();
+  }
+  // The text, its placeholder and the captions are as they were.
+  await expect(page.locator('.journal-photo figcaption')).toHaveText([
+    'Courtyard music',
+    'Market hall',
+  ]);
+  expect(
+    await page.evaluate(async (id) => {
+      const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+      return (await db.trips.get(id))!.journalText!.match(/\[photo: P-[0-9a-f]{6}\]/g)?.length;
+    }, t.trip),
+  ).toBe(1);
 });

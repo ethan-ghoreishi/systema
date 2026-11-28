@@ -153,10 +153,13 @@ test('Test connection tells a wrong token, a size limit, CORS and no connection 
 
   expect((await test()).ok).toBe(true);
 
-  await app(phone, (m) => (m.settingsStore.current.nasToken = 'wrong-token-value'));
+  const wrongToken = await app(
+    phone,
+    (m) => (m.settingsStore.current.nasToken = crypto.randomUUID()),
+  );
   const bad = await test();
   expect(bad.checks.find((c: any) => c.label === 'Token')).toMatchObject({ ok: false });
-  expect(JSON.stringify(bad)).not.toContain('wrong-token-value');
+  expect(JSON.stringify(bad)).not.toContain(wrongToken);
   await app(phone, (m) => (m.settingsStore.current.nasToken = 'synthetic'));
 
   nas.version = 1;
@@ -197,34 +200,75 @@ test('a damaged copy on this device never overwrites a good copy on the NAS', as
 }) => {
   const nas = new FakeNas();
   const phone = await device(makeContext, nas);
-  const { ids } = await tripWithPhotos(phone, [500, 600]);
-  await sync(phone);
-  const good = [Buffer.from(nas.photos.get(ids[0])!), Buffer.from(nas.photos.get(ids[1])!)];
+  const { ids } = await tripWithPhotos(phone, [500, 600, 700]);
+  // The third original predates recorded sizes and digests on both devices.
+  await app(
+    phone,
+    (m, id) => m.db.photos.update(id, { sha256: undefined, bytes: undefined }),
+    ids[2],
+  );
+  expect(await sync(phone)).toMatchObject({ ok: true });
+  const good = [Buffer.alloc(500, 1), Buffer.alloc(600, 2), Buffer.alloc(700, 3)];
+  expect(ids.map((id) => nas.photos.get(id))).toEqual(good);
+  const posts = nas.photoPosts;
 
-  // Both local copies go bad (as WebKit storage has done); the second is an
-  // older photo with no recorded size or hash. A check then asks for both again.
+  // The second loses its local identity, but the NAS still knows its digest.
   await app(
     phone,
     async (m, ids: string[]) => {
       await m.db.photos.update(ids[0], { blob: new Blob(['damaged'], { type: 'image/png' }) });
-      const old = await m.db.photos.get(ids[1]);
-      delete old.sha256;
-      delete old.bytes;
-      await m.db.photos.put({ ...old, blob: new Blob(['damaged too'], { type: 'image/png' }) });
+      await m.db.photos.update(ids[1], {
+        blob: new Blob([new Uint8Array(600)]),
+        sha256: undefined,
+        bytes: undefined,
+      });
+      await m.db.photos.update(ids[2], { blob: new Blob(['damaged too']) });
       await m.db.kv.put({
         key: 'local:nasPhotoState',
-        value: { [ids[0]]: 'redo', [ids[1]]: 'redo' },
+        value: Object.fromEntries(ids.map((id) => [id, 'redo'])),
       });
     },
     ids,
   );
+  nas.serve.set(ids[1], Buffer.alloc(600, 9));
+  const first = await sync(phone);
+  expect(first.message).toContain('not the original saved');
+  expect(first.message).toContain('1 photo downloaded'); // matching metadata, damaged held file
+  const checked = await app(phone, (m) => m.nasBackup.check());
+  expect(checked.message).toContain('not the original that was saved');
+  expect(checked.message).not.toContain('will upload again');
+  nas.serve.clear();
   const outcome = await sync(phone);
   expect(outcome.partial).toBe(true);
-  expect([nas.photos.get(ids[0]), nas.photos.get(ids[1])]).toEqual(good); // untouched
+  expect(ids.map((id) => nas.photos.get(id))).toEqual(good);
+  expect(nas.photoPosts - posts).toBe(1); // only the original without a recorded identity was sent
   const failures = await app(phone, (m) => m.nasBackup.failures);
-  expect(failures[ids[0]].kind).toBe('unreadable'); // not sent at all
-  expect(failures[ids[1]]).toMatchObject({ kind: 'verify' });
-  expect(failures[ids[1]].error).toContain('the NAS copy is left as it is');
+  expect(failures[ids[0]]).toBeUndefined(); // recovered instead of being sent
+  expect(failures[ids[1]]).toBeUndefined();
+  expect(outcome.message).toContain('1 photo downloaded');
+  expect(
+    await app(
+      phone,
+      async (m, id) => [...new Uint8Array(await (await m.db.photos.get(id)).blob.arrayBuffer())],
+      ids[0],
+    ),
+  ).toEqual([...good[0]]);
+  const recovered = await app(
+    phone,
+    async (m, id) => ({
+      active: [...new Uint8Array(await (await m.db.photos.get(id)).blob.arrayBuffer())],
+      previous: [
+        ...new Uint8Array(
+          await (await m.db.kv.get('local:previous-original:' + id)).value.arrayBuffer(),
+        ),
+      ],
+    }),
+    ids[1],
+  );
+  expect(Buffer.from(recovered.active)).toEqual(good[1]);
+  expect(Buffer.from(recovered.previous)).toEqual(Buffer.alloc(600));
+  expect(failures[ids[2]]).toMatchObject({ kind: 'verify' });
+  expect(failures[ids[2]].error).toContain('the NAS copy is left as it is');
 });
 
 test('oversized photos at the front of the queue never hold back the data', async ({
@@ -293,4 +337,37 @@ test('a bare host works as the receiver address; a wrong token is never switched
   expect(await app(phone, (m) => m.settingsStore.current.nasUrl)).toBe(
     'https://nas.test/elsewhere.php',
   );
+});
+
+test('an unanswered photo check and an empty NAS file have distinct recovery states', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const phone = await device(makeContext, nas);
+  const {
+    ids: [id],
+  } = await tripWithPhotos(phone, [20]);
+  await app(phone, (m, id) => m.db.photos.update(id, { sha256: undefined, bytes: undefined }), id);
+  expect((await sync(phone)).ok).toBe(true);
+  const fresh = await device(makeContext, nas);
+  nas.version = 1;
+  const pattern = '**/*id=' + id + '*';
+  await fresh.route(pattern, (route) =>
+    route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'Later' }),
+  );
+  const checked = await app(fresh, (m) => m.nasBackup.check());
+  expect(checked.ok).toBe(false);
+  expect(checked.message).toContain('could not be checked');
+  expect(checked.message).not.toContain('not on the NAS');
+  await fresh.evaluate(() => (location.hash = '/settings'));
+  await fresh.getByText('1 photo listed but not here yet').click();
+  await expect(fresh.getByText('The NAS could not confirm this file')).toBeVisible();
+  await expect(fresh.getByRole('button', { name: /Stop looking/ })).toHaveCount(0);
+  await fresh.unroute(pattern);
+  nas.version = 4;
+  nas.photos.set(id, Buffer.alloc(0));
+  const empty = await app(fresh, (m) => m.nasBackup.check());
+  expect(empty.ok).toBe(false);
+  expect(empty.message).toContain('not the original that was saved');
+  await expect(fresh.getByText("not the original's bytes")).toBeVisible();
 });

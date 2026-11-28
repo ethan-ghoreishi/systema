@@ -11,7 +11,9 @@
  * has a newer one the push is refused — "stale", nothing written — and the app
  * merges again, so the newest snapshot here is never one that is missing
  * another device's work. An app that sends no parent is allowed through
- * unchecked.
+ * unchecked. A push that leaves out an original the newest snapshot lists,
+ * without recording it as deleted, is refused too: it would make the NAS
+ * forget that original.
  *
  * Photos are idempotent (same id never written twice, unless the app asks to
  * replace a copy whose size or SHA-256 doesn't match the original). Every
@@ -23,7 +25,8 @@
  * is never served. Nothing is ever read or deleted outside this folder.
  *
  * Diagnostics (used by the app's Test connection):
- *   GET  (no kind)        version, upload size limit, whether the folder is writable
+ *   GET  (no kind)        version, upload size limit, whether the folder is
+ *                         writable and a token has been set; writes nothing
  *   POST ?kind=probe      echoes the size it received, writes nothing
  *   GET  ?kind=photos     every stored photo's id and size (the remote manifest)
  *   GET  ?kind=photo&meta=1  one stored photo's size and SHA-256
@@ -36,14 +39,21 @@
  * the web server's access log.
  *
  * SETUP: set $TOKEN to a long random string, and enter the same value in
- * systema -> Settings -> NAS sync. See docs/nas-backup-setup.md.
+ * systema -> Settings -> NAS sync. Until it is changed every request but the
+ * version check is refused. See docs/nas-backup-setup.md.
  */
 
 $TOKEN = 'CHANGE ME: a long random string';
 $KEEP_DATA = 60; // most recent data snapshots to keep
 $KEEP_DAYS = 90; // plus the newest snapshot of each of this many days
+// Where everything is kept. Beside this file is inside the web root, so the web
+// server — not this script and not the token — decides whether its files can
+// be fetched directly. A folder outside every web root cannot be, e.g.
+//   $BASE = '/volume1/systema-private/systema-backups';
+// Moving there and back is moving the folder and changing this line; see
+// docs/nas-backup-setup.md, which also says how to check which one you have.
 $BASE = __DIR__ . '/systema-backups';
-$VERSION = 3;
+$VERSION = 4;
 
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
@@ -94,12 +104,24 @@ function ini_bytes($key) {
 }
 
 /**
+ * Whether this copy has been given a token of its own. The one it ships with
+ * is in a public repository, so anybody who has read it would be let in: until
+ * it is changed, nothing but the version check below answers.
+ */
+function token_set($token) {
+  return trim($token) !== '' && !in_array($token, [
+    'CHANGE ME: a long random string',
+    'CHANGE-ME-to-a-long-random-string', // as earlier versions shipped it
+  ], true);
+}
+
+/**
  * The token, from the X-Systema-Token header (current app) or the ?token=
  * query (older app versions, which must keep working).
  */
 function token_ok($token) {
-  $sent = (string) ($_SERVER['HTTP_X_SYSTEMA_TOKEN'] ?? $_GET['token'] ?? '');
-  return $token !== '' && hash_equals($token, $sent);
+  $sent = $_SERVER['HTTP_X_SYSTEMA_TOKEN'] ?? $_GET['token'] ?? '';
+  return token_set($token) && is_string($sent) && hash_equals($token, $sent);
 }
 
 /**
@@ -123,8 +145,8 @@ function protect_folder($dir) {
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
   $kind = $_GET['kind'] ?? '';
   if ($kind === '') {
-    @mkdir($BASE, 0770, true);
-    protect_folder($BASE);
+    // Open to anyone who can reach this address, so it says nothing about what
+    // is stored and touches nothing: the folder is made by the first upload.
     reply(200, [
       'ok' => true,
       'service' => 'systema-backup',
@@ -134,7 +156,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
       // script's headers: the reply loses its CORS header and the app sees
       // the upload fail, although the file may have been stored.
       'displayErrors' => (bool) ini_get('display_errors'),
-      'writable' => is_writable($BASE),
+      'writable' => is_writable(is_dir($BASE) ? $BASE : dirname($BASE)),
+      'tokenSet' => token_set($TOKEN),
     ]);
   }
   if (!token_ok($TOKEN)) {
@@ -231,17 +254,55 @@ if ($kind === 'probe') {
 @mkdir($BASE . '/photos', 0770, true);
 protect_folder($BASE);
 
-/** The newest stored snapshot's own id, or '' if there is none to read. */
-function newest_id($dir) {
+/** The newest stored snapshot, decoded, or null if there is none to read. */
+function newest_snapshot($dir) {
   $files = glob($dir . '/systema-data-*.json');
   if (!$files) {
-    return '';
+    return null;
   }
   sort($files);
   $snapshot = json_decode((string) @file_get_contents(end($files)), true);
-  return is_array($snapshot) && isset($snapshot['sync']['id'])
-    ? (string) $snapshot['sync']['id']
-    : '';
+  return is_array($snapshot) ? $snapshot : null;
+}
+
+/** The newest stored snapshot's own id, or '' if there is none to read. */
+function newest_id($dir) {
+  $snapshot = newest_snapshot($dir);
+  return isset($snapshot['sync']['id']) ? (string) $snapshot['sync']['id'] : '';
+}
+
+/** The ids of the originals a snapshot lists, embedded or not. */
+function listed_originals($snapshot) {
+  $ids = [];
+  foreach ((array) ($snapshot['photosMeta'] ?? []) as $m) {
+    if (isset($m['id'])) {
+      $ids[(string) $m['id']] = true;
+    }
+  }
+  foreach ((array) ($snapshot['photos'] ?? []) as $p) {
+    if (isset($p['meta']['id'])) {
+      $ids[(string) $p['meta']['id']] = true;
+    }
+  }
+  return $ids;
+}
+
+/**
+ * How many originals the newest snapshot lists that this one neither lists
+ * nor records as deleted ('deleted-photo:<id>').
+ */
+function dropped_originals($current, $incoming) {
+  if (!is_array($current) || !is_array($incoming)) {
+    return 0;
+  }
+  $kept = listed_originals($incoming);
+  foreach ((array) ($incoming['settings'] ?? []) as $row) {
+    $key = (string) ($row['key'] ?? '');
+    if (strpos($key, 'deleted-photo:') === 0) {
+      $kept[substr($key, strlen('deleted-photo:'))] = true;
+    }
+  }
+  return count(array_diff_key(listed_originals($current), $kept));
 }
 
 if ($kind === 'data') {
@@ -282,6 +343,19 @@ if ($kind === 'data') {
         'error' => 'a newer snapshot is already on the NAS',
       ]);
     }
+  }
+  // An original stays listed until a push records it as deleted. A writer
+  // that rebuilds the list from the files it holds (the app before this
+  // receiver's version, on a device the NAS had no file to give) would make the NAS
+  // forget one, and what it was for with it. Refused, nothing written: that
+  // device keeps its work, and its push goes through once it is updated.
+  $dropped = dropped_originals(newest_snapshot($BASE . '/data'), json_decode($body, true));
+  if ($dropped > 0) {
+    $release();
+    reply(200, [
+      'ok' => false,
+      'error' => 'nothing was stored: this push leaves out ' . $dropped . ' original(s) the NAS lists. If this device runs an older systema, update it, then sync again',
+    ]);
   }
   // Microseconds keep two devices pushing in the same second from overwriting
   // each other; names still sort chronologically. The random tail is what

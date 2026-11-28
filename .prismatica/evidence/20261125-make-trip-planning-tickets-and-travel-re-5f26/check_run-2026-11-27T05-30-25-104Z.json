@@ -1,0 +1,169 @@
+{
+  "contractId": "20261125-make-trip-planning-tickets-and-travel-re-5f26",
+  "event": "check_run",
+  "at": "2026-11-27T05:30:25.104Z",
+  "pass": false,
+  "outcomes": [
+    {
+      "name": "typecheck",
+      "status": "pass",
+      "detail": "npm run check"
+    },
+    {
+      "name": "lint",
+      "status": "pass",
+      "detail": "npm run lint"
+    },
+    {
+      "name": "unit",
+      "status": "pass",
+      "detail": "npx vitest run --reporter=json"
+    },
+    {
+      "name": "build",
+      "status": "pass",
+      "detail": "npm run build"
+    },
+    {
+      "name": "journeys",
+      "status": "fail",
+      "detail": "`npx playwright test` exited 1"
+    },
+    {
+      "name": "secrets",
+      "status": "fail",
+      "detail": "possible secrets: tests/e2e/nas-health.spec.ts (generic-assigned-secret)"
+    },
+    {
+      "name": "scope",
+      "status": "pass",
+      "detail": "78 changed file(s), all in scope"
+    },
+    {
+      "name": "traceability",
+      "status": "pass",
+      "detail": "6 acceptance check(s) trace to passing tests"
+    },
+    {
+      "name": "docs-delta",
+      "status": "pass",
+      "detail": "all required docs were updated"
+    },
+    {
+      "name": "contract-state",
+      "status": "pass",
+      "detail": "contract collections are internally consistent"
+    },
+    {
+      "name": "instruction-budget",
+      "status": "pass",
+      "detail": "prismatica-instructions/2: claude 2283 of 32768 bytes (CLAUDE.md 11 B, AGENTS.md 2272 B); codex 2272 of 32768 bytes (AGENTS.md 2272 B)"
+    },
+    {
+      "name": "atlas-uncommitted-main",
+      "status": "pass",
+      "detail": "no uncommitted Atlas records on main"
+    },
+    {
+      "name": "truth-integrity",
+      "status": "pass",
+      "detail": "12 flow(s) + rules verified"
+    },
+    {
+      "name": "flow-proposals",
+      "status": "pass",
+      "detail": "7 Flow proposal(s) can be approved as filed"
+    },
+    {
+      "name": "atlas-impact",
+      "status": "pass",
+      "detail": "flow report covers what this change touches"
+    },
+    {
+      "name": "implementation",
+      "status": "pass",
+      "detail": "attribution, not proof: prismatica 0.12.0 · build sha256:f6e81d1349bc5133 · installed package, not registry-verified"
+    }
+  ],
+  "changedFiles": [
+    "README.md",
+    "docs/iphone-mac-acceptance.md",
+    "docs/nas-backup-setup.md",
+    "nas/systema-backup.php",
+    "src/app.css",
+    "src/components/AttachmentViewer.svelte",
+    "src/components/BeforeYouGo.svelte",
+    "src/components/BookNeed.svelte",
+    "src/components/ConflictList.svelte",
+    "src/components/DepartureEditor.svelte",
+    "src/components/ExpenseCapture.svelte",
+    "src/components/FinderImport.svelte",
+    "src/components/JournalView.svelte",
+    "src/components/NextDeparture.svelte",
+    "src/components/OptionEditor.svelte",
+    "src/components/PhotoGallery.svelte",
+    "src/components/TripCover.svelte",
+    "src/components/TripDocuments.svelte",
+    "src/components/tabs/ExpensesTab.svelte",
+    "src/components/tabs/PlanTab.svelte",
+    "src/lib/attachments.ts",
+    "src/lib/backup-validation.ts",
+    "src/lib/conflicts.ts",
+    "src/lib/csv.ts",
+    "src/lib/db.ts",
+    "src/lib/expense-defaults.ts",
+    "src/lib/expenses.ts",
+    "src/lib/export.ts",
+    "src/lib/insights.ts",
+    "src/lib/nas-diagnostics.ts",
+    "src/lib/nas.svelte.ts",
+    "src/lib/needs.ts",
+    "src/lib/opportunities.ts",
+    "src/lib/options.ts",
+    "src/lib/photo-format.ts",
+    "src/lib/photos.ts",
+    "src/lib/prep.ts",
+    "src/lib/readiness.ts",
+    "src/lib/sync.ts",
+    "src/lib/trip-shape.ts",
+    "src/lib/trips.ts",
+    "src/lib/tz.ts",
+    "src/lib/ui-memory.ts",
+    "src/lib/zip.ts",
+    "src/routes/Home.svelte",
+    "src/routes/NewTrip.svelte",
+    "src/routes/Opportunity.svelte",
+    "src/routes/Settings.svelte",
+    "src/routes/TripEdit.svelte",
+    "tests/e2e/backup.spec.ts",
+    "tests/e2e/booking-workflow.spec.ts",
+    "tests/e2e/expenses.spec.ts",
+    "tests/e2e/fixtures.ts",
+    "tests/e2e/mobile.spec.ts",
+    "tests/e2e/moments.spec.ts",
+    "tests/e2e/nas-fake.ts",
+    "tests/e2e/nas-health.spec.ts",
+    "tests/e2e/opportunities.spec.ts",
+    "tests/e2e/php-receiver.spec.ts",
+    "tests/e2e/production-readiness.spec.ts",
+    "tests/e2e/roundtrip.spec.ts",
+    "tests/e2e/sync.spec.ts",
+    "tests/e2e/travel-reliability.spec.ts",
+    "tests/fixtures/reliability/finder-results.csv",
+    "tests/fixtures/reliability/sample-ticket.pdf",
+    "tests/pwa/update.spec.ts",
+    "tests/unit/attachments.test.ts",
+    "tests/unit/backup-validation.test.ts",
+    "tests/unit/compat.test.ts",
+    "tests/unit/csv.test.ts",
+    "tests/unit/export.test.ts",
+    "tests/unit/insights.test.ts",
+    "tests/unit/needs.test.ts",
+    "tests/unit/options.test.ts",
+    "tests/unit/photos.test.ts",
+    "tests/unit/readiness.test.ts",
+    "tests/unit/sync.test.ts",
+    "tests/unit/trip-shape.test.ts"
+  ],
+  "prismaticaVersion": "0.12.0"
+}

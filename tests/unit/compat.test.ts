@@ -83,6 +83,14 @@ function snapshot(): Backup {
           transferAt: '17:05',
           transferArr: '17:30',
           payOnDay: false,
+          // Whose ticket the hop is on, how long the stop takes to reach, where
+          // the flight was found: all new, all ignored there.
+          approachMin: 12,
+          ticketBy: 'flight:outbound',
+          ticketOnDay: false,
+          link: 'https://example.test/hop',
+          // A day known before its clock time: new, carried unread there.
+          day: '2026-10-16',
         },
       },
     ],
@@ -125,6 +133,7 @@ function snapshot(): Backup {
         shared: true,
         gbpManual: true,
         need: 'flight:outbound',
+        needLeg: 'c1',
         quote: { amountGBP: 80, note: '£40 each × 2, as quoted' },
         skeleton: false,
         order: 0,
@@ -168,6 +177,7 @@ function snapshot(): Backup {
             backFlights: 'Vueling 7642',
             outFarePP: 40,
             backFarePP: 45,
+            finderFarePP: 85.01,
             finderPP: 120,
             usableH: 18.5,
             groundH: 22,
@@ -208,9 +218,36 @@ function snapshot(): Backup {
       },
     ],
     fxRates: [],
-    settings: [],
+    settings: [
+      {
+        key: 'doc-link:d1-0000000:need:flight:c1',
+        value: { docId: 'd1-0000000', tripId: 't1', kind: 'need', ref: 'flight:c1', at: 3 },
+      },
+      {
+        key: 'doc-link:d1-0000000:expense:e1',
+        value: { docId: 'd1-0000000', tripId: 't1', kind: 'expense', ref: 'e1', at: 4 },
+      },
+      // An older receipt taken off its own expense: a row the old build carries unread.
+      {
+        key: 'doc-link:r1-0000000:expense:e1',
+        value: { docId: 'r1-0000000', tripId: 't1', kind: 'expense', ref: 'e1', at: 5, off: true },
+      },
+    ],
     photos: [],
     photosMeta: [
+      // A ticket: the kind older versions know, with a name they carry unread.
+      {
+        id: 'd1-0000000',
+        tripId: 't1',
+        stopId: null,
+        expenseId: null,
+        kind: 'receipt',
+        name: 'ticket.pdf',
+        mime: 'application/pdf',
+        bytes: 779,
+        sha256: 'cd',
+        createdAt: 3,
+      },
       {
         id: 'p1',
         tripId: 't1',
@@ -244,6 +281,44 @@ describe('mixed-version sync', () => {
       exit: { throughTicket: 'outbound' },
     });
     expect(merged.stops[0]).toMatchObject({ guide: { anchor: 'Anatomical theatre' } });
+  });
+
+  // Historical v1 archives can contain early document rows. The frozen merge
+  // covers the in-memory record shape; roundtrip.spec exercises the old writer.
+  it('the previous merge carries documents and links through an unrelated edit', () => {
+    const s = snapshot();
+    const recs = { ...s, kv: s.settings, photosMeta: s.photosMeta! } as unknown as SyncRecords;
+    const local = {
+      ...recs,
+      trips: [{ ...recs.trips[0], planText: 'Edited there', updatedAt: 9 }],
+    };
+    const { merged } = oldMerge(recs as any, local as any, recs as any, true);
+    expect(merged.trips[0].planText).toBe('Edited there');
+    expect(merged.kv).toEqual(s.settings);
+    expect(merged.photosMeta.find((p) => p.id === 'd1-0000000')).toEqual(s.photosMeta![0]);
+    expect(merged.expenses[0]).toMatchObject({ needLeg: 'c1' });
+    expect(merged.cities[0].exit).toMatchObject({
+      approachMin: 12,
+      ticketBy: 'flight:outbound',
+      link: 'https://example.test/hop',
+      day: '2026-10-16',
+    });
+    // …and the snapshot it would push is one this version accepts whole.
+    expect(() =>
+      validateBackup({ ...s, ...merged, settings: merged.kv, photos: [] }),
+    ).not.toThrow();
+  });
+
+  // The previous importer keeps documents and drops what each is for, so a
+  // backup file holding links is one it must refuse before writing anything.
+  // The current writer uses the same upgrade boundary for NAS snapshots.
+  it('a backup file holding document links is refused by the previous reader, read by this one', () => {
+    const s = snapshot();
+    expect(s.settings.some((r) => r.key.startsWith('doc-link:'))).toBe(true);
+    const file = { ...s, version: 2 };
+    expect(() => oldValidate(file)).toThrow(/version 1/);
+    expect(() => validateBackup(file)).not.toThrow();
+    expect(() => validateBackup({ ...s, version: 3 })).toThrow();
   });
 
   it("carries a moment's own place and kept zone through a merge", () => {

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, seedWalkthrough } from './fixtures';
 import { device, FakeNas, sync } from './nas-fake';
 
 // Synthetic data in fresh browser contexts only. See
@@ -534,6 +535,7 @@ test('photo batch failures preserve committed records and retry without duplicat
         (await m.db.photos.toArray())
           .sort((a: any, b: any) => m.photoTime(a) - m.photoTime(b))
           .map(async (p: any) => ({
+            id: p.id,
             sha: await m.sha256Hex(await p.blob.arrayBuffer()),
             stopId: p.stopId,
             momentId: p.momentId ?? null,
@@ -677,16 +679,27 @@ test('photo batch failures preserve committed records and retry without duplicat
   await failPhotoWrites(page, 0);
   await sheet.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(sheet.getByRole('alert')).toContainText('Not saved: Synthetic quota exceeded');
-  await expect(sheet.getByText('1 receipt photo attached.')).toBeAttached();
+  // The picked receipt is still listed, waiting to be saved with the expense.
+  await expect(sheet.getByText('Saved with this expense')).toBeVisible();
   expect(await run(page, async (m) => m.db.expenses.count())).toBe(0);
   await allowPhotoWrites(page);
   await sheet.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(sheet).toHaveCount(0);
   const expense = await run(page, async (m) => (await m.db.expenses.toArray())[0]);
   expect(expense.amountLocal || expense.amountGBP).toBe(18);
-  expect((await photos()).filter((p) => p.expenseId === expense.id).map((p) => p.sha)).toEqual([
-    png,
-  ]);
+  // Kept with the trip and linked to the payment, not owned by it.
+  const receipts = await run(
+    page,
+    async (m, id: string) => {
+      const links = await m.db.kv.where('key').startsWith('doc-link:').toArray();
+      return links
+        .map((r: any) => r.value)
+        .filter((l: any) => l.kind === 'expense' && l.ref === id && !l.off)
+        .map((l: any) => l.docId);
+    },
+    expense.id,
+  );
+  expect((await photos()).filter((p) => receipts.includes(p.id)).map((p) => p.sha)).toEqual([png]);
   // The Stop's photos, from first to last, are exactly as saved above.
   const kept = [sha(existing), early, late, png, heic, webp];
   expect(
@@ -1417,4 +1430,75 @@ test('photo batch probe: 24 × 5 MiB and 1 × 20 MiB save in order with the page
   info.annotations.push({ type: 'probe', description: `${browserName}: ${JSON.stringify(r)}` });
   console.log(`photo probe ${info.project.name}: ${JSON.stringify(r)}`);
   expect(r).toMatchObject({ saved: 25, ids: 25, bytes: 140 * 1024 * 1024, inOrder: true });
+});
+
+// The owner's walkthrough starts from one file, picked in Settings on the
+// phone: no console, no NAS. This is that file, and everything the walkthrough
+// says to expect of it. With SYSTEMA_WALKTHROUGH_OUT set it is left there, with
+// the sample PDF beside it (see docs/iphone-mac-acceptance.md).
+test('the walkthrough file restores on a fresh device and shows what the walkthrough expects', async ({
+  page,
+  makeContext,
+}, info) => {
+  await page.goto('/');
+  await seedWalkthrough(page);
+  const zip = Buffer.from(
+    await page.evaluate(async () => {
+      const { buildZipBackup } = await import(/* @vite-ignore */ '/src/lib/export.ts');
+      return Array.from(new Uint8Array(await (await buildZipBackup()).arrayBuffer()));
+    }),
+  );
+  const out = process.env.SYSTEMA_WALKTHROUGH_OUT;
+  if (out && info.project.name === 'chromium') {
+    writeFileSync(join(out, 'systema-walkthrough.zip'), zip);
+    copyFileSync('tests/fixtures/reliability/sample-ticket.pdf', join(out, 'sample-ticket.pdf'));
+  }
+
+  const context = await makeContext({ timezoneId: 'Europe/London' });
+  const fresh = context.pages()[0] ?? (await context.newPage());
+  await fresh.clock.setFixedTime(new Date('2026-11-25T12:00:00Z'));
+  await fresh.goto('/#/settings');
+  await expect(fresh.getByText("NAS sync isn't set up on this device")).toBeVisible();
+  await fresh.locator('input[type="file"][accept*=".zip"]').setInputFiles({
+    name: 'systema-walkthrough.zip',
+    mimeType: 'application/zip',
+    buffer: zip,
+  });
+  const status = fresh.locator('#backup').getByRole('status');
+  await expect(status).toContainText(
+    'Backup checked: intact. This backup would add 1 trip(s), 2 leg(s), 0 stop(s), 0 expense(s), 2 moment(s), 1 destination(s) considered, 2 photo(s).',
+  );
+  await fresh.getByRole('button', { name: 'Restore these records' }).click();
+  await expect(status).toContainText('Added 1 trip(s)');
+
+  await fresh.goto('/#/');
+  await expect(fresh.locator('.trip-card', { hasText: 'Testhaven' })).toContainText(
+    'lowest fare £34 each, Fri 9 – Sat 10 Apr · lowest estimate about £78 each, Sat 17 Apr',
+  );
+  await fresh.locator('.trip-card', { hasText: 'Testhaven' }).click();
+  await expect(fresh.locator('.opt').first()).toContainText('£34 each, fare');
+  await expect(fresh.locator('.opt').first()).toContainText('Estimate about £97 each');
+  await fresh.getByRole('button', { name: 'Lowest estimate' }).click();
+  await expect(fresh.locator('.opt').first()).toContainText('£52 each, fare');
+  await expect(fresh.locator('.opt').first()).toContainText('Estimate about £78 each');
+
+  await fresh.goto('/#/');
+  await fresh.locator('.trip-card', { hasText: 'ZZ Verona and Tirana' }).click();
+  const card = fresh.getByRole('region', { name: 'Next departure' });
+  await expect(card).toContainText('Leave for STN by Fri 12 Mar, 02:13.');
+  await expect(card).toContainText('Flight home lands Mon 15 Mar, 00:35 at STN · home at 02:20.');
+  await expect(
+    fresh.locator('.before > .need .need-label').filter({ hasText: 'Ticket' }),
+  ).toHaveText(['Ticket out', 'Ticket Verona → Tirana', 'Ticket home']);
+  await fresh.getByRole('tab', { name: 'Journal' }).click();
+  for (const [name, caption] of [
+    ['Enlarge photo of Courtyard music', 'Courtyard music'],
+    ['Enlarge photo of Market hall', 'Market hall'],
+  ]) {
+    await fresh.getByRole('button', { name }).click();
+    const viewer = fresh.getByRole('dialog', { name: 'Photograph' });
+    await expect(viewer.getByRole('heading', { name: caption })).toBeVisible();
+    expect(await viewer.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(900);
+    await viewer.getByRole('button', { name: 'Close photo' }).click();
+  }
 });

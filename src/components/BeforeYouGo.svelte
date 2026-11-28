@@ -1,15 +1,20 @@
 <script lang="ts">
   import { liveQuery } from 'dexie';
-  import { db, type City, type Trip } from '../lib/db';
+  import { db, type City, type Photo, type Trip } from '../lib/db';
+  import { documentsFor, tripDocLinks, tripDocuments } from '../lib/attachments';
   import {
     STATE_WORD,
+    needDocRef,
     outstanding,
     setCheckedIn,
     tripIsOver,
     tripNeeds,
     type Need,
   } from '../lib/needs';
+  import { focusOpener } from '../lib/ui-memory';
+  import AttachmentViewer from './AttachmentViewer.svelte';
   import BookNeed from './BookNeed.svelte';
+  import Icon from './Icon.svelte';
 
   /**
    * What is still unresolved before this trip — worked out, not ticked.
@@ -36,6 +41,17 @@
   const needs = $derived(tripNeeds(trip, cities, $expensesQ ?? [], $stopsQ ?? [], now));
   const todo = $derived(outstanding(needs));
   const done = $derived(needs.filter((n) => n.done));
+  // On a ticket nobody has bought yet: not a second thing to sort out, but
+  // still a journey, and still changeable.
+  const riding = $derived(needs.filter((n) => n.kind === 'flight' && n.coveredBy && !n.done));
+
+  // The saved original is one tap from the line it answers for — including on
+  // a journey another ticket covers, where it is that ticket's.
+  const docsQ = liveQuery(() => tripDocuments(trip.id));
+  const linksQ = liveQuery(() => tripDocLinks(trip.id));
+  const docsOf = (need: Need): Photo[] =>
+    documentsFor($docsQ ?? [], $linksQ ?? [], { kind: 'need', ref: needDocRef(owner(need)) });
+  let opened = $state<{ doc: Photo; label: string } | null>(null);
 
   let booking = $state<Need | null>(null);
   let status = $state('');
@@ -44,13 +60,28 @@
   // do: pressing "Price it" on a ride already paid for was the wrong promise.
   const owner = (need: Need) => needs.find((n) => n.key === need.coveredBy) ?? need;
   const action = (need: Need) => {
+    // Which ticket a flight is on is said on the flight, not on that ticket.
+    if (need.kind === 'flight' && need.coveredBy) return 'Change';
     const o = owner(need);
     return o.state === 'paid' ? 'Edit' : o.done ? 'Price it' : 'Book it';
   };
   function openBooking(need: Need) {
-    booking = owner(need);
+    booking = need.kind === 'flight' ? need : owner(need);
   }
 </script>
+
+{#snippet originals(need: Need)}
+  {#each docsOf(need) as d (d.id)}
+    <button
+      class="icon-btn icon-btn--sm"
+      aria-label={`Open ${d.name?.trim() || 'document'} for ${need.label}`}
+      onclick={(e) => {
+        focusOpener(e);
+        opened = { doc: d, label: need.label };
+      }}><Icon name="plan" size={18} /></button
+    >
+  {/each}
+{/snippet}
 
 {#if trip.status !== 'done' && !over}
   <section class="card before" aria-labelledby="before-title">
@@ -69,6 +100,7 @@
           <span class="need-label">{need.label}</span>
           <span class="need-detail">{need.detail}</span>
         </span>
+        {@render originals(need)}
         {#if need.kind === 'checkin'}
           <button
             class="btn btn--ghost btn--sm"
@@ -86,6 +118,21 @@
       </div>
     {/each}
 
+    {#each riding as need (need.key)}
+      <div class="need need--done">
+        <span class="need-main">
+          <span class="need-label">{need.label}</span>
+          <span class="need-detail">{need.detail}</span>
+        </span>
+        {@render originals(need)}
+        <button
+          class="btn btn--ghost btn--sm"
+          aria-label={`${need.label}: ${action(need)}`}
+          onclick={() => openBooking(need)}>{action(need)}</button
+        >
+      </div>
+    {/each}
+
     {#if done.length}
       <details class="before-done">
         <summary class="section-title">{done.length} already sorted</summary>
@@ -99,6 +146,7 @@
                   >{/if}</span
               >
             </span>
+            {@render originals(need)}
             {#if need.kind === 'checkin'}
               <button
                 class="btn btn--ghost btn--sm"
@@ -130,4 +178,8 @@
 
 {#if booking}
   <BookNeed {trip} need={booking} onClose={() => (booking = null)} onDone={(m) => (status = m)} />
+{/if}
+
+{#if opened}
+  <AttachmentViewer photo={opened.doc} label={opened.label} onClose={() => (opened = null)} />
 {/if}

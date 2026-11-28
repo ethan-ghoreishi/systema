@@ -94,3 +94,12 @@ export function scrollMemory(node: HTMLElement, key: string) {
     },
   };
 }
+
+/**
+ * Put the focus on the control being tapped, as every engine but Safari's does
+ * by itself — so a dialog it opens has somewhere to return the focus to, and
+ * the page stays where it was when that dialog closes.
+ */
+export function focusOpener(e: Event): void {
+  (e.currentTarget as HTMLElement | null)?.focus({ preventScroll: true });
+}

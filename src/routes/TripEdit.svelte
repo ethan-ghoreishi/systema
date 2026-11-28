@@ -19,6 +19,7 @@
     deleteCity,
     deleteTrip,
     moveCity,
+    saveDeparture as saveDepartureEdit,
     updateCity,
     updateTrip,
   } from '../lib/trips';
@@ -35,7 +36,7 @@
     tripMetaLabel,
     type StopoverScenario,
   } from '../lib/trip-shape';
-  import { tripDepartures } from '../lib/readiness';
+  import { legExit, tripDepartures } from '../lib/readiness';
   import {
     HOME_TZ,
     allTimeZones,
@@ -52,11 +53,14 @@
 
   const tripQ = liveQuery(async () => (await db.trips.get(id)) ?? null);
   const citiesQ = liveQuery(() => db.cities.where('tripId').equals(id).sortBy('order'));
+  const expensesQ = liveQuery(() => db.expenses.where('tripId').equals(id).toArray());
   const trip = $derived($tripQ);
   const cities = $derived($citiesQ ?? []);
 
   let newCityName = $state('');
-  let newCityCurrency = $state('EUR');
+  // Nothing is assumed about money: a place is added without a currency until
+  // someone picks one.
+  let newCityCurrency = $state('');
 
   const sleepOptions: { v: SleepKind; label: string }[] = [
     { v: 'none', label: 'No overnight' },
@@ -109,17 +113,16 @@
   }
 
   const issues = $derived(trip ? [...legIssues(trip, cities), ...stopoverNotes(trip, cities)] : []);
-  const departures = $derived(trip ? tripDepartures(trip, cities) : []);
+  const departures = $derived(trip ? tripDepartures(trip, cities, $expensesQ ?? []) : []);
   let zonePickerFor = $state<string | null>(null);
   const zones = $derived(zonePickerFor ? allTimeZones() : []);
 
   async function addCityNow() {
     const name = newCityName.trim();
     if (!name) return;
-    const currency = (newCityCurrency.trim() || 'EUR').toUpperCase();
-    await addCity(id, name, currency);
+    await addCity(id, name, newCityCurrency.trim().toUpperCase());
     newCityName = '';
-    newCityCurrency = 'EUR';
+    newCityCurrency = '';
     flashSaved();
   }
 
@@ -140,7 +143,7 @@
       title: `Leaving ${c.name || 'this city'}`,
       wall: c.departure ?? '',
       tz: c.tz,
-      plan: c.exit ?? {},
+      plan: legExit(c, $expensesQ ?? []),
       from: trip ? legBaseName(trip, cities, c) : '',
     };
   }
@@ -174,17 +177,16 @@
     };
   }
 
-  async function saveDeparture(key: string, wall: string, plan: DepartPlan) {
-    // Replace, never merge: the editor was given the stored plan to start
-    // from, so anything merged back under it would undo every field emptied.
-    if (key === 'outbound') {
-      await updateTrip(id, { outbound: { ...plan, at: wall || undefined } });
-    } else if (key === 'homeward') {
-      await updateTrip(id, { homeward: plan });
-    } else {
-      await updateCity(key, { departure: wall || undefined, exit: plan });
-      delete legErrors[key];
-    }
+  async function saveDeparture(
+    opened: { key: string; wall: string; plan: DepartPlan },
+    wall: string,
+    plan: DepartPlan,
+  ) {
+    // What the editor changed, fields it emptied included (it started from
+    // the stored plan), laid on the departure as it is now: a check-in or a
+    // booking saved elsewhere since it opened stays.
+    await saveDepartureEdit(id, opened.key, opened, { wall, plan });
+    delete legErrors[opened.key];
     flashSaved();
   }
 
@@ -210,9 +212,9 @@
     const s = byName(stopover?.stopover) ?? cities[0];
     const d = byName(stopover?.destination) ?? cities.find((c) => c.id !== s?.id);
     stopName = s?.name ?? '';
-    stopCcy = s?.currency ?? 'EUR';
+    stopCcy = s?.currency || 'EUR';
     destName = d?.name ?? '';
-    destCcy = d?.currency ?? 'EUR';
+    destCcy = d?.currency || 'EUR';
   });
 
   async function applyScenario() {
@@ -220,8 +222,8 @@
     await applyStopoverScenario(
       id,
       scenario,
-      { name: stopName, currency: stopCcy.toUpperCase() || 'EUR' },
-      { name: destName, currency: destCcy.toUpperCase() || 'EUR' },
+      { name: stopName, currency: stopCcy.toUpperCase() },
+      { name: destName, currency: destCcy.toUpperCase() },
     );
     flashSaved();
   }
@@ -390,7 +392,9 @@
               : ''}</span
           >
           <span class="hint"
-            >{trip.homeward?.transport || trip.homeward?.transferRef ? 'change' : 'add'}</span
+            >{trip.homeward?.at || trip.homeward?.transport || trip.homeward?.transferRef
+              ? 'change'
+              : 'add'}</span
           >
         </button>
       </div>
@@ -592,7 +596,15 @@
         {/each}
 
         <div class="leg-add">
-          <input class="field" placeholder="Add a city" bind:value={newCityName} />
+          <input
+            class="field"
+            placeholder="Add a city"
+            aria-label="Add a city"
+            bind:value={newCityName}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') void addCityNow();
+            }}
+          />
           <CurrencyField
             label="Currency"
             value={newCityCurrency}
@@ -677,7 +689,7 @@
       plan={e.plan}
       fromHint={e.from}
       only={e.only}
-      onSave={(wall, plan) => saveDeparture(e.key, wall, plan)}
+      onSave={(wall, plan) => saveDeparture(e, wall, plan)}
       onClose={() => (editing = null)}
     />
   {/if}

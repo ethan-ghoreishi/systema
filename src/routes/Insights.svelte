@@ -13,8 +13,7 @@
   } from '../lib/insights';
   import { buildAllTripsCsv, csvNote } from '../lib/csv';
   import { formatGBP } from '../lib/money';
-  import { formatDateRange } from '../lib/format';
-  import { tripDisplayName } from '../lib/trip-shape';
+  import { tripDateRange, tripDisplayName } from '../lib/trip-shape';
   import type { City } from '../lib/db';
   import { downloadText } from '../lib/download';
   import { todayIso } from '../lib/sheet';
@@ -39,7 +38,7 @@
   const stops = $derived($stopsQ ?? []);
   const moments = $derived($momentsQ ?? []);
 
-  const overview = $derived(buildOverview(trips, expenses));
+  const overview = $derived(buildOverview(trips, expenses, cities));
   const quality = $derived(dataQuality(trips, cities, expenses));
   const cityCount = $derived(new Set(cities.map((c) => c.name.trim().toLowerCase())).size);
 
@@ -61,7 +60,7 @@
   function exportAllCsv() {
     downloadText(
       `systema-expenses-${todayIso()}.csv`,
-      buildAllTripsCsv(trips, expenses),
+      buildAllTripsCsv(trips, expenses, cities),
       'text/csv',
     );
     status = `CSV downloaded — paste into the master sheet when reconciling.${csvNote(expenses)}`;
@@ -237,7 +236,7 @@
             <div class="bar-head">
               <span class="bar-label">
                 {tripDisplayName(s.trip, citiesByTrip[s.trip.id] ?? [])}
-                <span class="bar-sub">{formatDateRange(s.trip.startDate, s.trip.endDate)}</span>
+                <span class="bar-sub">{tripDateRange(s.trip, citiesByTrip[s.trip.id] ?? [])}</span>
               </span>
               <span class="bar-amt">{formatGBP(s.total)}</span>
             </div>

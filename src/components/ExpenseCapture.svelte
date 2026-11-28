@@ -18,30 +18,34 @@
     isShared,
     lastPaymentMethod,
     likelySubcategory,
+    recentDescriptions,
     sharedDestination,
     type ExpenseTemplate,
   } from '../lib/expense-defaults';
   import { categories, subcategories, paymentMethods } from '../lib/vocab';
   import { formatAmount, formatGBP, perPersonNote, parseMoney, MONEY_HINT } from '../lib/money';
-  import { needWords } from '../lib/needs';
+  import { expenseForNeed, isPayment, needForRow, needWords, tripNeeds } from '../lib/needs';
   import { quoteMatchesParty } from '../lib/quotes';
   import { todayIso } from '../lib/sheet';
   import { activeLegId } from '../lib/trip-shape';
-  import { preparePhotos } from '../lib/photos';
+  import { linkDocument, prepareDocuments, putDocuments, unlinkDocument } from '../lib/attachments';
   import Keypad from './Keypad.svelte';
   import Icon from './Icon.svelte';
-  import PhotoPicker from './PhotoPicker.svelte';
+  import TripDocuments, { type DocDraft } from './TripDocuments.svelte';
 
   let {
     trip,
     cities,
     expense,
     onClose,
+    onBooking,
   }: {
     trip: Trip;
     cities: City[];
     expense: Expense | null;
     onClose: () => void;
+    /** Open the booking this row pays for, where its reference and times are kept. */
+    onBooking?: (needKey: string) => void;
   } = $props();
 
   function round2(n: number): number {
@@ -115,10 +119,45 @@
   const original = untrack(() => (expense ? $state.snapshot(expense) : undefined));
   const manualGBP = untrack(() => !!expense && expense.currency !== 'GBP' && isManualGBP(expense));
   let overrideGBP = $state(untrack(() => (manualGBP ? String(expense!.amountGBP) : '')));
+  const initOverride = untrack(() => overrideGBP);
   let saving = $state(false);
   let saveError = $state('');
-  let receiptFiles = $state<File[]>([]);
+  let docs = $state<DocDraft>({ files: [], link: [], unlink: [] });
   let duplicateOf = $state<Expense | null>(null);
+
+  // What this pays for, of the things the trip is still waiting on — so a
+  // ticket entered here isn't asked for again, and never entered twice.
+  const stopsQ = liveQuery(() => db.stops.where('tripId').equals(trip.id).toArray());
+  const mine = $derived(all.filter((e) => e.tripId === trip.id));
+  const needsNow = $derived(tripNeeds(trip, cities, mine, $stopsQ ?? []));
+  // What this row pays or waits for, found by the row itself (see needForRow).
+  const own = $derived(expense ? needForRow(needsNow, expense) : undefined);
+  const payable = $derived(
+    needsNow.filter((n) => n.book && !n.coveredBy && (n.state !== 'paid' || n === own)),
+  );
+  // Null while it is as it was: a save then leaves the stored link alone.
+  let paysFor = $state<string | null>(null);
+  // The departure that choice was about: the same key can come to mean
+  // another flight (a city added after the last) before this is saved.
+  let paysForDeparture = $state<string | undefined>(undefined);
+  const paysForNow = $derived(paysFor ?? (own && payable.includes(own) ? own.key : ''));
+
+  // What was bought under this heading before. Tapping one copies its words —
+  // and changing the heading takes them back out, since the box that shows
+  // them may be closed. Words typed or edited since are the traveller's, and stay.
+  let reused = '';
+  function dropReused() {
+    if (reused && description === reused) description = '';
+    reused = '';
+  }
+  const used = $derived(
+    subcategory
+      ? recentDescriptions(
+          all.filter((e) => e.id !== expense?.id),
+          subcategory,
+        )
+      : [],
+  );
 
   // The last payment method, once the ledger has loaded (new expenses only).
   $effect(() => {
@@ -211,12 +250,14 @@
   );
 
   function pickCategory(c: string) {
+    dropReused();
     category = c;
     subcategory = likelySubcategory(c, all);
     duplicateOf = null;
   }
 
   function pickTemplate(t: ExpenseTemplate) {
+    if (t.subcategory !== subcategory) dropReused();
     category = t.category;
     subcategory = t.subcategory;
     if (t.description) description = t.description;
@@ -300,19 +341,61 @@
     saving = true;
     saveError = '';
     try {
-      // Read and hash the receipts first: that can't happen inside the write.
-      const receipts = receiptFiles.length
-        ? await preparePhotos(receiptFiles, { tripId: trip.id, kind: 'receipt' })
-        : [];
-      await db.transaction('rw', db.expenses, db.photos, async () => {
+      // Read and hash the documents first: that can't happen inside the write.
+      const picked = await prepareDocuments(trip.id, docs.files);
+      const need =
+        paysFor === null
+          ? {}
+          : {
+              need: paysFor,
+              needLeg: paysFor === 'flight:inbound' ? paysForDeparture : undefined,
+            };
+      const tables = [db.expenses, db.photos, db.kv, db.trips, db.cities, db.stops];
+      await db.transaction('rw', tables, async () => {
         let expenseId: string;
+        // One row per purchase: what it now pays for may already have one —
+        // the row waiting for it (filled, never joined by a second), or a
+        // payment entered meanwhile (refused: it is that one to edit).
+        const chosen = paysFor ? await needNow(paysFor) : undefined;
+        if (paysFor && !chosen) throw new Error('That booking is no longer part of the trip');
+        if (paysFor && chosen?.need.departureKey !== paysForDeparture)
+          throw new Error(
+            'That journey changed since it was chosen. Choose what this pays for again',
+          );
+        const settled = chosen?.row;
+        if (settled && settled.id !== expense?.id && isPayment(settled))
+          throw new Error(
+            `${needWords(paysFor!) || 'that booking'} already has a payment in Expenses — open that one to change it`,
+          );
+        const waiting =
+          settled && settled.id !== expense?.id && settled.skeleton ? settled : undefined;
         if (expense) {
-          await updateExpense(expense.id, { ...fields, skeleton: false }, original);
+          await updateExpense(
+            expense.id,
+            {
+              ...fields,
+              ...need,
+              skeleton: false,
+              ...(waiting?.quote && !expense.quote ? { quote: waiting.quote } : {}),
+            },
+            original,
+          );
           expenseId = expense.id;
+          // Its place-holder has done its job: no longer a thing to add.
+          if (waiting) await deleteExpense(waiting.id);
+        } else if (waiting) {
+          await updateExpense(waiting.id, { ...fields, ...need, skeleton: false }, waiting);
+          expenseId = waiting.id;
         } else {
-          expenseId = await addExpense(trip.id, fields);
+          expenseId = await addExpense(trip.id, {
+            ...fields,
+            ...(paysFor ? need : {}),
+          });
         }
-        if (receipts.length) await db.photos.bulkAdd(receipts.map((r) => ({ ...r, expenseId })));
+        const target = { kind: 'expense' as const, ref: expenseId };
+        await putDocuments(picked, [target]);
+        for (const id of docs.link) await linkDocument(id, target);
+        for (const id of docs.unlink) await unlinkDocument(id, target);
       });
 
       // If this was saved without a rate, price it now while we're online.
@@ -325,13 +408,50 @@
     }
   }
 
+  /** A booking as it stands, with the payment or waiting row it has; read inside the save. */
+  async function needNow(key: string) {
+    const [t, legs, rows, stops] = await Promise.all([
+      db.trips.get(trip.id),
+      db.cities.where('tripId').equals(trip.id).toArray(),
+      db.expenses.where('tripId').equals(trip.id).toArray(),
+      db.stops.where('tripId').equals(trip.id).toArray(),
+    ]);
+    const need = t && tripNeeds(t, legs, rows, stops).find((x) => x.key === key && x.book);
+    return need ? { need, row: expenseForNeed(rows, need) } : undefined;
+  }
+
+  // Anything on this sheet that is not what was opened: leaving for the
+  // booking's own editor drops it, so that is asked first.
+  const changed = $derived(
+    amountStr !== init.amountStr ||
+      currency !== init.currency ||
+      overrideGBP !== initOverride ||
+      category !== init.category ||
+      subcategory !== init.subcategory ||
+      paymentMethod !== init.paymentMethod ||
+      description !== init.description ||
+      notes !== init.notes ||
+      date !== init.date ||
+      cityId !== init.cityId ||
+      shared !== init.shared ||
+      destination !== init.destination ||
+      paysFor !== null ||
+      docs.files.length + docs.link.length + docs.unlink.length > 0,
+  );
+
+  function openBooking() {
+    if (!own || !onBooking) return;
+    if (changed && !confirm('Leave this expense without saving the changes here?')) return;
+    onBooking(own.key);
+  }
+
   async function remove() {
     if (!expense) return;
     const msg = expense.skeleton
       ? 'Remove this row from the list of things to add?'
-      : expense.need && needWords(expense.need)
-        ? `Delete this payment for ${needWords(expense.need)}? Booking references and journey details are kept.`
-        : 'Delete this expense?';
+      : own && needWords(own.key)
+        ? `Delete this payment for ${needWords(own.key)}? Booking references, journey details and documents are kept.`
+        : 'Delete this expense? Its documents stay with the trip.';
     if (confirm(msg)) {
       saving = true;
       saveError = '';
@@ -482,9 +602,31 @@
                 class="chip"
                 class:chip--on={subcategory === sc}
                 onclick={() => {
+                  if (sc !== subcategory) dropReused();
                   subcategory = sc;
                   duplicateOf = null;
                 }}>{sc}</button
+              >
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      {#if used.length}
+        <div>
+          <span class="label">Used before</span>
+          <div class="chips" role="group" aria-label="Used before">
+            {#each used as d (d)}
+              <button
+                type="button"
+                class="chip chip--sm"
+                class:chip--on={description === d}
+                aria-pressed={description === d}
+                onclick={() => {
+                  description = description === d ? '' : d;
+                  reused = description;
+                  duplicateOf = null;
+                }}>{d}</button
               >
             {/each}
           </div>
@@ -607,26 +749,52 @@
             bind:value={notes}></textarea>
         </div>
 
-        <div>
-          <span class="label">Receipt</span>
-          <PhotoPicker
-            onFiles={(f) => (receiptFiles = [...receiptFiles, ...f])}
-            disabled={saving}
-          />
-          {#if receiptFiles.length}
+        {#if payable.length}
+          <div>
+            <label class="label" for="pays-for">Pays for</label>
+            <select
+              id="pays-for"
+              class="field"
+              value={paysForNow}
+              onchange={(e) => {
+                paysFor = (e.currentTarget as HTMLSelectElement).value;
+                paysForDeparture = payable.find((n) => n.key === paysFor)?.departureKey;
+              }}
+            >
+              <option value="">Nothing on Before you go</option>
+              {#each payable as n (n.key)}<option value={n.key}>{n.label}</option>{/each}
+            </select>
             <p class="hint">
-              {receiptFiles.length} receipt photo{receiptFiles.length > 1 ? 's' : ''} attached.
+              Choosing one settles that line, so it isn't asked for (or paid for) twice.
             </p>
-          {/if}
-        </div>
+          </div>
+        {/if}
       </details>
 
-      {#if expense?.need && needWords(expense.need)}
+      <div>
+        <span class="label">Tickets and receipts</span>
+        <TripDocuments
+          {trip}
+          {cities}
+          {...expense ? { target: { kind: 'expense' as const, ref: expense.id } } : {}}
+          bind:draft={docs}
+          disabled={saving}
+        />
+      </div>
+
+      <!-- Only for a booking the row still answers for: a ticket for a journey
+           that has gone opens no other ticket in its place. -->
+      {#if own && needWords(own.key)}
         <p class="hint">
-          This row answers for {needWords(expense.need)} on Before you go. Change the amount here and
-          that line follows; delete it and the trip asks for it again — the booking reference stays on
-          the flight or the journey it belongs to.
+          This row answers for {needWords(own.key)} on Before you go. Change the amount here and that
+          line follows; delete it and the trip asks for it again — the booking reference stays on the
+          flight or the journey it belongs to.
         </p>
+        {#if onBooking && own.book}
+          <button class="btn btn--ghost btn--sm" type="button" onclick={openBooking}
+            >Reference and journey details</button
+          >
+        {/if}
       {/if}
 
       {#if expense}

@@ -57,6 +57,14 @@ export interface DepartPlan {
   /** And when it gets there, where the ticket says so. */
   transferArr?: string;
   /**
+   * How long it takes to reach the ride itself — the walk to the coach stop,
+   * the bus to the station. Its own figure, because the spare minutes are not
+   * travel: counting them as the walk is how a 34-minute approach to an 03:02
+   * coach read as leaving at 02:47. Absent means nobody has said; 0 means it
+   * leaves from the door.
+   */
+  approachMin?: number;
+  /**
    * You buy this ride at the machine or the gate: knowing which ride it is
    * settles it, and no booking is coming. Without it, a mode and a time are
    * only a plan — which is not the same as being sorted (see needs.ts).
@@ -69,6 +77,24 @@ export interface DepartPlan {
    * money and this one is held all the same.
    */
   coveredBy?: string;
+  /**
+   * The need key of the ticket this departure travels on, when it is not one
+   * of its own: 'flight:outbound', 'flight:inbound' or another leg's
+   * 'flight:<legId>'. Separate from `coveredBy`, which is about the ride to
+   * the hub. `throughTicket` says the same for the stopover pattern and is
+   * still read (see needs.ts).
+   */
+  ticketBy?: string;
+  /** A train, coach or ferry whose own ticket is bought when you get there. */
+  ticketOnDay?: boolean;
+  /** Where the flight or ticket was found: an ordinary web link, never fetched. */
+  link?: string;
+  /**
+   * The day it leaves ('YYYY-MM-DD'), where that is known and its clock time
+   * is not yet. Read only while no time is set (see trip-shape.ts): a time,
+   * once known, says the day itself.
+   */
+  day?: string;
   /** How long before departure to be at the hub. */
   bufferMin?: number;
   /** Slack on top, for the unexpected. */
@@ -364,7 +390,12 @@ export interface TripOption {
   outFareCcy?: string;
   backFareLocal?: number;
   backFareCcy?: string;
-  /** The finder's true cost per person, its usable daylight and ground hours. */
+  /**
+   * The fare per person as the finder itself totalled it. Its legs are rounded
+   * separately, so adding them up can be a penny out from the quote.
+   */
+  finderFarePP?: number;
+  /** The finder's true cost per person, its usable daytime and ground hours. */
   finderPP?: number;
   usableH?: number;
   groundH?: number;
@@ -424,6 +455,15 @@ export interface Opportunity {
 
 export type PhotoKind = 'stop' | 'receipt' | 'cover';
 
+/**
+ * A stored original: a photograph, or (kind 'receipt') a private document — a
+ * receipt, ticket or screenshot, as an image or a PDF. Rows are write-once.
+ *
+ * A document belongs to its trip and to nothing else: what it is *for* lives
+ * in separate link rows (see attachments.ts), so one original can serve a
+ * booking and its payment, and deleting either leaves it alone. `expenseId`
+ * is only set on receipts saved before links existed.
+ */
 export interface Photo {
   id: string;
   tripId: string;
@@ -437,9 +477,12 @@ export interface Photo {
   backedUp?: boolean;
   /** When it was taken (ms), from the camera's metadata where available. */
   takenAt?: number;
-  /** Size and SHA-256 of the image bytes, for verifying the NAS copy. */
+  /** Size and SHA-256 of the original bytes, for verifying every copy of them. */
   bytes?: number;
   sha256?: string;
+  /** A document's own file name and declared type, where the picker gave them. */
+  name?: string;
+  mime?: string;
   createdAt: number;
 }
 
@@ -481,6 +524,12 @@ export interface Expense {
    * reclassification, so legacy description matching cannot reattach it.
    */
   need?: string;
+  /**
+   * Which leg's departure a home ticket paid for. 'flight:inbound' is a place
+   * in the trip, not a flight: without this, adding a city after the last one
+   * would hand its payment to a flight nobody has bought. Absent on older rows.
+   */
+  needLeg?: string;
   /**
    * What this was quoted at when the trip was chosen — the fare off the
    * option, for the whole party. Deliberately not `amountGBP`: the ledger
@@ -598,4 +647,28 @@ for (const table of [
   table.hook('updating', (mods) =>
     'updatedAt' in (mods as object) ? undefined : { updatedAt: Date.now() },
   );
+}
+
+/** Check the parent inside the same transaction that writes its child. */
+export async function requireTrip(id: string): Promise<Trip> {
+  const trip = await db.trips.get(id);
+  if (!trip) throw new Error('This trip no longer exists.');
+  return trip;
+}
+
+/** Unresolved historical references can survive; a resolved reference has one owning trip. */
+export function requireSameTrip(tripId: string, target?: { tripId: string }): void {
+  if (target && target.tripId !== tripId) throw new Error('That record belongs to another trip.');
+}
+
+/** Assigning a reference now requires a live target. Reading an older row can leave it unresolved. */
+export async function requireTripTarget(
+  tripId: string,
+  table: 'cities' | 'stops' | 'expenses' | 'moments',
+  id?: string | null,
+): Promise<void> {
+  if (!id) return;
+  const target = await db[table].get(id);
+  if (!target) throw new Error('That record no longer exists.');
+  requireSameTrip(tripId, target);
 }

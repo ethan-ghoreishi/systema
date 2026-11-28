@@ -1,4 +1,130 @@
-# Systema: one iPhone and Mac acceptance check
+# Systema: physical iPhone acceptance
+
+About 8–10 minutes on the phone, after a few minutes of setup on the Mac. It
+covers only what a browser on a Mac cannot show: the Files and Photos pickers,
+a PDF in the installed app, pinch zoom, and a real cold start in Airplane Mode.
+NAS sync, backup damage, migration and hostile files are covered by automated
+checks; do not repeat them by hand.
+
+Everything here is synthetic and disposable. The preview has its own web
+address, so it has its own storage: your installed Systema, its trips and your
+NAS are not involved. **Stop at any unexpected loss or duplicate**, and note the
+step and exactly what the screen says.
+
+## Setup on the Mac (once)
+
+From the lane, build the preview, its one restore file and the sample PDF into
+a throwaway folder:
+
+```sh
+npm ci && npm run build
+P=$(mktemp -d) && mkdir "$P/systema" && cp -R dist/. "$P/systema/"
+SYSTEMA_WALKTHROUGH_OUT="$P" npx playwright test \
+  tests/e2e/travel-reliability.spec.ts -g "walkthrough file" --project=chromium
+ls "$P"        # sample-ticket.pdf  systema  systema-walkthrough.zip
+python3 -m http.server 4173 -d "$P"
+```
+
+The test that writes the file also restores it on a fresh browser and checks
+every value below, so a wrong fixture fails here and not on the phone.
+
+The phone needs an `https://` address for the app to work offline, and which one
+is your choice. If the Mac is on your tailnet, `tailscale serve 4173` in a second
+Terminal window keeps it between your own devices. Otherwise a temporary tunnel,
+such as `cloudflared tunnel --url http://localhost:4173`, goes through an outside
+service: it would carry the built app and the synthetic files above, and nothing
+typed on the phone, which stays in its own storage. Below,
+`https://preview.example` stands for the address it prints.
+
+On the iPhone, in Safari:
+
+1. Open `https://preview.example/sample-ticket.pdf`, then Share → **Save to
+   Files**. Open `https://preview.example/systema-walkthrough.zip` and let it
+   download to Files.
+2. Open `https://preview.example/systema/`, then Share → **Add to Home Screen**,
+   named **ZZ Systema**. Open it from that icon and stay in it: Safari and the
+   installed app keep separate storage.
+3. **Settings** (top right) → Backup should say **NAS sync isn't set up on this
+   device**. Leave it that way. Under **Restore from a backup file**, choose
+   **Choose backup file** and pick `systema-walkthrough.zip`. Expect _Backup
+   checked: intact_ with 1 trip, 2 legs, 2 moments, 1 destination and 2 photos.
+   Tap **Restore these records**.
+
+## 1. Compare fares, then start a trip from almost nothing (3 minutes)
+
+- Home → **Considering**. The **Testhaven, Portugal** card reads _2 options ·
+  lowest fare £34 each, Fri 9 – Sat 10 Apr · lowest estimate about £78 each, Sat
+  17 Apr_. Open it.
+- **Lowest fare** is chosen. First card: **Fri 9 – Sat 10 Apr**, **£34 each,
+  fare**, _Estimate about £97 each, added up from its parts_, _Lowest fare
+  here._
+- Tap **Lowest estimate**. First card is now **Sat 17 Apr**: **£52 each, fare**,
+  _Estimate about £78 each, from the search's own total_. Open **Why the lowest
+  fare isn't the lowest estimate**: £34 against £52, £78 against £96.50, with
+  £62.50 and £26 beyond the fare.
+- Back → **New trip**. Type **Zagreb** in **Where to?** and tap **Save and add
+  the rest later**. Expect **So far: Zagreb · no dates yet**. Go Home, close the
+  app from the app switcher and open it again.
+- The **Zagreb** card says **No dates yet**. Open it → **Add a place, dates or a
+  flight**. Zagreb is already there. Type **Ljubljana** in **Add a city**, tap
+  **+**, then **Done**. Expect **Zagreb → Ljubljana**, and one card for it on
+  Home.
+
+## 2. One prepared trip, three tickets, one original (4 minutes)
+
+- Home → **ZZ Verona and Tirana**. **Next departure** reads **Leave for STN by
+  Fri 12 Mar, 02:13.**, _It takes 34 min to reach_, and _Flight home lands Mon
+  15 Mar, 00:35 at STN · home at 02:20._
+- **Before you go** lists **Ticket out**, **Ticket Verona → Tirana** and
+  **Ticket home**.
+- **Tickets and documents → Add a ticket or receipt → Choose Files**, and pick
+  `sample-ticket.pdf`. Expect _1 saved with the trip._ and _Not matched yet_.
+- **Ticket Verona → Tirana → Book it**. Enter **41.50** in **What it cost, for
+  everyone** and **SAMPLE-MID-7** in **Booking reference**, then **Save**. Expect
+  _£41.50 is in Expenses_.
+- Back at **Tickets and documents**, tap **Match** beside the PDF. Under **What
+  it is for** choose **Ticket Verona → Tirana**, then, in the same list, **Flight
+  — Verona to Tirana, £41.50**. The row reads _For Ticket Verona → Tirana ·
+  Flight — Verona to Tirana, £41.50_, and there is still one PDF.
+- **Add a ticket or receipt → Photo Library**, and pick any harmless screenshot.
+  Expect a second row, with its picture.
+- **Expenses** has one payment, **Flight — Verona to Tirana, £41.50**. Open it:
+  **Open sample-ticket.pdf** is under **Tickets and receipts**. **Cancel**, close
+  the app, open it again and look once more: one payment, two documents.
+
+## 3. Offline, from cold (3 minutes)
+
+- Still online, open **ZZ Verona and Tirana → Plan** once more. Turn on Airplane
+  Mode (Wi-Fi off), close the app from the app switcher, and open it. Expect the
+  **Offline** mark and the same trips.
+- **Plan → Before you go → … already sorted**: tap the document button beside
+  **Ticket Verona → Tirana**. Expect _SPECIMEN - NOT VALID FOR TRAVEL_, on the
+  page or with **Open the PDF**; failing both, **Share or save the original** →
+  Quick Look or Files. Note which worked. **Close document** returns to the same
+  line.
+- **Tickets and documents**: open the screenshot, pinch to zoom, **Zoom in**, and
+  **Close photo**.
+- **Plan → Journal**. Scroll to the green **INLINE** picture and tap it: the
+  enlarged picture is INLINE. Pinch, then **Close photo**: the journal is where
+  you left it. Do the same with the brown **LEFTOVER** picture under **More
+  photographs**; expect LEFTOVER, and the same place after closing.
+- Turn Airplane Mode off.
+
+## Clean up
+
+Delete the **ZZ Systema** icon (its data goes with it), the two files in Files
+and the screenshot if it was made for this; stop the tunnel and the server, and
+delete the folder `$P`. Nothing else was touched.
+
+---
+
+# The longer iPhone and Mac check from the previous release
+
+Kept for the behaviours it covers that the walkthrough above does not (Google
+Maps hand-off, Visited, the camera, two devices through the NAS). It is not
+part of this release's acceptance. One difference since it was written: a place
+added to a trip has no currency until you choose one, so the time zone may need
+**set the zone** rather than **Yes**.
 
 Allow about 20 minutes. Use only the disposable trip **ZZ Reliability test**.
 This covers the remaining physical-device checks and recent Stops, Visited,
@@ -168,3 +294,12 @@ old backup to resolve it.
 If anything fails, note the device, Safari or installed mode, Settings Version,
 step number and exact message. For the clipped navigation fault, take a
 screenshot before closing the app, including whether the keyboard was just open.
+
+For independent review, save the results of both production Chromium tests from
+`npm run test:pwa` alongside the full Prismatica Check. Record the commit before
+and after the PWA run so a reviewer can match the two-build update and cold
+offline tests to the reviewed patch. Keep the isolated PHP results against the
+same commit. The previous-writer journey in `tests/e2e/roundtrip.spec.ts`
+exercises a version-1 ZIP, refusal of a version-2 ZIP and snapshot, and
+preservation of unsent edits across an update. This phone walkthrough uses only
+the disposable origin and leaves sync off.

@@ -3,6 +3,7 @@ import { newId } from './ids';
 import {
   DEFAULT_PARTY_SIZE,
   createTrip,
+  rebaseEdit,
   addCity,
   applyStopoverScenario,
   recomputeTripDerived,
@@ -11,10 +12,14 @@ import {
 import { destTransferByCity, hotelNightCost, ukTransferByAirport } from './insights';
 import { currencyForCountry } from './currencies';
 import { scenarioPattern, type StopoverScenario } from './trip-shape';
-import { suggestTz, HOME_TZ } from './tz';
+import { same } from './sync';
+import { isIsoDay, suggestTz, HOME_TZ } from './tz';
 import {
   accommodationUndecided,
+  blockers,
   invalidateOptionEstimates,
+  partyOf,
+  safeLink,
   type Facts,
   type ParsedRow,
 } from './options';
@@ -52,14 +57,34 @@ export async function updateOpportunity(id: string, patch: Partial<Opportunity>)
  * all the same write — and a manual option is the same shape as an imported
  * one, so nothing downstream has to know which it was.
  */
-export async function putOption(oppId: string, option: TripOption): Promise<void> {
+export async function putOption(
+  oppId: string,
+  option: TripOption,
+  opened?: TripOption,
+): Promise<void> {
   await db.transaction('rw', db.opportunities, async () => {
     const opp = await db.opportunities.get(oppId);
-    if (!opp) return;
+    if (!opp) throw new Error('This opportunity no longer exists.');
     const options = [...opp.options];
     const i = options.findIndex((o) => o.id === option.id);
-    if (i < 0) options.push(option);
-    else options[i] = invalidateOptionEstimates(option, options[i]);
+    if (opened && i < 0) throw new Error('This option was removed since you opened it.');
+    const next =
+      i < 0
+        ? option
+        : invalidateOptionEstimates(
+            opened
+              ? rebaseEdit(opened, option, options[i], [
+                  ['outFarePP', 'outFareCcy', 'outFareLocal'],
+                  ['backFarePP', 'backFareCcy', 'backFareLocal'],
+                  ['overnight', 'paidNights'],
+                ])
+              : option,
+            options[i],
+          );
+    const problems = blockers(next);
+    if (problems.length) throw new Error(problems.join(' '));
+    if (i < 0) options.push(next);
+    else options[i] = next;
     await db.opportunities.update(opp.id, { options });
   });
 }
@@ -84,23 +109,28 @@ export async function deleteOpportunity(id: string): Promise<void> {
   await db.opportunities.delete(id);
 }
 
-/**
- * Which destination a row belongs to. The country counts: Valencia in Spain
- * and Valencia in Venezuela are not one place, and nor are the two Tripolis.
- * A destination filed before countries were kept (or a row that names none)
- * still matches on the city alone — otherwise the next import would duplicate
- * every destination already here.
- */
-function sameDestination(
-  a: { city: string; country?: string },
-  b: { city: string; country?: string },
-): boolean {
-  if (a.city.trim().toLowerCase() !== b.city.trim().toLowerCase()) return false;
-  const [ca, cb] = [a.country?.trim().toLowerCase(), b.country?.trim().toLowerCase()];
-  return !ca || !cb || ca === cb;
+const destinationName = (value?: string) => value?.trim().toLowerCase() ?? '';
+
+function destinationFor(
+  opps: Opportunity[],
+  row: ParsedRow,
+  context: ParsedRow[],
+): Opportunity | undefined {
+  const city = destinationName(row.city);
+  const candidates = opps.filter((o) => destinationName(o.city) === city);
+  const country = destinationName(row.country);
+  const exact = candidates.find((o) => destinationName(o.country) === country);
+  if (exact) return exact;
+  const countries = new Set(
+    [...candidates, ...context.filter((r) => destinationName(r.city) === city)]
+      .map((r) => destinationName(r.country))
+      .filter(Boolean),
+  );
+  if (countries.size !== 1) return undefined;
+  return country ? candidates.find((o) => !destinationName(o.country)) : candidates[0];
 }
 
-/** Two options describe the same trip when their dates and airports match. */
+/** A newer quote refreshes the same services, leaving alternatives side by side. */
 function sameConfiguration(a: TripOption, b: TripOption): boolean {
   return (
     a.outDate === b.outDate &&
@@ -108,8 +138,23 @@ function sameConfiguration(a: TripOption, b: TripOption): boolean {
     a.outRoute.join() === b.outRoute.join() &&
     a.backRoute.join() === b.backRoute.join() &&
     (a.outDep ?? '') === (b.outDep ?? '') &&
-    (a.backDep ?? '') === (b.backDep ?? '')
+    (a.backDep ?? '') === (b.backDep ?? '') &&
+    (a.outArr ?? '') === (b.outArr ?? '') &&
+    (a.backArr ?? '') === (b.backArr ?? '') &&
+    (a.outArrDay ?? 0) === (b.outArrDay ?? 0) &&
+    (a.backArrDay ?? 0) === (b.backArrDay ?? 0) &&
+    (a.outFlights ?? '').trim().toUpperCase() === (b.outFlights ?? '').trim().toUpperCase() &&
+    (a.backFlights ?? '').trim().toUpperCase() === (b.backFlights ?? '').trim().toUpperCase()
   );
+}
+
+/** The option already here that a search's row is a newer look at, if there is one. */
+export function listedOption(
+  opps: Opportunity[],
+  row: ParsedRow,
+  context = [row],
+): TripOption | undefined {
+  return destinationFor(opps, row, context)?.options.find((o) => sameConfiguration(o, row.option));
 }
 
 export interface AddResult {
@@ -135,7 +180,7 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
   await db.transaction('rw', db.opportunities, async () => {
     const existing = await db.opportunities.toArray();
     for (const group of byCity.values()) {
-      let opp = existing.find((o) => sameDestination(o, group[0]));
+      let opp = destinationFor(existing, group[0], rows);
       if (!opp) {
         opp = {
           id: newId(),
@@ -159,7 +204,9 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
           result.refreshed += 1;
         }
       }
-      await db.opportunities.put({ ...opp, options, updatedAt: Date.now() });
+      opp.options = options;
+      if (!opp.country && group[0].country?.trim()) opp.country = group[0].country.trim();
+      await db.opportunities.put({ ...opp, updatedAt: Date.now() });
     }
   });
   return result;
@@ -169,7 +216,7 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
 
 /** 'YYYY-MM-DDTHH:mm' from a date, a clock time and any day the time rolls over. */
 function wall(date: string, time: string | undefined, dayOffset = 0): string | undefined {
-  if (!date || !time) return undefined;
+  if (!isIsoDay(date) || !time) return undefined;
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + dayOffset);
   return `${d.toISOString().slice(0, 10)}T${time}`;
@@ -206,10 +253,14 @@ function viaCode(o: TripOption): string | undefined {
 
 /** The starting point that matches the option's shape. */
 export function presetForOption(o: TripOption): string {
+  // Nothing is known about the days yet, so no pattern is assumed for them.
+  if (!o.outDate) return 'custom';
   if (o.scenario) return 'two-city';
   if (/airport sleep/i.test(o.overnight ?? '')) return 'airport-sleep';
   if ((o.paidNights ?? 0) > 0 || /hotel/i.test(o.overnight ?? '')) return 'weekend';
   if (o.outDate && o.outDate === o.backDate) return 'same-day';
+  // With the way home not dated, how long it is is not known either.
+  if (!o.backDate) return 'custom';
   return 'weekend';
 }
 
@@ -249,6 +300,7 @@ export interface ChosenTrip {
  */
 async function carryQuotes(tripId: string, option: TripOption, party: number): Promise<void> {
   const rows = await db.expenses.where('tripId').equals(tripId).toArray();
+  const legs = await db.cities.where('tripId').equals(tripId).sortBy('order');
   const each = (pp: number | undefined, ccy: string | undefined, local: number | undefined) =>
     pp == null
       ? null
@@ -263,11 +315,14 @@ async function carryQuotes(tripId: string, option: TripOption, party: number): P
     ['flight:outbound', each(option.outFarePP, option.outFareCcy, option.outFareLocal)],
     ['flight:inbound', each(option.backFarePP, option.backFareCcy, option.backFareLocal)],
   ] as const) {
-    if (!quote) continue;
     const row = rows.find((e) => e.need === key);
     // No row waiting (a Custom trip seeds none): the quote is not worth
     // inventing a ledger row for, and Before-you-go still asks for the ticket.
-    if (row) await db.expenses.update(row.id, { quote });
+    if (row && (quote || key === 'flight:inbound'))
+      await db.expenses.update(row.id, {
+        ...(key === 'flight:inbound' ? { needLeg: legs.at(-1)?.id } : {}),
+        ...(quote ? { quote } : {}),
+      });
   }
 }
 
@@ -276,18 +331,28 @@ async function carryQuotes(tripId: string, option: TripOption, party: number): P
  * states, leaving home, the flight home, the hotel night where it falls and —
  * for a two-city row — the stopover pattern the app already knows.
  */
-export async function chooseOption(opp: Opportunity, option: TripOption): Promise<ChosenTrip> {
-  if (accommodationUndecided(option)) throw new Error('Choose where you will sleep in Edit first.');
-  return db.transaction('rw', db.trips, db.cities, db.expenses, async () => {
+export async function chooseOption(opp: Opportunity, selection: TripOption): Promise<ChosenTrip> {
+  return db.transaction('rw', db.opportunities, db.trips, db.cities, db.expenses, async () => {
+    const current = await db.opportunities.get(opp.id);
+    const option = current?.options.find((o) => o.id === selection.id);
+    if (!option) throw new Error('This option was removed. Choose an option that is still listed.');
+    if (!same(option, selection) || current?.city !== opp.city || current.country !== opp.country)
+      throw new Error('This option changed. Review the current details before choosing it again.');
+    if (accommodationUndecided(option))
+      throw new Error('Choose where you will sleep in Edit first.');
+    const arriveAt = option.outRoute.at(-1);
+    const leavesFrom = option.backRoute[0];
+    const openJaw = arriveAt && leavesFrom && arriveAt !== leavesFrom;
+    const scenario = openJaw ? undefined : option.scenario;
     const toFill: string[] = [];
     const allCities = await db.cities.toArray();
     const currency = currencySeen(opp.city, allCities, opp.country);
     if (!currency) toFill.push(`the currency for ${opp.city}`);
-    const tripId = await createTrip(presetForOption(option));
+    const tripId = await createTrip(presetForOption({ ...option, scenario }));
     // The fares are per person for the party the search priced; starting the
     // trip with a different number would make its own figures disagree with the
     // one that was compared.
-    const travellers = option.finderAssumptions?.travellers;
+    const travellers = partyOf(option.finderAssumptions?.travellers);
 
     await updateTrip(tripId, {
       opportunityId: opp.id,
@@ -295,11 +360,14 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
       ...(travellers && travellers !== DEFAULT_PARTY_SIZE ? { partySize: travellers } : {}),
       outbound: {
         at: wall(option.outDate, option.outDep),
+        // The day, where it is known and the clock is not: never dropped.
+        ...(isIsoDay(option.outDate) && !option.outDep ? { day: option.outDate } : {}),
         tz: HOME_TZ,
         mode: 'flight',
         ...(option.outRoute[0] ? { hub: option.outRoute[0] } : {}),
         ...(firstFlight(option.outFlights) ? { number: firstFlight(option.outFlights) } : {}),
         ...(connectionNote(option, 'out') ? { notes: connectionNote(option, 'out') } : {}),
+        ...(safeLink(option.outLink) ? { link: safeLink(option.outLink) } : {}),
       },
     });
 
@@ -309,8 +377,10 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
     // from.
     const homeExit = {
       mode: 'flight',
+      ...(isIsoDay(option.backDate) && !option.backDep ? { day: option.backDate } : {}),
       ...(option.backRoute[0] ? { hub: option.backRoute[0] } : {}),
       ...(firstFlight(option.backFlights) ? { number: firstFlight(option.backFlights) } : {}),
+      ...(safeLink(option.backLink) ? { link: safeLink(option.backLink) } : {}),
     };
 
     // Both ends of the London side, which the row does state: the airport the
@@ -332,24 +402,24 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
     const landing = wall(option.outDate, option.outArr, option.outArrDay ?? 0);
     const leaving = wall(option.backDate, option.backDep);
     // Where you land at the far end: the way in from it is its own journey.
-    const arriveAt = option.outRoute[option.outRoute.length - 1];
     const entry = arriveAt && arriveAt !== option.outRoute[0] ? { hub: arriveAt } : undefined;
     // An open jaw: you fly home from somewhere other than where you landed, so
     // the trip has a second place in it that the row never names. One leg with
     // an arrival in one city and a departure from another would be a lie, so the
     // trip is laid out as the row states and this is said plainly instead.
-    const leavesFrom = option.backRoute[0];
-    if (!option.scenario && arriveAt && leavesFrom && leavesFrom !== arriveAt)
+    if (openJaw) {
       toFill.push(
-        `the leg you fly home from (${leavesFrom}) — you land at ${arriveAt}, so this trip has two places in it`,
+        `the place and time zone for ${leavesFrom}, and how you get there from ${arriveAt}`,
       );
+      if (option.scenario) toFill.push('where the stopover and hotel night fit');
+    }
 
-    if (option.scenario) {
-      const pattern = scenarioPattern(option.scenario as StopoverScenario);
+    if (scenario) {
+      const pattern = scenarioPattern(scenario as StopoverScenario);
       const stopoverName = viaCode(option) ?? 'Stopover';
       await applyStopoverScenario(
         tripId,
-        option.scenario as StopoverScenario,
+        scenario as StopoverScenario,
         { name: stopoverName, currency: currencySeen(stopoverName, allCities) },
         { name: opp.city, currency },
       );
@@ -393,16 +463,23 @@ export async function chooseOption(opp: Opportunity, option: TripOption): Promis
       const night = (option.paidNights ?? 0) > 0 || /hotel/i.test(option.overnight ?? '');
       await addCity(tripId, opp.city, currency, {
         arrival: landing,
-        departure: leaving,
         ...(entry ? { entry } : {}),
-        sleep: night ? 'hotel' : /airport sleep/i.test(option.overnight ?? '') ? 'airport' : 'none',
+        ...(!openJaw ? { departure: leaving, exit: homeExit } : {}),
+        sleep:
+          openJaw && option.scenario
+            ? 'none'
+            : night
+              ? 'hotel'
+              : /airport sleep/i.test(option.overnight ?? '')
+                ? 'airport'
+                : 'none',
         ...(suggestTz(opp.city, currency) ? { tz: suggestTz(opp.city, currency) } : {}),
-        exit: homeExit,
       });
+      if (openJaw) await addCity(tripId, leavesFrom, '', { departure: leaving, exit: homeExit });
       if (night) toFill.push('where you are staying');
     }
 
-    await carryQuotes(tripId, option, Math.max(1, travellers ?? DEFAULT_PARTY_SIZE));
+    await carryQuotes(tripId, option, travellers ?? DEFAULT_PARTY_SIZE);
     return { tripId, toFill };
   });
 }
@@ -432,7 +509,7 @@ export async function measuredFacts(): Promise<Facts> {
   return {
     ukTransfer: ukTransferByAirport(trips, expenses),
     destTransfer: destTransferByCity(trips, cities, expenses, stops),
-    hotelNight: hotelNightCost(trips, cities, expenses),
+    hotelNight: hotelNightCost(trips, cities, expenses, DEFAULT_PARTY_SIZE),
     partySize: DEFAULT_PARTY_SIZE,
   };
 }

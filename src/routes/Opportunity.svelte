@@ -14,6 +14,7 @@
     STALE_FARE_DAYS,
     describeDifference,
     fareWords,
+    firstDay,
     optionDates,
     optionLeg,
     optionRoute,
@@ -37,7 +38,7 @@
   /**
    * One destination, and the realistic ways to reach it side by side.
    *
-   * The finder has already ranked the world on cost per daylight hour. What it
+   * The finder has already ranked the world on cost per usable hour. What it
    * cannot know is what Stansted, a hotel night or a transfer in this city have
    * actually cost *you* — so each figure is the finder's, re-priced against the
    * ledger, with every substitution and every assumption left standing shown in
@@ -59,13 +60,14 @@
   const trips = $derived($tripsQ ?? []);
   const facts = $derived($factsQ ?? null);
 
-  let sort = $state<OptionSort>(recall('opp:sort', 'cost') as OptionSort);
+  // The fare first: it is what was quoted. Everything else here is worked out.
+  let sort = $state<OptionSort>(recall('opp:sort', 'fare') as OptionSort);
   $effect(() => remember('opp:sort', sort));
 
   const view = $derived(
     opp && facts
       ? viewOpportunity(opp, facts, sort)
-      : { rows: [], best: null, past: [], pastCount: 0, mixedBasis: false },
+      : { rows: [], best: null, leaders: [], reversal: '', past: [], pastCount: 0 },
   );
 
   // Rows priced for different party sizes cannot be compared on cost, so each
@@ -114,11 +116,13 @@
     const months = [
       ...new Set(
         view.rows.map((r) => {
-          const p = wallParts(r.option.outDate);
-          return p ? `${p.month} ${p.y}` : r.option.outDate;
+          // Whichever way is dated says the month.
+          const day = firstDay(r.option);
+          const p = wallParts(day);
+          return p ? `${p.month} ${p.y}` : day;
         }),
       ),
-    ];
+    ].filter(Boolean);
     const copied = copyText(
       buildOpportunityPrompt(opp.city, opp.country, airports, months, visited),
       `${opp.city} research prompt`,
@@ -172,7 +176,21 @@
     navigate('/', { replace: true });
   }
 
-  const money = (n: number | null) => (n == null ? '—' : pounds(Math.round(n)));
+  /** An estimate is not a price, and is never written like one. */
+  const about = (n: number | null) => (n == null ? '—' : `about ${pounds(Math.round(n))}`);
+  const fareBasis = (row: PricedOption) =>
+    row.option.finderFarePP != null
+      ? 'as the search quoted it'
+      : row.basis === 'finder'
+        ? 'both legs as the search quoted them'
+        : 'both legs as you entered them';
+  const ago = (days: number | null) =>
+    // A fortnight-old fare has a line of its own, further down.
+    days == null || days >= STALE_FARE_DAYS
+      ? ''
+      : days === 0
+        ? ', checked today'
+        : `, checked ${days} day${days === 1 ? '' : 's'} ago`;
 </script>
 
 {#snippet optionCard(row: PricedOption, live: boolean)}
@@ -181,16 +199,28 @@
   <article class="card opt" class:opt--blocked={row.blockers.length || !live}>
     <header class="card-head">
       <span class="opt-dates">{optionDates(o)}</span>
-      <span class="opt-total">{money(row.totalPP)}<small> each</small></span>
+      <span class="opt-total"
+        >{row.farePP == null ? '—' : pounds(row.farePP)} <small>each, fare</small></span
+      >
     </header>
-    {#if mixedParties}
-      <p class="hint">Estimate for {row.party} {row.party === 1 ? 'person' : 'people'}.</p>
+    {#if row.farePP != null}
+      <p class="hint">Fare: {fareBasis(row)}{ago(row.fareAgeDays)}.</p>
+    {:else if row.partFarePP != null}
+      <p class="hint hint--warn">
+        Fare incomplete: {pounds(row.partFarePP)} each for one way, the other not known.
+      </p>
+    {:else}
+      <p class="hint hint--warn">No fare yet.</p>
     {/if}
+    <p class="opt-est">
+      {#if row.totalPP != null}Estimate {about(row.totalPP)} each, {row.basis === 'finder'
+          ? "from the search's own total"
+          : 'added up from its parts'}{:else}Estimate not worked out{/if}{#if mixedParties}
+        · for {row.party} {row.party === 1 ? 'person' : 'people'}{/if}
+    </p>
     {#if row.unknown.length}
       <p class="hint hint--warn">{row.unknown.join(' ')}</p>
       <p class="hint">Choose where you will sleep in Edit before choosing this trip.</p>
-    {:else if row.totalPP == null}
-      <p class="hint hint--warn">Cost not worked out yet.</p>
     {/if}
 
     {#if row.blockers.length}
@@ -210,7 +240,7 @@
       <!-- The shape of the day, on one line: what the trip is actually like. -->
       <p class="opt-route">
         {[
-          row.usableH != null ? `${row.usableH} h daylight` : '',
+          row.usableH != null ? `${row.usableH} h between 08:00 and 20:00` : '',
           row.leaveHome
             ? `leave ${row.leaveHome.time}${row.leaveHome.dayBefore ? ' the night before' : ''}`
             : '',
@@ -230,15 +260,23 @@
           )}</a
         >
       {:else if live && view.best && o.id !== view.best.option.id}
-        <!-- The warning above already says this one has no cost to compare. -->
-        {#if !row.unknown.length}
-          <p class="opt-diff">{describeDifference(row, view.best)}</p>
+        {#if view.leaders.includes(o.id)}
+          <p class="opt-diff opt-diff--best">Joint: {SORT_LABEL[sort].toLowerCase()} here.</p>
+        {:else if sort === 'fare' || !row.unknown.length}
+          <!-- The warning above already says this one has no estimate to compare. -->
+          <p class="opt-diff">{describeDifference(row, view.best, sort)}</p>
         {/if}
       {:else if live && view.best}
-        <p class="opt-diff opt-diff--best">{SORT_LABEL[sort]} here, using these estimates.</p>
+        <p class="opt-diff opt-diff--best">
+          {view.leaders.length > 1
+            ? `Joint: ${SORT_LABEL[sort].toLowerCase()} here`
+            : `${SORT_LABEL[sort]} here`}{sort === 'fare' || sort === 'daylight'
+            ? '.'
+            : ', using these estimates.'}
+        </p>
       {/if}
       {#if row.totalPP != null && (row.assumed.length || row.adjustments.some( (a) => a.basis.includes('allowance'), ))}
-        <p class="hint">Includes allowances. Check the cost breakdown before choosing.</p>
+        <p class="hint">The estimate includes allowances. Check its breakdown before choosing.</p>
       {/if}
 
       {#if live && row.fareAgeDays != null && row.fareAgeDays >= STALE_FARE_DAYS}
@@ -251,15 +289,15 @@
         <summary class="section-title"
           >{row.totalPP == null
             ? 'Cost details'
-            : `Where ${money(row.totalPP)} comes from`}</summary
+            : `Where ${about(row.totalPP)} comes from`}</summary
         >
         {#if fareWords(o)}
-          <p class="hint">Fares: {fareWords(o)}.</p>
+          <p class="hint">Fares, quoted: {fareWords(o)}.</p>
         {/if}
         {#if row.basis === 'parts'}
           <p class="hint">
             Added up from what you typed — {row.farePP == null
-              ? 'no fares yet'
+              ? 'no complete fare yet'
               : `${pounds(row.farePP)} of fares`} plus the transfers, nights and allowances below.
           </p>
         {:else if row.finderPP != null}
@@ -276,7 +314,12 @@
                     Math.abs(Math.round(a.deltaPP * 100) / 100),
                   )}</span
                 >
-                <span class="status-val">{a.label} — {a.basis}</span>
+                <span class="status-val"
+                  ><small class="opt-tag"
+                    >{a.source === 'history' ? 'your history' : 'allowance'}</small
+                  >
+                  {a.label} — {a.basis}</span
+                >
               </li>
             {/each}
           </ul>
@@ -377,9 +420,18 @@
           {/each}
         </div>
 
+        {#if view.reversal}
+          <details class="opt-work">
+            <summary class="section-title">Why the lowest fare isn't the lowest estimate</summary>
+            <p class="opt-reversal">{view.reversal}</p>
+          </details>
+        {/if}
+
         <p class="hint">
-          Clock times are local to each airport. Leaving home assumes 45 min to the airport and 90
-          min before the flight.
+          Fares are what was quoted, per person. An estimate adds what your own trips have cost, and
+          allowances where they can't say; nothing in it is something you must buy. Clock times are
+          local to each airport. Leaving home assumes 45 min to the airport and 90 min before the
+          flight.
         </p>
 
         {#each view.rows as row (row.option.id)}
@@ -468,7 +520,7 @@
     <OptionEditor
       option={editing.option}
       onSave={async (o) => {
-        await putOption(id, o);
+        await putOption(id, o, editing?.option);
         status = editing?.option ? 'Option updated.' : 'Option added.';
       }}
       onClose={() => (editing = null)}

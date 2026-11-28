@@ -1,8 +1,17 @@
-import { db, type ChecklistItem, type City, type Stop, type StopGuide } from './db';
+import {
+  db,
+  requireTrip,
+  requireSameTrip,
+  requireTripTarget,
+  type ChecklistItem,
+  type City,
+  type Stop,
+  type StopGuide,
+} from './db';
 import { newId } from './ids';
 import { cityOfHeading, extractSections, type Section } from './headings';
 import { alignToStop, keepMomentDate, zoneOf } from './moments';
-import { deletePhotosWhere } from './photos';
+import { deletePhotosWhere, placeMomentPhotos } from './photos';
 
 /** Stop + checklist mutations over Dexie. */
 
@@ -37,7 +46,9 @@ export async function addStop(
   cityId: string | null = null,
 ): Promise<string> {
   const id = newId();
-  await db.transaction('rw', db.stops, db.cities, async () => {
+  await db.transaction('rw', db.trips, db.stops, db.cities, async () => {
+    await requireTrip(tripId);
+    await requireTripTarget(tripId, 'cities', cityId);
     const others = await db.stops.where('tripId').equals(tripId).sortBy('order');
     const cities = await db.cities.where('tripId').equals(tripId).toArray();
     const stop: Stop = {
@@ -91,6 +102,7 @@ export async function updateStop(
   if (!('cityId' in patch)) {
     const changed = await db.stops.update(id, (s) => {
       checkDraft(s, expected);
+      requireSameTrip(s.tripId, patch.tripId ? { tripId: patch.tripId } : undefined);
       Object.assign(s, patch);
     });
     if (!changed)
@@ -100,8 +112,13 @@ export async function updateStop(
   // The moments that are part of this stop move legs with it, so a moment is
   // never left saying it belongs to one leg while its stop belongs to another.
   await db.transaction('rw', db.stops, db.moments, db.cities, async () => {
+    const city = patch.cityId ? await db.cities.get(patch.cityId) : undefined;
     const changed = await db.stops.update(id, (s) => {
       checkDraft(s, expected);
+      if (patch.cityId && patch.cityId !== s.cityId && !city)
+        throw new Error('That leg no longer exists.');
+      requireSameTrip(s.tripId, city);
+      requireSameTrip(s.tripId, patch.tripId ? { tripId: patch.tripId } : undefined);
       Object.assign(s, patch);
     });
     if (!changed)
@@ -149,6 +166,7 @@ export async function placeStop(
 export async function deleteStop(id: string): Promise<void> {
   await db.transaction('rw', db.stops, db.photos, db.kv, db.moments, async () => {
     await deletePhotosWhere('stopId', id, (p) => !p.momentId);
+    const linked = await db.moments.where('stopId').equals(id).toArray();
     // Its place was this stop's pin, which is going: it keeps no stale one.
     await db.moments
       .where('stopId')
@@ -158,6 +176,7 @@ export async function deleteStop(id: string): Promise<void> {
         delete m.lat;
         delete m.lng;
       });
+    for (const m of linked) await placeMomentPhotos({ ...m, stopId: null });
     await db.stops.delete(id);
   });
 }
@@ -631,7 +650,9 @@ export async function importStopsFromPlan(
   existing: Stop[],
   cities: City[] = [],
 ): Promise<number> {
-  return db.transaction('rw', db.stops, async () => {
+  return db.transaction('rw', db.trips, db.stops, db.cities, async () => {
+    await requireTrip(tripId);
+    cities = await db.cities.where('tripId').equals(tripId).toArray();
     existing = await db.stops.where('tripId').equals(tripId).toArray();
     const names = cities.map((c) => c.name);
     const cityIdByName = cityIds(cities);

@@ -2,7 +2,8 @@
   import { onMount, untrack } from 'svelte';
   import type { TripOption } from '../lib/db';
   import { newId } from '../lib/ids';
-  import { blockers } from '../lib/options';
+  import { blockers, flightLinkFacts, safeLink } from '../lib/options';
+  import { wallLabel } from '../lib/tz';
   import { ecbPublishes, getRate } from '../lib/fx';
   import { priceEntry } from '../lib/expenses';
   import { FARE_CURRENCIES } from '../lib/currencies';
@@ -49,6 +50,8 @@
     flights: string;
     fare: string;
     ccy: string;
+    /** Where it was found: kept as it is, never fetched. */
+    link: string;
     /** The £ equivalent, typed by hand when no rate can be fetched. */
     gbp: string;
   };
@@ -68,6 +71,7 @@
       flights: (which === 'out' ? o?.outFlights : o?.backFlights) ?? '',
       fare: String(local ?? pounds ?? ''),
       ccy,
+      link: (which === 'out' ? o?.outLink : o?.backLink) ?? '',
       gbp: ccy !== 'GBP' && pounds != null ? String(pounds) : '',
     };
   };
@@ -76,14 +80,12 @@
   // deliberately seeded once from the option as it was (untrack says so, and
   // keeps the compiler from suggesting a derived).
   const isNew = untrack(() => !option);
-  // A fare you can still book is never for today: a fortnight out is the
-  // nearest date a search is normally run for, and it is the one date nobody
-  // has to correct before typing the real one.
-  const soon = (days: number) =>
-    new Date(Date.parse(`${todayIso()}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
   const init = untrack(() => ({
-    outDate: option?.outDate ?? soon(14),
-    backDate: option?.backDate ?? option?.outDate ?? soon(16),
+    // No date is made up: one not known yet stays blank, and is asked for by
+    // nothing until a trip is made of it.
+    outDate: option?.outDate ?? '',
+    // A return day nobody gave stays unknown: never the outbound's.
+    backDate: option?.backDate ?? '',
     nights: String(option?.paidNights ?? 1),
     // Where the night goes, when the dates span one. A row that says nothing
     // about it becomes a trip that sleeps nowhere, which is only right for the
@@ -111,7 +113,7 @@
   // the picker will still offer the day: the return can never be earlier than
   // the outbound, and moving the outbound past it takes it along.
   $effect(() => {
-    if (backDate && backDate < outDate) backDate = outDate;
+    if (outDate !== init.outDate && backDate && outDate && backDate < outDate) backDate = outDate;
   });
 
   const code = (v: string) => v.trim().toUpperCase();
@@ -184,7 +186,8 @@
     return priced.fxPending ? undefined : priced.amountGBP;
   }
 
-  const spansNight = $derived(!!backDate && backDate > outDate);
+  // Only two known days can span a night: the way back alone says nothing of it.
+  const spansNight = $derived(!!outDate && !!backDate && backDate > outDate);
 
   const fareFields = (leg: Leg, which: 'out' | 'back') => {
     const local = money(leg.fare);
@@ -205,8 +208,9 @@
         ? { paidNights, overnight: `Hotel ×${paidNights}` }
         : spansNight && sleep === 'airport'
           ? { paidNights: 0, overnight: 'Airport sleep' }
-          : spansNight && sleep === 'unknown'
-            ? { paidNights: undefined, overnight: undefined }
+          : (spansNight && sleep === 'unknown') || !outDate || !backDate
+            ? // Undecided, or a length nobody knows yet: never no nights.
+              { paidNights: undefined, overnight: undefined }
             : { paidNights: 0, overnight: undefined };
     const fares = { ...fareFields(out, 'out'), ...fareFields(back, 'back') };
     // Everything the editor does not ask about belongs to the option still:
@@ -218,7 +222,7 @@
       id: option?.id ?? newId(),
       ...(isNew ? { source: 'manual' as const } : {}),
       outDate,
-      backDate: backDate || outDate,
+      backDate,
       outRoute: route(out),
       backRoute: route(back),
       outDep: out.dep || undefined,
@@ -227,6 +231,8 @@
       backArr: back.arr || undefined,
       outArrDay: out.nextDay ? 1 : undefined,
       backArrDay: back.nextDay ? 1 : undefined,
+      outLink: safeLink(out.link),
+      backLink: safeLink(back.link),
       outFlights: out.flights.trim() || undefined,
       backFlights: back.flights.trim() || undefined,
       outFarePP: undefined,
@@ -239,6 +245,34 @@
       ...night,
       note: note.trim() || undefined,
     };
+    if (option) {
+      const keep = (keys: (keyof TripOption)[]) => {
+        for (const key of keys) Object.assign(next, { [key]: option[key] });
+      };
+      if (
+        sleep === init.sleep &&
+        nights === init.nights &&
+        ((outDate === init.outDate && backDate === init.backDate) ||
+          spansNight === (!!init.outDate && init.backDate > init.outDate))
+      )
+        keep(['overnight', 'paidNights']);
+      for (const [way, leg] of [
+        ['out', out],
+        ['back', back],
+      ] as const) {
+        const old = init[way];
+        if (leg.from === old.from && leg.via === old.via && leg.to === old.to)
+          keep([`${way}Route`]);
+        if (leg.dep === old.dep) keep([`${way}Dep`]);
+        if (leg.arr === old.arr) keep([`${way}Arr`]);
+        if (leg.nextDay === old.nextDay) keep([`${way}ArrDay`]);
+        if (leg.link === old.link) keep([`${way}Link`]);
+        if (leg.flights === old.flights) keep([`${way}Flights`]);
+        if (leg.fare === old.fare && leg.ccy === old.ccy && leg.gbp === old.gbp)
+          keep([`${way}FarePP`, `${way}FareLocal`, `${way}FareCcy`]);
+      }
+      if (note === init.note) keep(['note']);
+    }
     // A fare that has actually changed was checked today; one left alone keeps
     // the date it was checked, so a fortnight-old price still says so.
     const fareMoved =
@@ -264,8 +298,31 @@
     ...(spansNight && sleep === 'hotel' && !(Number(nights) > 0)
       ? ['Enter the hotel nights to pay for.']
       : []),
-    ...(built.outRoute.length < 2 ? ['Say which airport you leave from and where you land.'] : []),
+    ...[out, back].flatMap((leg, i) =>
+      leg.link.trim() && !safeLink(leg.link)
+        ? [
+            `${i === 0 ? 'Outbound' : 'Return'} link: that isn't an ordinary web address (https://…).`,
+          ]
+        : [],
+    ),
+    // A link is enough to start from; without one, say at least where it goes.
+    ...(built.outRoute.length < 2 && !built.outLink && !built.backLink
+      ? ['Say which airport you leave from and where you land, or paste a link to the flight.']
+      : []),
   ]);
+
+  /** The link is for the other way: a flight home pasted as the way out, or back. */
+  const otherWay = (f: { home?: true }, which: 'out' | 'back') => !!f.home !== (which === 'back');
+
+  /** Only ever on request: what the address says, put into the fields for checking. */
+  function useLink(leg: Leg, which: 'out' | 'back') {
+    const f = flightLinkFacts(leg.link);
+    if (!f || otherWay(f, which)) return;
+    leg.from = f.from;
+    leg.to = f.to;
+    if (f.date && which === 'out') outDate = f.date;
+    if (f.date && which === 'back') backDate = f.date;
+  }
 
   async function save() {
     if (problems.length) return;
@@ -305,8 +362,8 @@
     <div class="modal-body">
       {#if error}<p role="alert" class="hint hint--warn">{error}</p>{/if}
       <p class="hint">
-        Straight off a Google Flights search. Leave anything you do not know blank — it stays blank
-        rather than being guessed at.
+        A link on its own is a start. Leave anything you do not know blank — it stays blank rather
+        than being guessed at.
       </p>
 
       <div class="opt-fields">
@@ -328,6 +385,35 @@
 
       {#each [{ key: 'out', leg: out, title: 'The flight out', from: 'STN', to: 'FAO' }, { key: 'back', leg: back, title: 'The flight home', from: 'FAO', to: 'STN' }] as part (part.key)}
         <span class="section-title">{part.title}</span>
+        <div>
+          <label class="label" for={`${part.key}-link`}>Link to it</label>
+          <input
+            id={`${part.key}-link`}
+            class="field"
+            type="url"
+            inputmode="url"
+            autocapitalize="off"
+            autocomplete="off"
+            placeholder="https:// — optional"
+            bind:value={part.leg.link}
+          />
+          {#if flightLinkFacts(part.leg.link)}
+            {@const f = flightLinkFacts(part.leg.link)!}
+            {#if otherWay(f, part.key as 'out' | 'back')}
+              <p class="hint hint--warn">
+                That link is for {f.home ? 'a flight home' : 'a flight out'} ({f.from} → {f.to}):
+                paste it under the way {f.home ? 'back' : 'out'} to use what it says.
+              </p>
+            {:else}
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                onclick={() => useLink(part.leg, part.key as 'out' | 'back')}
+                >Use {f.from} → {f.to}{f.date ? `, ${wallLabel(f.date)}` : ''}</button
+              >
+            {/if}
+          {/if}
+        </div>
         <div class="opt-fields">
           <div>
             <label class="label" for={`${part.key}-from`}>From</label>

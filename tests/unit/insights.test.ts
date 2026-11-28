@@ -280,7 +280,7 @@ describe('what the London airports have cost', () => {
   // spending sheet wrote it — ever meant both.
   it('never halves a transfer the app stamped, whatever its description says', () => {
     const by = ukTransferByAirport(
-      [trip({ id: 'e', partySize: 2, outbound: { hub: 'STN' } })],
+      [trip({ id: 'e', partySize: 2, outbound: { hub: 'STN' }, homeward: { hub: 'STN' } })],
       [
         exp({
           tripId: 'e',
@@ -299,7 +299,7 @@ describe('what the London airports have cost', () => {
   // not £12. The app records a return ticket the way the sheet always has.
   it('halves a return ticket the app recorded as one', () => {
     const by = ukTransferByAirport(
-      [trip({ id: 'g', partySize: 2, outbound: { hub: 'STN' } })],
+      [trip({ id: 'g', partySize: 2, outbound: { hub: 'STN' }, homeward: { hub: 'STN' } })],
       [
         exp({
           tripId: 'g',
@@ -324,6 +324,7 @@ describe('what the London airports have cost', () => {
           subcategory: 'Airport Transfer (UK)',
           description: 'Airport transfer (UK) — return',
           need: 'transfer-uk:back',
+          notes: 'Outbound was Stansted',
           amountGBP: 30,
         }),
       ],
@@ -347,6 +348,22 @@ describe('what the London airports have cost', () => {
       ],
     );
     expect(by).toEqual({});
+  });
+
+  it('keeps a combined fare out when only one airport is recorded', () => {
+    const onlyOut = trip({ id: 'f', partySize: 2, outbound: { hub: 'STN' } });
+    const combined = exp({
+      tripId: onlyOut.id,
+      subcategory: 'Airport Transfer (UK)',
+      description: 'Coach (Return)',
+      notes: 'Outbound was Stansted',
+      amountGBP: 24,
+    });
+    expect(ukTransferByAirport([onlyOut], [combined])).toEqual({});
+    expect(ukTransferByAirport([onlyOut], [{ ...combined, need: 'transfer-uk:out' }])).toEqual({});
+    expect(
+      ukTransferByAirport([onlyOut], [{ ...combined, description: 'Luton and Gatwick coach' }]),
+    ).toEqual({});
   });
 
   it('takes the middle, so a voucher or a taxi does not become the usual fare', () => {
@@ -388,16 +405,126 @@ describe('what a hotel night has cost', () => {
       city({ id: 'i1', tripId: 'i', name: 'Fes', sleep: 'hotel' }),
     ];
     const rows = [
-      exp({ tripId: 'h', category: 'Accommodation', subcategory: 'Hotel', amountGBP: 43.2 }),
-      exp({ tripId: 'i', category: 'Accommodation', subcategory: 'Hotel', amountGBP: 27.4 }),
+      exp({
+        tripId: 'h',
+        destination: 'Cairo',
+        category: 'Accommodation',
+        subcategory: 'Hotel',
+        amountGBP: 43.2,
+      }),
+      exp({
+        tripId: 'i',
+        destination: 'Fes',
+        category: 'Accommodation',
+        subcategory: 'Hotel',
+        amountGBP: 27.4,
+      }),
     ];
-    // Cairo: £43.20 over two nights = £21.60; Fes: £27.40 for one.
+    // Cairo: £43.20 over two nights = £21.60. Fes has no dates: a stay of
+    // unknown length, so £27.40 is no figure for a night.
     expect(hotelNightCost(trips, legs, rows)).toMatchObject({
-      perPerson: 24.5,
-      samples: 2,
+      perPerson: 21.6,
+      samples: 1,
       low: 21.6,
-      high: 27.4,
+      high: 21.6,
     });
+  });
+
+  it('prices each stay by what was paid for that stay alone', () => {
+    const two = [trip({ id: 't', partySize: 2, accommodation: true })];
+    const night = (id: string, day: string) =>
+      city({
+        id,
+        tripId: 't',
+        name: id,
+        sleep: 'hotel',
+        arrival: `${day}T15:00`,
+        departure: `2026-01-${String(Number(day.slice(-2)) + 1).padStart(2, '0')}T10:00`,
+      });
+    const legs = [night('a', '2026-01-14'), night('b', '2026-01-15')];
+    const room = (over: Partial<Expense>) =>
+      exp({ tripId: 't', category: 'Accommodation', subcategory: 'Hotel', ...over });
+    // £100 for the first night, nothing yet for the second: £100 a night, never £50.
+    expect(hotelNightCost(two, legs, [room({ cityId: 'a', amountGBP: 100 })])).toMatchObject({
+      perPerson: 100,
+      samples: 1,
+    });
+    // Booked through the second's need: that stay's.
+    expect(
+      hotelNightCost(two, legs, [
+        room({ cityId: 'a', amountGBP: 100 }),
+        room({ cityId: null, need: 'hotel:b', amountGBP: 80 }),
+      ]),
+    ).toMatchObject({ perPerson: 90, samples: 2, low: 80, high: 100 });
+    // Money that cannot be told apart between the two stays is neither's.
+    expect(hotelNightCost(two, legs, [room({ cityId: null, amountGBP: 180 })])).toBeNull();
+    // An older trip with no legs, a hotel, and dates: one stay as long as them.
+    const old = [
+      trip({
+        id: 'o',
+        partySize: 2,
+        accommodation: true,
+        startDate: '2024-10-03',
+        endDate: '2024-10-06',
+      }),
+    ];
+    expect(
+      hotelNightCost(old, [], [exp({ tripId: 'o', category: 'Accommodation', amountGBP: 150 })]),
+    ).toMatchObject({ perPerson: 50, samples: 1 });
+    // …and without dates, no length to divide by.
+    expect(
+      hotelNightCost(
+        [trip({ id: 'o', partySize: 2, accommodation: true })],
+        [],
+        [exp({ tripId: 'o', category: 'Accommodation', amountGBP: 150 })],
+      ),
+    ).toBeNull();
+  });
+
+  it('counts a room-night only from that stay’s own money, over nights it really lasted', () => {
+    const two = [trip({ id: 't', partySize: 2, accommodation: true })];
+    const room = (over: Partial<Expense>) =>
+      exp({ tripId: 't', category: 'Accommodation', subcategory: 'Hotel', ...over });
+    const verona = city({
+      id: 'vr',
+      tripId: 't',
+      name: 'Verona',
+      sleep: 'hotel',
+      arrival: '2027-03-12T15:00',
+      departure: '2027-03-13T10:00',
+    });
+    const tirana = city({ id: 'ti', tripId: 't', name: 'Tirana', sleep: 'none' });
+    // £120 paid for Tirana is not a night in Verona, though Verona is the one stay.
+    expect(
+      hotelNightCost(two, [verona, tirana], [room({ cityId: 'ti', amountGBP: 120 })]),
+    ).toBeNull();
+    expect(
+      hotelNightCost(
+        two,
+        [verona, tirana],
+        [room({ cityId: 'ti', amountGBP: 120 }), room({ cityId: 'vr', amountGBP: 90 })],
+      ),
+    ).toMatchObject({ perPerson: 90, samples: 1 });
+    for (const destination of ['Tirana', 'Elsewhere'])
+      expect(
+        hotelNightCost(two, [verona, tirana], [room({ destination, amountGBP: 120 })]),
+      ).toBeNull();
+    expect(
+      hotelNightCost(two, [verona, tirana], [room({ destination: 'Verona', amountGBP: 90 })]),
+    ).toMatchObject({ perPerson: 90 });
+    // Money naming no place is the one stay's, as before.
+    expect(
+      hotelNightCost(
+        two,
+        [verona, tirana],
+        [room({ cityId: null, destination: '', amountGBP: 70 })],
+      ),
+    ).toMatchObject({
+      perPerson: 70,
+    });
+    // A stay that leaves before it arrives has no length to divide by.
+    const reversed = { ...verona, departure: '2027-03-11T10:00' };
+    expect(hotelNightCost(two, [reversed], [room({ cityId: 'vr', amountGBP: 90 })])).toBeNull();
   });
 });
 
@@ -424,10 +551,38 @@ describe('what a transfer in a city has really cost', () => {
   it('is the middle of the visits that logged one, with their real spread', () => {
     const by = destTransferByCity(trips, cities, rows, []);
     // £3, £9 and £8 each: the middle is £8, not the £6.67 mean.
-    expect(by.faro).toEqual({ perPerson: 8, samples: 3, low: 3, high: 9 });
+    expect(by.faro).toMatchObject({ perPerson: 8, samples: 3, low: 3, high: 9 });
   });
 
   it('says nothing about a city that never logged one', () => {
     expect(destTransferByCity(trips, cities, [], [])).toEqual({});
   });
+});
+
+it('uses booked coverage independently of supplier wording and attributes legacy returns', () => {
+  const there = trip({
+    id: 'both',
+    partySize: 2,
+    outbound: { hub: 'STN' },
+    homeward: { hub: 'STN', coveredBy: 'transfer-uk:out' },
+  });
+  const different = trip({
+    id: 'different',
+    partySize: 2,
+    outbound: { hub: 'LTN' },
+    homeward: { hub: 'LGW' },
+  });
+  const transfer = (tripId: string, description: string, amountGBP: number, need?: string) =>
+    exp({ tripId, description, amountGBP, subcategory: 'Airport Transfer (UK)', need });
+  const facts = ukTransferByAirport(
+    [there, different],
+    [
+      transfer(there.id, 'National Express', 24, 'transfer-uk:out'),
+      transfer(different.id, 'Airport transfer (UK) — return', 28),
+      transfer(different.id, 'Airport transfer (UK) (Return)', 80),
+    ],
+  );
+  expect(facts.STN?.perPerson).toBe(6);
+  expect(facts.LGW?.perPerson).toBe(14);
+  expect(facts.LTN).toBeUndefined();
 });

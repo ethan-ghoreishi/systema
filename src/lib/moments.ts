@@ -1,11 +1,19 @@
-import { db, type City, type Moment, type Stop } from './db';
+import {
+  db,
+  requireTrip,
+  requireSameTrip,
+  requireTripTarget,
+  type City,
+  type Moment,
+  type Stop,
+} from './db';
 import { instantToWall, wallLabel, wallToInstant } from './tz';
 import { activeLegId, tripEndIso } from './trip-shape';
 import type { Trip } from './db';
 import { newId } from './ids';
 import { same } from './sync';
 import { hasPin } from './maps';
-import { deletePhotosWhere } from './photos';
+import { deletePhotosWhere, placeMomentPhotos } from './photos';
 
 /**
  * Off-plan moments: a place found by accident, a changed plan, a missed
@@ -67,8 +75,15 @@ export async function addMoment(input: MomentInput): Promise<string> {
     createdAt: now,
   };
   validateMoment(row);
-  alignToStop(row, stopId ? await db.stops.get(stopId) : undefined);
-  await db.moments.add(row);
+  await db.transaction('rw', db.trips, db.cities, db.stops, db.moments, async () => {
+    await requireTrip(row.tripId);
+    const stop = stopId ? await db.stops.get(stopId) : undefined;
+    if (stopId && !stop) throw new Error('That stop no longer exists.');
+    requireSameTrip(row.tripId, stop);
+    alignToStop(row, stop);
+    await requireTripTarget(row.tripId, 'cities', row.cityId);
+    await db.moments.add(row);
+  });
   return id;
 }
 
@@ -100,7 +115,7 @@ export async function updateMoment(
   patch: Partial<Moment>,
   expected?: Moment,
 ): Promise<void> {
-  await db.transaction('rw', db.moments, db.stops, db.cities, db.photos, async () => {
+  await db.transaction('rw', db.moments, db.stops, db.cities, db.photos, db.kv, async () => {
     const current = await db.moments.get(id);
     if (!current)
       throw new Error('This Moment was deleted elsewhere. Copy your draft before leaving');
@@ -116,16 +131,21 @@ export async function updateMoment(
     const next = { ...current, ...patch };
     const cities = await db.cities.where('tripId').equals(current.tripId).toArray();
     const stop = next.stopId ? await db.stops.get(next.stopId) : undefined;
+    if (next.stopId && next.stopId !== current.stopId && !stop)
+      throw new Error('That stop no longer exists.');
     if (current.stopId && !next.stopId && patch.lat == null && patch.lng == null) {
       delete next.lat;
       delete next.lng;
     }
+    requireSameTrip(current.tripId, next);
+    requireSameTrip(current.tripId, stop);
+    if (next.cityId !== current.cityId)
+      await requireTripTarget(current.tripId, 'cities', next.cityId);
     alignToStop(next, stop);
     if (!('at' in patch)) keepMomentDate(next, zoneOf(current, cities), zoneOf(next, cities));
     validateMoment(next);
     await db.moments.put(next);
-    if (next.stopId !== current.stopId)
-      await db.photos.where('momentId').equals(id).modify({ stopId: next.stopId });
+    if (next.stopId !== current.stopId) await placeMomentPhotos(next);
   });
 }
 

@@ -2,7 +2,8 @@
   import { onMount, untrack } from 'svelte';
   import type { DepartPlan } from '../lib/db';
   import { MODE_DEFAULTS, PREPARE_MIN, duration, planTiming } from '../lib/readiness';
-  import { timeIn, tzLongName, wallToInstant } from '../lib/tz';
+  import { safeLink } from '../lib/options';
+  import { timeIn, tzLongName, timedInstant } from '../lib/tz';
 
   /**
    * One departure's plan, in the two halves it really has: the service you are
@@ -41,7 +42,8 @@
 
   const init = untrack(() => ({ wall, plan: { ...plan } }));
   let at = $state(init.wall);
-  let mode = $state(init.plan.mode ?? 'flight');
+  let selectedMode = $state(init.plan.mode);
+  const mode = $derived(selectedMode ?? 'flight');
   let hub = $state(init.plan.hub ?? '');
   let terminal = $state(init.plan.terminal ?? '');
   let number = $state(init.plan.number ?? '');
@@ -52,11 +54,14 @@
   let transferArr = $state(init.plan.transferArr ?? '');
   let transferRef = $state(init.plan.transferRef ?? '');
   let payOnDay = $state(init.plan.payOnDay ?? false);
+  let approach = $state(init.plan.approachMin?.toString() ?? '');
   let journey = $state(init.plan.journeyMin?.toString() ?? '');
   let buffer = $state(init.plan.bufferMin?.toString() ?? '');
   let contingency = $state(init.plan.contingencyMin?.toString() ?? '');
   let prepare = $state(init.plan.prepareMin?.toString() ?? '');
   let notes = $state(init.plan.notes ?? '');
+  let link = $state(init.plan.link ?? '');
+  const badLink = $derived(!!link.trim() && !safeLink(link));
   let error = $state('');
   let saving = $state(false);
 
@@ -77,8 +82,8 @@
   const clean = (v: string) => v.trim() || undefined;
 
   const draft = $derived<DepartPlan>({
-    ...plan,
-    mode,
+    ...init.plan,
+    mode: selectedMode,
     hub: clean(hub),
     terminal: clean(terminal),
     number: clean(number),
@@ -89,15 +94,19 @@
     transferArr: clean(transferArr),
     transferRef: clean(transferRef),
     payOnDay: payOnDay || undefined,
+    approachMin: num(approach),
     journeyMin: num(journey),
+    link: safeLink(link),
     bufferMin: num(buffer),
     contingencyMin: num(contingency),
     prepareMin: num(prepare),
     notes: clean(notes),
   });
 
+  const initialFields = untrack(() => ({ ...draft }));
+
   const timing = $derived.by(() => {
-    const t = wallToInstant(at, tz);
+    const t = timedInstant(at, tz);
     return t == null ? null : { t, ...planTiming(t, at, tz, draft, mode) };
   });
   const clock = (ms: number) => timeIn(ms, tz);
@@ -109,7 +118,7 @@
     const lines: string[] = [];
     if (timing.serviceAt)
       lines.push(
-        `Leave by ${clock(timing.leaveBy)} — the ${clock(timing.serviceAt)} ${transport.trim().toLowerCase() || 'service'} with ${timing.contingencyMin} min to reach it.`,
+        `Leave by ${clock(timing.leaveBy)} — the ${clock(timing.serviceAt)} ${transport.trim().toLowerCase() || 'service'}, ${timing.approachMin == null ? 'time to reach it not set' : `${timing.approachMin} min to reach it`}, ${timing.contingencyMin} min spare. Past ${clock(timing.latestLeave)} the spare is gone.`,
       );
     else
       lines.push(
@@ -125,6 +134,8 @@
     saving = true;
     error = '';
     const next = { ...$state.snapshot(draft) } as DepartPlan;
+    for (const key of Object.keys(initialFields) as (keyof DepartPlan)[])
+      if (next[key] === initialFields[key]) Object.assign(next, { [key]: init.plan[key] });
     // Drop unset keys so the stored plan stays small.
     for (const k of Object.keys(next) as (keyof DepartPlan)[])
       if (next[k] === undefined) delete next[k];
@@ -154,7 +165,9 @@
         >Cancel</button
       >
       <h2 class="modal-title" id="departure-title">{title}</h2>
-      <button class="btn btn--primary btn--sm" onclick={save} disabled={saving}>Save</button>
+      <button class="btn btn--primary btn--sm" onclick={save} disabled={saving || badLink}
+        >Save</button
+      >
     </header>
 
     <div class="modal-body">
@@ -164,7 +177,7 @@
         <span class="section-title">What you are catching</span>
         <div class="chips" role="group" aria-label="How you travel">
           {#each modes as [v, label] (v)}
-            <button class="chip" class:chip--on={mode === v} onclick={() => (mode = v)}
+            <button class="chip" class:chip--on={mode === v} onclick={() => (selectedMode = v)}
               >{label}</button
             >
           {/each}
@@ -173,6 +186,23 @@
         <label class="label" for="dep-at">Departs</label>
         <input id="dep-at" class="field" type="datetime-local" bind:value={at} />
         {#if tz}<p class="hint">As printed on the ticket — {tzLongName(tz)}.</p>{/if}
+
+        <div>
+          <label class="label" for="dep-link">Link to the flight or ticket</label>
+          <input
+            id="dep-link"
+            class="field"
+            type="url"
+            inputmode="url"
+            autocapitalize="off"
+            autocomplete="off"
+            placeholder="https:// — optional"
+            bind:value={link}
+          />
+          {#if badLink}<p class="hint hint--warn" role="alert">
+              That isn't an ordinary web address (https://…).
+            </p>{/if}
+        </div>
 
         <div class="dep-grid">
           <div>
@@ -207,6 +237,22 @@
         <p class="hint">
           The {mode === 'flight' ? 'flight' : 'service'} and its transfer have separate references.
         </p>
+      {/if}
+
+      {#if only === 'transfer'}
+        <label class="label" for="dep-at">The flight home lands</label>
+        <input id="dep-at" class="field" type="datetime-local" bind:value={at} />
+        {#if tz}<p class="hint">As printed on the ticket — {tzLongName(tz)}.</p>{/if}
+        <div>
+          <label class="label" for="dep-hub">At</label>
+          <input
+            id="dep-hub"
+            class="field"
+            placeholder="e.g. STN"
+            autocapitalize="characters"
+            bind:value={hub}
+          />
+        </div>
       {/if}
 
       <span class="section-title"
@@ -267,7 +313,28 @@
           {/if}
         </p>
       {/if}
-      <p class="hint">Use the transfer ticket's times. Leave-by counts back from its departure.</p>
+      <p class="hint">
+        {only === 'transfer'
+          ? 'The ride after you land. Getting home counts from it, or from how long it takes.'
+          : "Use the transfer ticket's times. Leave-by counts back from its departure."}
+      </p>
+
+      {#if only !== 'transfer' && transferAt.trim()}
+        <div>
+          <label class="label" for="dep-approach">How long it takes to reach it (min)</label>
+          <input
+            id="dep-approach"
+            class="field"
+            inputmode="numeric"
+            placeholder="not set"
+            bind:value={approach}
+          />
+          <p class="hint">
+            The walk or ride to the stop. Comes off before your spare minutes; 0 means it leaves
+            from the door.
+          </p>
+        </div>
+      {/if}
 
       {#if !transferAt.trim() || !transferArr.trim()}
         <div>
