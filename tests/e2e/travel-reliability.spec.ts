@@ -1454,7 +1454,7 @@ test('the walkthrough file restores on a fresh device and shows what the walkthr
     copyFileSync('tests/fixtures/reliability/sample-ticket.pdf', join(out, 'sample-ticket.pdf'));
   }
 
-  const context = await makeContext();
+  const context = await makeContext({ timezoneId: 'Europe/London' });
   const fresh = context.pages()[0] ?? (await context.newPage());
   await fresh.clock.setFixedTime(new Date('2026-11-25T12:00:00Z'));
   await fresh.goto('/#/settings');

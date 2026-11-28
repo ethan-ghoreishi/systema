@@ -1117,8 +1117,11 @@ test('a failed save of documents keeps what was saved and offers the rest again'
 });
 
 test('London → Verona → Tirana → London: three tickets, when to leave and land, and a connection that is not one', async ({
-  page,
+  makeContext,
 }) => {
+  // A UK phone: a device on another zone rightly adds "(UK time)" to the card.
+  const context = await makeContext({ timezoneId: 'Europe/London' });
+  const page = context.pages()[0] ?? (await context.newPage());
   await page.clock.setFixedTime(new Date('2027-03-11T12:00:00Z'));
   await page.goto('/');
   const t = await seedWalkthrough(page);
