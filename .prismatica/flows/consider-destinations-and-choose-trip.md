@@ -22,8 +22,9 @@ truth:
         duplicates.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-11-25T22:20:00.000Z
+        method: manual
+        at: 2026-11-28T02:03:03.986Z
+        commit: a85f557a5cb5dca5173e640b577515611d468d6b
     - actor: Traveller
       action: Open a destination, edit research or options (a link alone is enough to
         start one) and compare by fare or by estimate.
@@ -36,8 +37,9 @@ truth:
         figures its inputs no longer match.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-11-25T22:20:00.000Z
+        method: manual
+        at: 2026-11-28T02:03:03.986Z
+        commit: a85f557a5cb5dca5173e640b577515611d468d6b
     - actor: Traveller
       action: Choose an option.
       shows: A linked trip appears with known facts and a list of details still to
@@ -47,8 +49,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:01:57.340Z
-        commit: d12c91d7de838bceeb183290310eaaf65aee68b3
+        at: 2026-11-28T02:03:03.986Z
+        commit: a85f557a5cb5dca5173e640b577515611d468d6b
   endsWith: A linked trip is available for planning without losing the research
     behind the choice.
   variations: []
@@ -137,4 +139,3 @@ _none stated_
 ## Involves
 
 _not specified_
-
