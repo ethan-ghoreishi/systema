@@ -4,7 +4,7 @@ title: Make trip planning, tickets and travel records easier to use and recover
 issue: https://github.com/ethan-ghoreishi/systema/issues/29
 intent: 20261125-make-trip-planning-tickets-and-travel-re-5f26
 tier: heavy
-stage: accept
+stage: ship
 baseline:
   commit: 2910caea3f83859d420b61f11f22c734efa72386
   branch: main
