@@ -22,8 +22,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:02:46.566Z
-        commit: d9be43941d6c9af1d77b821d13d1c67f2a23661e
+        at: 2026-11-28T02:03:47.262Z
+        commit: 37fba759d40c78254dbcbd1c0e604218fc9f7c70
     - actor: Traveller
       action: Install through supported browser controls or open the cached app
         offline.
@@ -33,8 +33,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:02:46.566Z
-        commit: d9be43941d6c9af1d77b821d13d1c67f2a23661e
+        at: 2026-11-28T02:03:47.262Z
+        commit: 37fba759d40c78254dbcbd1c0e604218fc9f7c70
     - actor: Systema
       action: Check for updates on focus and periodically; defer a requested reload
         until Home with no open dialog.
@@ -44,8 +44,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:02:46.566Z
-        commit: d9be43941d6c9af1d77b821d13d1c67f2a23661e
+        at: 2026-11-28T02:03:47.262Z
+        commit: 37fba759d40c78254dbcbd1c0e604218fc9f7c70
   endsWith: The cached app works offline and an update can load at its guarded
     reload point.
   variations: []
