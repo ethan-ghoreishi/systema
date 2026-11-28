@@ -1,12 +1,12 @@
 ---
 id: 20261125-make-trip-planning-tickets-and-travel-re-5f26
 contractId: 20261125-make-trip-planning-tickets-and-travel-re-5f26
-patchId: d69a976d392fc420fd0408c98e696e0de754c657
+patchId: f94b63cc15c5070c592c20ac9c762e6b81d3011e
 reviewer: claude
 state: sealed
 verdict: approve
-createdAt: 2026-11-27T22:53:43.147Z
-sealedAt: 2026-11-27T23:02:40.817Z
+createdAt: 2026-11-28T00:54:34.005Z
+sealedAt: 2026-11-28T00:56:52.088Z
 ---
 
 # Review: Make trip planning, tickets and travel records easier to use and recover
@@ -20,7 +20,7 @@ sealedAt: 2026-11-27T23:02:40.817Z
 - **Contract:** 20261125-make-trip-planning-tickets-and-travel-re-5f26
 - **Issue:** https://github.com/ethan-ghoreishi/systema/issues/29
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
-- **Diff patch-id:** `d69a976d392fc420fd0408c98e696e0de754c657`
+- **Diff patch-id:** `f94b63cc15c5070c592c20ac9c762e6b81d3011e`
 - **Computed by:** prismatica 0.12.0 · build sha256:f6e81d1349bc5133 · installed package, not registry-verified
 
 ## The plan the owner approved
