@@ -19,8 +19,9 @@ truth:
       changes: The purchase remains a draft; a reused description is copied, not shared.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-11-25T22:20:00.000Z
+        method: manual
+        at: 2026-11-28T02:04:06.058Z
+        commit: 093c54b1824958a936307f28c18aba20a72dfd56
     - actor: Traveller
       action: Save the purchase with any receipts or saved documents and the booking
         it pays for, reviewing any duplicate warning.
@@ -30,8 +31,9 @@ truth:
         retained; deleting the expense leaves its documents with the trip.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-11-25T22:20:00.000Z
+        method: manual
+        at: 2026-11-28T02:04:06.058Z
+        commit: 093c54b1824958a936307f28c18aba20a72dfd56
     - actor: Systema
       action: Show real spending totals and resolve pending conversion when rates
         become available.
@@ -41,8 +43,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:03:09.489Z
-        commit: 6fff2334ab18ae0a6a95fe8fbaa4280e766ba283
+        at: 2026-11-28T02:04:06.058Z
+        commit: 093c54b1824958a936307f28c18aba20a72dfd56
   endsWith: The purchase and its documents are saved, and the ledger states any
     missing price.
   variations: []
@@ -131,4 +133,3 @@ _none stated_
 ## Involves
 
 _not specified_
-
