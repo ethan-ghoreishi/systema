@@ -26,8 +26,9 @@ truth:
         stays with the departure it was for when legs are added or moved.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-11-25T22:20:00.000Z
+        method: manual
+        at: 2026-11-28T02:03:55.733Z
+        commit: 0c678afa4a1c9d16acd813759a434ae0504a1ae7
     - actor: Traveller
       action: Open a need and enter the known reservation or actual payment, say which
         other ticket it is on, or attach a saved ticket or receipt.
@@ -38,8 +39,9 @@ truth:
         alone creates no payment; a document is linked, not copied.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-11-25T22:20:00.000Z
+        method: manual
+        at: 2026-11-28T02:03:55.733Z
+        commit: 0c678afa4a1c9d16acd813759a434ae0504a1ae7
     - actor: Traveller
       action: Mark check-in or preparation items, add personal items or put irrelevant
         ones aside.
@@ -48,8 +50,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:02:56.723Z
-        commit: ead42fcc43c9114a5a6457beb98b6d8ccabd1d66
+        at: 2026-11-28T02:03:55.733Z
+        commit: 0c678afa4a1c9d16acd813759a434ae0504a1ae7
   endsWith: Remaining arrangements, departure and landing times, and the saved
     originals reflect the saved evidence.
   variations: []
@@ -152,4 +154,3 @@ _none stated_
 ## Involves
 
 _not specified_
-
