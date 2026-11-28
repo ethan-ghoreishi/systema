@@ -20,8 +20,9 @@ truth:
         written as literal text.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-11-25T22:20:00.000Z
+        method: manual
+        at: 2026-11-28T02:03:23.809Z
+        commit: 6a6eb083886cece4ab22fec4791645e29288bb23
     - actor: Traveller
       action: Write a journal externally, paste it and save.
       shows: Success or failure is reported; clearing a saved journal asks for
@@ -30,8 +31,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-09T20:02:18.467Z
-        commit: 9a9c14c9e3e85cf5878e450fa2be786cd068fea8
+        at: 2026-11-28T02:03:23.809Z
+        commit: 6a6eb083886cece4ab22fec4791645e29288bb23
     - actor: Traveller
       action: Open Journal on the Plan tab and tap a photograph.
       shows: Rendered journal, matched photographs, remaining gallery and available
@@ -41,8 +42,9 @@ truth:
         journal view.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-11-25T22:20:00.000Z
+        method: manual
+        at: 2026-11-28T02:03:23.809Z
+        commit: 6a6eb083886cece4ab22fec4791645e29288bb23
   endsWith: Portable records are available and the saved journal can be read with
     the photographs.
   variations: []
@@ -137,4 +139,3 @@ _none stated_
 ## Involves
 
 _not specified_
-
