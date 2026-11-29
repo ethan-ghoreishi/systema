@@ -3,7 +3,7 @@ id: 20261128-update-prismatica-ci-gate-to-0-13-0-182e
 title: Update Prismatica CI gate to 0.13.0
 issue: update/0.13.0
 tier: light
-stage: frame
+stage: prove
 baseline:
   commit: 26a0973ac08cbef77d56a84db1bde1fca4e10337
   branch: main
