@@ -2,10 +2,11 @@
 id: consider-destinations-and-choose-trip
 proposalType: update
 reason: A JupyterLab Tab-view Finder copy now reads as the file does, and Home
-  offers a confirmed tidy of destinations an older copy filed under row numbers
-  (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+  offers a confirmed tidy of destinations an older copy filed under row numbers,
+  keeping every option id and note and repairing a late choice from another
+  device (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
 proposedBy: agent
-createdAt: 2026-12-10T00:35:22.418Z
+createdAt: 2026-12-10T14:19:39.364Z
 status: works
 presentation:
   title: Compare options and choose a trip
@@ -62,14 +63,18 @@ truth:
   variations:
     - name: Tidy numbered destinations
       differs: When destinations carry a copied row number before the city
-        ("31\tNantes"), Home offers Tidy destinations; once confirmed, one
-        transaction makes each city one destination in the same non-blank
-        country only (the oldest record, renamed), moving every option with its
-        id and note, appending each distinct research text once and relinking
-        every trip to its option; an option is dropped only when it is an exact
-        copy no trip uses, and a colliding id with different content gets a new
-        id. A second tidy changes nothing, and the result syncs as ordinary
-        edits.
+        ("31\tNantes"), or a trip chosen on another device still names a
+        destination tidied away since, Home offers Tidy destinations; once
+        confirmed, one transaction makes each city one destination in the same
+        non-blank country only (the oldest record, renamed), keeping every
+        option with its own id and note (an exact copy too, which another device
+        may have chosen), appending each distinct research text once, compared
+        as whole paragraphs, and relinking every trip to its chosen option; an
+        id held with different content is kept under an id derived from its
+        record, so a restored or synced record maps to it again. A late trip is
+        relinked keeping its option id. A second tidy, or one after a restore
+        brings a numbered record back, adds nothing, and the result syncs as
+        ordinary edits.
       status: works
   rules: []
   involves: []
@@ -109,7 +114,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** A JupyterLab Tab-view Finder copy now reads as the file does, and Home offers a confirmed tidy of destinations an older copy filed under row numbers (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+**Reason:** A JupyterLab Tab-view Finder copy now reads as the file does, and Home offers a confirmed tidy of destinations an older copy filed under row numbers, keeping every option id and note and repairing a late choice from another device (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
 
 ## Goal
 
@@ -143,7 +148,7 @@ A linked trip is available for planning without losing the research behind the c
 
 ## Variations
 
-- **Tidy numbered destinations** — When destinations carry a copied row number before the city ("31\tNantes"), Home offers Tidy destinations; once confirmed, one transaction makes each city one destination in the same non-blank country only (the oldest record, renamed), moving every option with its id and note, appending each distinct research text once and relinking every trip to its option; an option is dropped only when it is an exact copy no trip uses, and a colliding id with different content gets a new id. A second tidy changes nothing, and the result syncs as ordinary edits. _(Works now)_
+- **Tidy numbered destinations** — When destinations carry a copied row number before the city ("31\tNantes"), or a trip chosen on another device still names a destination tidied away since, Home offers Tidy destinations; once confirmed, one transaction makes each city one destination in the same non-blank country only (the oldest record, renamed), keeping every option with its own id and note (an exact copy too, which another device may have chosen), appending each distinct research text once, compared as whole paragraphs, and relinking every trip to its chosen option; an id held with different content is kept under an id derived from its record, so a restored or synced record maps to it again. A late trip is relinked keeping its option id. A second tidy, or one after a restore brings a numbered record back, adds nothing, and the result syncs as ordinary edits. _(Works now)_
 
 ## Rules
 
@@ -153,7 +158,7 @@ _none stated_
 
 _not specified_
 
-**Kept as the current Flow has it (not mentioned by this proposal):** presentation, truth.rules, truth.involves, mechanics.touchpoints, mechanics.routes, mechanics.components, mechanics.entities
+**Kept as the current Flow has it (not mentioned by this proposal):** nothing
 
 **Removes from the current Flow:** nothing
 
