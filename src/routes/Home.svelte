@@ -5,7 +5,9 @@
   import { realExpenses, tripTotalGBP } from '../lib/expenses';
   import { formatGBP } from '../lib/money';
   import TopBar from '../components/TopBar.svelte';
-  import { scrollMemory } from '../lib/ui-memory';
+  import { recall, remember, scrollMemory } from '../lib/ui-memory';
+  import { PREP_DRAFTS, type PrepDraft } from '../lib/prep';
+  import { copyText } from '../lib/copy.svelte';
   import { navigate, router } from '../lib/router.svelte';
   import Icon from '../components/Icon.svelte';
   import TripCover from '../components/TripCover.svelte';
@@ -37,6 +39,23 @@
   const trips = $derived($tripsQ ?? []);
   const allCities = $derived($citiesQ ?? []);
   const allExpenses = $derived($expensesQ ?? []);
+
+  // Words typed into Getting ready for a trip deleted (by a sync, say) before
+  // they were saved (see PersonalPrep): kept here to copy until dismissed.
+  let dismissed = $state<string[]>([]);
+  const lostWords = $derived(
+    $tripsQ
+      ? Object.entries(recall<Record<string, PrepDraft>>(PREP_DRAFTS, {}))
+          .filter(([id]) => !$tripsQ.some((t) => t.id === id) && !dismissed.includes(id))
+          .map(([id, d]) => ({ id, trip: d.trip, words: [d.add, d.reword].filter(Boolean) }))
+      : [],
+  );
+  function dismissWords(id: string) {
+    const all = { ...recall<Record<string, PrepDraft>>(PREP_DRAFTS, {}) };
+    delete all[id];
+    remember(PREP_DRAFTS, all);
+    dismissed = [...dismissed, id];
+  }
 
   const citiesByTrip = $derived.by(() => {
     const m: Record<string, City[]> = {};
@@ -250,6 +269,24 @@
     {:else if backupNotice}
       <a class="hint hint--warn home-notice" href="#/settings">{backupNotice}</a>
     {/if}
+
+    {#each lostWords as lost (lost.id)}
+      <section class="card" aria-label="Words not saved">
+        <p class="hint hint--warn">
+          {lost.trip || 'A trip'} was deleted before what you typed for it was saved:
+        </p>
+        {#each lost.words as words, i (i)}<p>{words}</p>{/each}
+        <div class="cluster">
+          <button
+            class="btn btn--ghost btn--sm"
+            onclick={() => void copyText(lost.words.join('\n'), 'Your words')}>Copy</button
+          >
+          <button class="btn btn--ghost btn--sm" onclick={() => dismissWords(lost.id)}
+            >Dismiss</button
+          >
+        </div>
+      </section>
+    {/each}
 
     {#if importStatus}<p class="hint hint--ok" role="status">{importStatus}</p>{/if}
 

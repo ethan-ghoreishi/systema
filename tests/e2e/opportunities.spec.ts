@@ -499,9 +499,12 @@ test('getting ready appears close to the day, and a tick sticks', async ({ page 
 // Before you go is one card: the derived lines, then the traveller's own list.
 // Nothing on the own list is a booking, and every write reads the stored trip.
 test('a personal line in Before you go can be edited and never settles a booking', async ({
-  page,
+  makeContext,
 }) => {
-  await page.goto('/');
+  const nas = new FakeNas();
+  const page = await device(makeContext, nas);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
   await page.evaluate(async () => {
     const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
     await db.open();
@@ -617,8 +620,13 @@ test('a personal line in Before you go can be edited and never settles a booking
   });
   expect(done).toEqual(['own:Print the boarding pass', 'food:buy', 'devices:charge']);
 
-  // Deleted on another device, the row gone before this screen has heard:
-  // the save says so and the typed line stays.
+  // The row gone before this screen has heard — a sync landing between the
+  // live query and a tap: the save says so, writes nothing, and the typed line
+  // stays to be saved once the trip is back.
+  const trip = (await page.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    return db.trips.get('far');
+  }))!;
   await before.getByRole('button', { name: 'Add your own' }).click();
   await before.getByLabel('Something else to do').fill('Pick up the parcel');
   await page.evaluate(
@@ -643,6 +651,70 @@ test('a personal line in Before you go can be edited and never settles a booking
       return db.trips.get('far');
     }),
   ).toBeUndefined();
+  await page.evaluate(async (t) => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    await db.trips.put(t);
+  }, trip);
+  await before.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(own('Pick up the parcel')).not.toBeChecked();
+
+  // Through a real sync, the live query listening: another device rewords the
+  // line being reworded here, so the editor's line is gone — the words stay,
+  // to add as a line of their own.
+  const phone = await device(makeContext, nas);
+  expect((await sync(page)).ok).toBe(true);
+  expect((await sync(phone)).ok).toBe(true);
+  await before.getByRole('button', { name: 'Reword Print the boarding pass' }).click();
+  await before.getByLabel('Reword this line').fill('Print both boarding passes');
+  await phone.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    const { renameOwnPrep } = await import(/* @vite-ignore */ '/src/lib/prep.ts');
+    await renameOwnPrep(
+      (await db.trips.get('far'))!,
+      'Print the boarding pass',
+      'Print the passes',
+    );
+  });
+  expect((await sync(phone)).ok).toBe(true);
+  expect((await sync(page)).ok).toBe(true);
+  await expect(own('Print the passes')).toBeChecked();
+  await expect(before.getByText('“Print the boarding pass” was changed elsewhere')).toBeVisible();
+  await expect(before.getByLabel('Reword this line')).toHaveValue('Print both boarding passes');
+  await before.getByRole('button', { name: 'Add as a new line' }).click();
+  await expect(own('Print both boarding passes')).not.toBeChecked();
+  await expect(before.getByLabel('Reword this line')).toHaveCount(0);
+
+  // The trip deleted on the other device, synced here with an Add and a reword
+  // half typed: the screen goes, the words are on the trip list to copy.
+  await before.getByRole('button', { name: 'Add your own' }).click();
+  await before.getByLabel('Something else to do').fill('Feed the cat');
+  await before.getByRole('button', { name: 'Reword Print the passes' }).click();
+  await before.getByLabel('Reword this line').fill('Print the passes twice');
+  expect((await sync(page)).ok).toBe(true);
+  expect((await sync(phone)).ok).toBe(true);
+  await phone.evaluate(() => (window as any).m.deleteTrip('far'));
+  expect((await sync(phone)).ok).toBe(true);
+  expect((await sync(page)).ok).toBe(true);
+  await expect(page.getByText('Trip not found')).toBeVisible();
+  await page.getByRole('link', { name: 'Back to trips' }).click();
+  const lost = page.getByRole('region', { name: 'Words not saved' });
+  await expect(lost).toContainText('Faro was deleted before what you typed for it was saved');
+  await expect(lost.locator('p')).toHaveText([
+    /was deleted/,
+    'Feed the cat',
+    'Print the passes twice',
+  ]);
+  await page.reload();
+  await expect(lost).toContainText('Feed the cat');
+  await lost.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(lost).toHaveCount(0);
+  expect(
+    await page.evaluate(async () => {
+      const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+      return db.trips.get('far');
+    }),
+  ).toBeUndefined();
+  expect(errors).toEqual([]);
 });
 
 // Family: a tick, skip, reword or delete reaches the personal line it was

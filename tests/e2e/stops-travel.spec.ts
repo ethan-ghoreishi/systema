@@ -661,10 +661,12 @@ test('while travelling, finished cities and documents start folded and a choice 
 });
 
 // Family: what folds by itself folds from the trip's own start — leaving home
-// where its time is known, else the first day — and from the time now, on
-// every screen that folds (documents, a city's Stops, Getting ready), also
-// after the phone has slept with the page open. Only your own choice
-// overrides that, and adding a line never replaces it.
+// where its time is known (for a booked ride to the airport, setting off for
+// that ride), else the first day — and from the time now, on every screen that
+// folds (documents, a city's Stops, Getting ready), also after the phone has
+// slept with the page open and as the clock ticks over with it open. Only your
+// own choice overrides that: a line just added is shown, until you come back
+// to the app or the trip starts.
 test('a fold follows the trip start and the time now, and only your choice overrides it', async ({
   makeContext,
 }) => {
@@ -734,6 +736,9 @@ test('a fold follows the trip start and the time now, and only your choice overr
   };
   await add('Buy a SIM');
   await expect(ready).toHaveJSProperty('open', true);
+  // Back to the app with the page still open: it folds as it would have.
+  await wake('2027-03-15T12:05:00Z');
+  await expect(ready).toHaveJSProperty('open', false);
   await page.reload();
   await expect(ready).toHaveJSProperty('open', false);
   // Folded by your own hand, it stays folded through an Add and a reload.
@@ -744,5 +749,51 @@ test('a fold follows the trip start and the time now, and only your choice overr
   await expect(ready).toHaveJSProperty('open', false);
   await page.reload();
   await expect(ready).toHaveJSProperty('open', false);
+
+  // A coach to the airport at 06:00 for a 10:00 flight. The evening before,
+  // everything is open and a line is added. At 06:30, with the page open all
+  // night and only the minute tick to go by, the trip is under way: documents
+  // and Getting ready fold. A city with its own 06:00 ride out is left then.
+  await page.clock.setFixedTime(new Date('2027-03-19T20:00:00Z'));
+  const coach = await page.evaluate(async () => {
+    const { createTrip, addCity, updateTrip } = await import('/src/lib/trips.ts');
+    const { addStop } = await import('/src/lib/stops.ts');
+    const id = await createTrip('custom');
+    await updateTrip(id, {
+      outbound: { at: '2027-03-20T10:00', tz: 'Europe/London', hub: 'STN', transferAt: '06:00' },
+    });
+    const porto = await addCity(id, 'Porto', 'EUR', {
+      tz: 'Europe/Lisbon',
+      arrival: '2027-03-20T12:30',
+      departure: '2027-03-22T10:00',
+      exit: { mode: 'flight', transferAt: '06:00' },
+    });
+    const lisbon = await addCity(id, 'Lisbon', 'EUR', {
+      tz: 'Europe/Lisbon',
+      arrival: '2027-03-22T11:00',
+    });
+    await addStop(id, 'Lello', porto);
+    await addStop(id, 'Belém', lisbon);
+    return id;
+  });
+  await page.goto(`/#/trip/${coach}/plan`);
+  await expect(docs).toHaveJSProperty('open', true);
+  await expect(ready).toHaveJSProperty('open', true);
+  await add('Charge the power bank');
+  await expect(ready).toHaveJSProperty('open', true);
+  await page.clock.setFixedTime(new Date('2027-03-20T06:30:00Z'));
+  await page.clock.runFor(61_000);
+  await expect(docs).toHaveJSProperty('open', false);
+  await expect(ready).toHaveJSProperty('open', false);
+  await page.clock.setFixedTime(new Date('2027-03-22T06:30:00Z'));
+  await page.goto(`/#/trip/${coach}/stops`);
+  await expect(page.locator('details.stop-group', { hasText: 'Porto' })).toHaveJSProperty(
+    'open',
+    false,
+  );
+  await expect(page.locator('details.stop-group', { hasText: 'Lisbon' })).toHaveJSProperty(
+    'open',
+    true,
+  );
   await context.close();
 });

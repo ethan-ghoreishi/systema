@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { liveQuery } from 'dexie';
   import { db, type City, type Trip } from '../lib/db';
   import { recall, remember } from '../lib/ui-memory';
   import {
     GROUPS,
     GROUP_LABEL,
+    PREP_DRAFTS,
     ownPrepSuggestions,
     prepIsDue,
     prepItems,
@@ -14,9 +16,11 @@
     setPrepSkipped,
     tripUnderway,
     watchClock,
+    type PrepDraft,
     type PrepGroup,
     type PrepItem,
   } from '../lib/prep';
+  import { tripDisplayName } from '../lib/trip-shape';
 
   /**
    * Getting yourself ready: the food, the charging, the bag, the flat.
@@ -62,12 +66,25 @@
   const foldKey = $derived(`prep-open:${trip.id}`);
   let choices = $state<Record<string, boolean>>({});
   // A line just added is shown, unless you folded the list yourself: that
-  // choice stands, and is not replaced by one you didn't make.
+  // choice stands. Showing it is not a choice of yours, so it lasts only until
+  // you next come back to the app or the trip starts; then the list folds as
+  // it would have.
   let added = $state(false);
+  const underway = $derived(tripUnderway(trip, cities, now));
+  let wasUnderway = untrack(() => underway);
+  $effect(() => {
+    if (underway && !wasUnderway) added = false;
+    wasUnderway = underway;
+  });
+  $effect(() => {
+    const back = () => {
+      if (document.visibilityState === 'visible') added = false;
+    };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  });
   const open = $derived(
-    choices[foldKey] ??
-      recall<boolean | null>(foldKey, null) ??
-      (added || (due && !tripUnderway(trip, cities, now))),
+    choices[foldKey] ?? recall<boolean | null>(foldKey, null) ?? (added || (due && !underway)),
   );
   function choose(o: boolean) {
     choices[foldKey] = o;
@@ -80,12 +97,31 @@
     if (o !== open) choose(o);
   }
 
-  let adding = $state(false);
-  let text = $state('');
-  let group = $state<PrepGroup>('other');
-  let editing = $state<string | null>(null);
-  let editText = $state('');
+  // What you have typed and not saved stays for the session (see PrepDraft):
+  // back on this screen it is where you left it, and a sync that deletes the
+  // trip leaves it on the trip list to copy.
+  const drafts = () => recall<Record<string, PrepDraft>>(PREP_DRAFTS, {});
+  const kept = untrack(() => drafts()[trip.id]);
+  let adding = $state(kept?.add != null);
+  let text = $state(kept?.add ?? '');
+  let group = $state<PrepGroup>(kept?.group ?? 'other');
+  let editing = $state<string | null>(kept?.from != null ? `own:${kept.from}` : null);
+  let editText = $state(kept?.reword ?? '');
   let error = $state('');
+  $effect(() => {
+    const all = { ...drafts() };
+    // A sync deleting the trip takes its cities first: keep the name they gave.
+    const name = tripDisplayName(trip, cities);
+    const draft: PrepDraft = { trip: cities.length ? name : (all[trip.id]?.trip ?? name) };
+    if (adding && text.trim()) Object.assign(draft, { add: text, group });
+    if (editing) Object.assign(draft, { from: editing.slice(4), reword: editText });
+    if (draft.add != null || draft.from != null) all[trip.id] = draft;
+    else delete all[trip.id];
+    remember(PREP_DRAFTS, all);
+  });
+  // The line being reworded was changed, put aside or removed elsewhere (a
+  // sync, another tab): the words can't replace it, but they are never dropped.
+  const orphan = $derived(!!editing && !items.some((i) => i.key === editing));
 
   // A refused or failed write says why and leaves what was typed where it was.
   async function write(run: () => Promise<void>): Promise<boolean> {
@@ -108,6 +144,10 @@
 
   async function saveRename(from: string) {
     if (await write(() => renameOwnPrep(trip, from, editText))) editing = null;
+  }
+
+  async function addReworded() {
+    if (await write(() => setOwnPrep(trip, editText, true))) editing = null;
   }
 </script>
 
@@ -221,6 +261,21 @@
     </details>
   {/if}
 
+  {#if orphan}
+    <p class="hint hint--warn">
+      “{editing!.slice(4)}” was changed elsewhere while you were rewording it, so your words can't
+      replace it. They are kept: add them as a line of their own, or cancel.
+    </p>
+    <input class="field" aria-label="Reword this line" bind:value={editText} />
+    <div class="cluster">
+      <button
+        class="btn btn--primary btn--sm"
+        onclick={() => void addReworded()}
+        disabled={!editText.trim()}>Add as a new line</button
+      >
+      <button class="btn btn--ghost btn--sm" onclick={() => (editing = null)}>Cancel</button>
+    </div>
+  {/if}
   {#if error}<p class="hint hint--warn" role="alert">{error}</p>{/if}
   {#if adding}
     <input

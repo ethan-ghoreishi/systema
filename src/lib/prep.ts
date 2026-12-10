@@ -324,16 +324,22 @@ export function prepIsDue(trip: Trip, cities: City[], now = Date.now()): boolean
 }
 
 /**
- * Under way from leaving home, where its time is known; otherwise from the
- * trip's first day (or an earlier timed departure). A later leg's timed
- * departure is never taken for the start of a trip already begun.
+ * Under way from leaving home, where its time is known — for a booked ride to
+ * the airport or station, when you set off for it, not the flight it meets;
+ * otherwise from the trip's first day (or an earlier timed departure). A later
+ * leg's timed departure is never taken for the start of a trip already begun.
  */
 export function tripUnderway(trip: Trip, cities: City[], now = Date.now()): boolean {
   const deps = tripDepartures(trip, [...cities]);
   const day = wallToInstant(tripStartIso(trip, cities), HOME_TZ);
-  const first =
-    deps.find((d) => d.key === 'outbound')?.at ??
-    (day != null ? Math.min(day, deps[0]?.at ?? day) : deps[0]?.at);
+  const out = deps.find((d) => d.key === 'outbound');
+  const first = out
+    ? out.serviceAt != null
+      ? out.latestLeave
+      : out.at
+    : day != null
+      ? Math.min(day, deps[0]?.at ?? day)
+      : deps[0]?.at;
   return first != null && first <= now;
 }
 
@@ -396,6 +402,21 @@ const forget = (prep: Prep, key: string) => {
   prep.done = prep.done.filter((k) => k !== key);
   prep.skipped = prep.skipped.filter((k) => k !== key);
 };
+
+/**
+ * Words typed into Getting ready and not yet saved, kept per trip for the
+ * session (ui-memory, under PREP_DRAFTS), so that a sync removing their line or
+ * their trip never takes them with the screen: an Add, and a reword of the line
+ * `from`. `trip` names the trip as it was, for when it is gone.
+ */
+export interface PrepDraft {
+  trip: string;
+  add?: string;
+  group?: PrepGroup;
+  from?: string;
+  reword?: string;
+}
+export const PREP_DRAFTS = 'prep-drafts';
 
 /** Tick or untick one line. */
 export async function setPrepDone(trip: Trip, key: string, value: boolean): Promise<void> {

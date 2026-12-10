@@ -1,6 +1,7 @@
 import type { City, SleepKind, Trip } from './db';
 import { formatDateRange } from './format';
 import { HOME_TZ, isIsoDay, wallLabel, timedInstant, wallToInstant } from './tz';
+import { planTiming } from './readiness';
 
 /**
  * Everything derived from a trip's legs — pure and testable, so the UI never
@@ -579,10 +580,15 @@ export function shortDateSpan(trip: Trip, cities: City[]): string {
 }
 
 /**
- * A leg left behind: its own departure has passed and a later leg follows.
- * An untimed leg is never taken to be over.
+ * A leg left behind: you have set off from it — for its booked ride to the
+ * airport or station, when you leave for that, else its own departure — and a
+ * later leg follows. An untimed leg is never taken to be over.
  */
 export function legLeft(leg: City, cities: City[], now = Date.now()): boolean {
   const at = timedInstant(leg.departure, leg.tz);
-  return at != null && at <= now && cities.some((c) => c.order > leg.order);
+  if (at == null || !cities.some((c) => c.order > leg.order)) return false;
+  const ride = leg.exit?.transferAt?.trim()
+    ? planTiming(at, leg.departure!, leg.tz, leg.exit)
+    : undefined;
+  return (ride?.serviceAt != null ? ride.latestLeave : at) <= now;
 }
