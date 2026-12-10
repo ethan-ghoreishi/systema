@@ -1,8 +1,8 @@
 ---
 id: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-contractHash: b550461d9dcffdee5ce886c89a38ea274be43aef58af9ad96adf58b57dace540
-createdAt: 2026-12-10T04:01:22.078Z
+contractHash: a0dc05e7d3648a8573f44e7fe07baa2fa6974fdfc5fdda8fe6f90d70c8709819
+createdAt: 2026-12-10T19:52:50.824Z
 skills:
   - ui-work
   - build
@@ -19,11 +19,15 @@ skills:
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
 - **Work in the lane:** /Users/Ehsan/workspace/active/systema-lanes/20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 
-## Intent revision — supersedes the original request only where it conflicts
+## Intent revisions — supersedes the original request only where it conflicts
 
 - **2026-12-10T04:00:36.289Z** _(The Mac cannot know whether an offline device has chosen an identical option. Removing its ID leaves a trip that the existing repair cannot relink.)_
 
   For Finder destination tidy, replace the exception that permits dropping an exact copy with a different ID. Retain every distinct option ID and its note, even when its content is identical and no local trip points to it. Repair a late offline choice by relinking its destination while preserving its optionId.
+
+- **2026-12-10T19:52:18.563Z** _(The selected-option badge and removal warning must use the destination and option together. A bare line in a JupyterLab Comma-view copy could be either part of a note or an incomplete row, with no way to tell from the clipboard text.)_
+
+  JupyterLab Comma-view copies preserve literal quotes and are accepted when each record is on one numbered line. If an unmarked line could be part of a cell or a damaged row, refuse the copy and ask for the saved CSV or the JupyterLab Tab view. The saved CSV and numbered Tab-view copies still support multiline cells and preserve the same fields.
 
 ## The plan the owner approved
 
@@ -430,6 +434,7 @@ Revise one city safely, tidy Finder duplicates, and keep the itinerary close whi
 - tests/fixtures/reliability/finder-copy.txt
 - README.md
 - docs/iphone-mac-acceptance.md
+- src/routes/Opportunity.svelte
 
 Never touch:
 
@@ -464,7 +469,7 @@ Family proof plan for subtle work. If an uncertain assumption could invalidate t
 - **ac-1** — At the savePlanRevision boundary (Playwright, since Vitest has no IndexedDB), on a three-city trip whose unaffected cities hold a manual order, a hand-added place mid-route, a personal note, a ticked plan item, an off-route place, a place returned to the route and a visited place with a Moment: a revision scoped to one city, then one scoped to two pasted cities, leaves every out-of-scope Stop with the same fields and on/off-route state (order number excepted) and the same relative order. On Vienna-Salzburg-Vienna, with Vienna places both on legs and with no leg (as new places on a returning city start): revising Salzburg leaves every Vienna place untouched and never matches one; revising Vienna keeps each leg's places in that leg's position and can retire a stale Vienna place with no leg. A level-1 heading naming no trip city or two yields no scope, a mislabelled city-action answer still yields only its city, and Edit plan changing one block scopes to that city. Fails today: the city action reorders the other city (Born, Dinner, Sagrada, Park became Sagrada, Park, Born, Dinner). → proven by `manual:Playwright journeys gate "a scoped revision changes only the cities it names" in tests/e2e/plan-capture-revision.spec.ts`
 - **ac-2** — On a two-city trip whose other city has a visited Stop with a booking reference, a personal note and a linked Moment: Plan tab > Paste revised plan with only a "# Verona" answer preceded by a line of chatter shows a review naming Verona and saying Tirana stays as it is. After Apply, Tirana's block (cityBlock(...).trim()) and its Stops' content and on-route state are unchanged, Verona is revised under exactly one heading, and the same paste through the prompt screen's city action from the same start stores the same plan and Stops. An answer with no city heading cannot be reviewed until a city or the whole trip is chosen, and the whole trip behaves as today. Fails today: Tirana's block is gone and its Stops are off the route. → proven by `manual:Playwright journeys gate "a one-city paste on the Plan tab revises only that city and matches the city action" in tests/e2e/plan-capture-revision.spec.ts`
 - **ac-3** — Recovery: from the affected state (planText missing Tirana; Tirana Stops off the route, one visited with a Moment), pasting Tirana's plan through the scoped paste puts the same Stop ids back on the route with visits, notes and the Moment link intact, and creates no duplicate Stops. → proven by `manual:Playwright journeys gate "re-pasting a lost city brings its kept-off-route places back with their visits" in tests/e2e/plan-capture-revision.spec.ts`
-- **ac-4** — From a current-format Finder results file, both JupyterLab copy shapes (the Tab view: "<n>TAB<comma row>" under a TAB-led header; the Comma view: TAB-separated cells with row numbers) yield cities without numbers and every field equal to parsing the saved .csv, except the fresh option ids. A TAB left inside a comma-split cell anywhere else refuses the table instead of storing it. Fails today: the Tab view gives "1\tMadrid". → proven by `reads a finder copy with a row number and tab before each comma line`
+- **ac-4** — Compare the saved Finder CSV with the numbered JupyterLab Tab and Comma clipboard views. All supported rows match field for field except generated option IDs, including literal quotes. The Tab view preserves numbered physical lines of quoted multiline cells. The Comma view refuses a non-caption line whose boundary cannot be proved, naming the line and offering the saved CSV or Tab view. A stray tab in a comma cell is refused before import. → proven by `reads a finder copy with a row number and tab before each comma line`
 - **ac-5** — With "31\tNantes" (research; an option with a note chosen by a trip still in planning), "33\tNantes" (other research; an equivalent option chosen by a second trip; an option identical to the first except its id), "32\tNantes" with a different country, and a control: one confirmed tidy leaves one Nantes, France holding both research texts and both trips' options with their ids and notes. Each trip's research link opens it. The exact copy keeps its original option ID and note, even though no trip on the Mac points to it before tidy. The other-country record is renamed, not merged, and the control is untouched. A second tidy changes nothing, and no tidy is offered when neither numbered destinations nor repairable trip links remain. Importing the same copy twice afterwards adds no destination. On the fake NAS, start the phone from the pre-tidy snapshot. While offline, choose the exact copy on the phone. Confirm the tidy on the Mac and sync the Mac before reconnecting the phone. Confirm the repair when offered on the phone. After sync, both devices show the same destinations, all three trips open the survivor’s research, and the offline trip still has its original optionId on both devices. Repeating the tidy makes no further changes. → proven by `manual:Playwright journeys gate "tidying numbered duplicates keeps research, options and the chosen trip in one destination" in tests/e2e/opportunities.spec.ts`
 - **ac-6** — More than a week before departure, Before you go offers Add. A personal line can be added, reworded, ticked and deleted, and the derived lines' outstanding count and states never change. Two ticks written from the same stale trip both persist. Rewording onto an existing line is refused with a message and changes nothing. A save on a trip deleted elsewhere says so and keeps the typed text. Trip.prep keeps its shape. Fails today: one of two ticks is lost, a reword merges two lines, and the failed save is silent. → proven by `manual:Playwright journeys gate "a personal line in Before you go can be edited and never settles a booking" in tests/e2e/opportunities.spec.ts`
 - **ac-7** — With a fixed clock and explicit zones (CI runs in UTC on Chromium and WebKit): during the second leg, the first city's Stops start folded and show their counts, the current leg is open, an untimed leg is not folded, and Tickets and documents is folded; before the trip it is open. Unfolding the first city or folding the current one, then opening a Stop and returning, keeps that choice. Reordering shows every group. → proven by `manual:Playwright journeys gate "while travelling, finished cities and documents start folded and a choice survives opening a stop" in tests/e2e/stops-travel.spec.ts`
@@ -485,7 +490,7 @@ Family proof plan for subtle work. If an uncertain assumption could invalidate t
 
 ## Current progress
 
-Last checks passed (2026-12-10T03:30:07.295Z). Rework loops so far: 0.
+Last checks passed (2026-12-10T19:20:03.705Z). Rework loops so far: 1.
 
 ## Before you finish
 
