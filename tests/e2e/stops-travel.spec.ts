@@ -741,6 +741,17 @@ test('a fold follows the trip start and the time now, and only your choice overr
   await expect(ready).toHaveJSProperty('open', false);
   await page.reload();
   await expect(ready).toHaveJSProperty('open', false);
+  // A reword half typed is kept across leaving the tab, and shown on return;
+  // done with it, the list folds again.
+  await add('Top up the travel card');
+  await before.getByRole('button', { name: 'Reword Top up the travel card' }).click();
+  await before.getByLabel('Reword this line').fill('Top up the Oyster card');
+  await page.goto(`/#/trip/${trip}/stops`);
+  await page.goto(`/#/trip/${trip}/plan`);
+  await expect(ready).toHaveJSProperty('open', true);
+  await expect(before.getByLabel('Reword this line')).toHaveValue('Top up the Oyster card');
+  await before.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(ready).toHaveJSProperty('open', false);
   // Folded by your own hand, it stays folded through an Add and a reload.
   await ready.locator('summary').click();
   await ready.locator('summary').click();

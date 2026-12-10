@@ -78,15 +78,24 @@ subscription.**
   comparing. The same table pastes from the file, the notebook or a spreadsheet
   without saying which: a notebook's row numbers, which a copy leaves without a
   heading, are lined up rather than read as a column; a copy from JupyterLab's
-  Tab view, each line of the file after its row number and a tab, reads exactly
-  as the file does, and a tab left anywhere else in a comma table refuses it. An
+  Tab or Comma view reads exactly as the saved file does, a note running over
+  several lines included. A Tab-view line without its row number, a tab
+  anywhere else in a comma table, or a row with no city or outbound date
+  refuses the copy, naming the line or row: nothing is skipped. An
   older copy of that kind filed each row as its own destination ("31 Nantes",
-  "33 Nantes"): Home offers **Tidy destinations** once, and after you confirm,
-  each city becomes one destination in the same country only, keeping every
-  option with its own id and note — an exact copy too, which another device may
-  have chosen — each distinct research text once, and each trip's chosen option.
-  A device that chose from an old record before the tidy reached it is offered
-  the same repair once it syncs; tidying again changes nothing. A table that can't be
+  "33 Nantes"): Home offers **Tidy destinations**, and after you confirm, each
+  city becomes one destination in the same country only. Every option stays,
+  with its own note: an exact copy as it is (another device may have chosen
+  it), and a different option whose id is already taken under that id with the
+  record it came from added. Research is kept entry by entry, each once, with a ⁂
+  line between entries. A trip chosen from an old record moves to the tidied
+  destination only when one destination holds its option, the trip goes to
+  that city, and its outbound date, hub and flight are the option's; otherwise
+  its link stays as it was.
+  An option chosen or edited offline, or research added, on a record the tidy
+  removed comes back with the next sync, as does a backup from before the tidy
+  once restored, and is tidied in the same way; tidying again changes nothing.
+  A table that can't be
   lined up is refused — as is one with two headings for one column (`Out date`
   and `Out Date`) or a time no clock shows. A blank return day stays unknown. The search's price map and its older calendar exports
   share their first four columns with the results, so they are refused by name
@@ -195,9 +204,11 @@ subscription.**
   deleting it (or the trip) removes it. They open from the trip, the booking, the
   next departure and the reopened expense with no connection. Private: never in
   the journal, a cover, the trip pack or the shared photos. The card is open
-  before the trip and folded from its start (leaving home, or the first day
-  when that has no time), also with the app left open, when Next departure carries the
-  next ticket; a fold or unfold of your own is kept until the app is closed.
+  before the trip and folded from its start — leaving home (setting off for a
+  booked ride to the airport or station, where it has a time), or the first day
+  when leaving has no time — also with the app left open, when Next departure
+  carries the next ticket; a fold or unfold of your own is kept until the app is
+  closed.
 - **Getting ready** — the half of a trip no booking covers: food, charging, the
   bag, the flat. Not a list copied from the last trip — ten rules, each shown
   with the fact about _this_ trip that earned it, so a 04:00 dash is fed and
@@ -209,13 +220,19 @@ subscription.**
   line of your own can be reworded or deleted; a step that waits on another says
   which one, in words. It is the second half of **Before you go**: **Add your
   own** is always there, the list opens itself a week before you leave and
-  folds away again once the trip is under way, and a fold of your own wins —
-  adding a line shows it without changing that. A tick, skip or delete aimed at
+  folds away again once the trip is under way (from the same start as **Tickets
+  and documents**), and a fold of your own wins. Adding a line shows the list
+  until you next come back to the app or the trip starts; a reword under way
+  keeps its line in view. A tick, skip or delete aimed at
   a line reworded or deleted elsewhere is refused, never kept under old words.
   Each tick and edit is made to the trip as stored, so two quick ticks, or a
   sync landing between them, never undo each other. A line already on the list
   is refused by name rather than merged, and a save that fails — the trip
-  deleted on another device, say — says so and keeps what you typed.
+  deleted on another device, say — says so and keeps what you typed. Words
+  typed and not yet saved are kept for the session: back on the tab they are
+  where you left them; a reword whose line another device changes keeps its
+  words, to add as a line of their own; and a trip a sync deletes leaves them
+  on the trip list, to copy or dismiss.
 - A trip is described by its **legs** — each city with its arrival and
   departure (as printed on the tickets, in that city's own time zone), where you
   slept (nothing / airport / hotel), an optional hotel/base, how you get in from
@@ -259,8 +276,9 @@ subscription.**
      notes, discovery checklists, photos and, for major sites, a **visit
      anchor** (where to begin, the 10–20 minute version, three things to look
      for, a stretch, what can be skipped), plus off-plan moments in their
-     city. Once you have left a city — its departure has passed and another
-     leg follows — its places start folded under a heading with their count and
+     city. Once you have left a city — its departure has passed, or the time
+     you set off for its booked ride to the airport or station, and another leg
+     follows — its places start folded under a heading with their count and
      how many are visited; a city with no departure time never folds, a fold or
      unfold of your own is kept while you open places and come back, and
      **Reorder plan** shows every city. **List | Map | Visited** keeps the planned route separate from actual
@@ -285,10 +303,19 @@ subscription.**
      order, visits and notes are not touched — exactly as the prompt's
      **Paste Verona plan** does. An answer with no city heading asks which
      city's plan it replaces, or the whole trip's; **Edit plan** that changes one
-     city's block revises only that city. A heading counts as a city's only
+     city's block revises only that city. Each way in keeps its own scope: a
+     city's **Paste** button, in the prompt or on the Plan tab, revises that
+     city even when the answer has no heading, and is refused, writing nothing,
+     if the city is deleted before **Apply**; **Edit plan** revises the cities
+     whose blocks read differently — an indented `### Pyramid` is no longer a
+     place, so it counts, while re-wrapped lines do not; **Review Stops from
+     plan**, on Stops, reads the saved plan as it is and offers no editing. A
+     place from before places had cities, with neither a leg nor a plan city,
+     can be matched by any city's revision. A heading counts as a city's only
      when it starts with that city's name ("Getting to Tirana" is no city's).
      A city the trip returns to may have a block per visit; its plan is all of
-     them, and its answer replaces them with one where the first was.
+     them — on the Plan tab's city filter and in its prompt too — and its answer
+     replaces them with one where the first was.
      **Apply** checks again what was reviewed: text that also changes a city
      outside the revision, a heading that is no trip city's (mend it with
      **Edit plan**, which reads such a plan as the whole trip's), or a saved
@@ -398,10 +425,12 @@ focused proof route for Stop identity, plan revisions and photo originals.
 
 ### On the iPhone (what emulation can't show)
 
-Use the [physical iPhone acceptance](docs/iphone-mac-acceptance.md): 8–10 minutes
-on a disposable preview address with sync off and one synthetic trip restored
-from a file, for the Files and Photos pickers, a PDF in the installed app, pinch
-zoom and a cold start in Airplane Mode. The longer check from the previous
+Use the [physical iPhone acceptance](docs/iphone-mac-acceptance.md): 14–16
+minutes on a disposable preview address with sync off and one synthetic trip
+restored from a file, for the Files and Photos pickers, a PDF in the installed
+app, pinch zoom, a cold start in Airplane Mode, a copy out of JupyterLab, folds
+and kept words through Google Maps and app switches, and the iPhone keyboard.
+It also names the automated test behind each guarantee it does not repeat. The longer check from the previous
 release (Maps, Visited, camera, two devices) follows it.
 
 See the [focused reliability review](docs/reliability-review.md) for confirmed

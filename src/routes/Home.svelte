@@ -48,6 +48,7 @@
       ? Object.entries(recall<Record<string, PrepDraft>>(PREP_DRAFTS, {}))
           .filter(([id]) => !$tripsQ.some((t) => t.id === id) && !dismissed.includes(id))
           .map(([id, d]) => ({ id, trip: d.trip, words: [d.add, d.reword].filter(Boolean) }))
+          .filter((lost) => lost.words.length)
       : [],
   );
   function dismissWords(id: string) {

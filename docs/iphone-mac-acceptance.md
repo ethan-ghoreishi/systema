@@ -1,13 +1,15 @@
 # Systema: physical iPhone acceptance
 
-About 13–15 minutes, after a few minutes of setup on the Mac. It covers only
+About 14–16 minutes, after a few minutes of setup on the Mac. It covers only
 what a browser on a Mac cannot show: the Files and Photos pickers, a PDF in the
 installed app, pinch zoom, a real cold start in Airplane Mode, a copy out of
-JupyterLab, folds that survive Google Maps, and the iPhone keyboard. NAS sync,
-backup damage, migration and hostile files are covered by automated checks; do
-not repeat them by hand. Sync stays off throughout, so the foreground sync that
-pulls another device's changes when the app comes back rests on the automated
-fake-NAS check alone.
+JupyterLab, folds and typed words that survive Google Maps and an app switch,
+and the iPhone keyboard. NAS sync, backup damage, migration and hostile files
+are covered by automated checks; do not repeat them by hand (the last section
+names the test behind each guarantee of this release). Sync stays off
+throughout, so the foreground sync that pulls another device's changes when the
+app comes back, and words kept when a sync renames their line or deletes their
+trip, rest on the automated fake-NAS checks alone.
 
 Everything here is synthetic and disposable. The preview has its own web
 address, so it has its own storage: your installed Systema, its trips and your
@@ -113,7 +115,7 @@ On the iPhone, in Safari:
   photographs**; expect LEFTOVER, and the same place after closing.
 - Turn Airplane Mode off.
 
-## 4. A copied finder table, a kept fold and a line of your own (5 minutes)
+## 4. A copied finder table, a kept fold and a line of your own (6 minutes)
 
 The walkthrough trip is in the future, so **Tickets and documents** is open as
 in step 2; from the trip's start — leaving home, or its first day when that has
@@ -139,6 +141,29 @@ no time — it starts folded and needs one tap.
   a line with the iPhone keyboard (for example _Pick up the parcel_) and tap
   **Add**. It appears under **Getting ready** with its own tick; tap **Edit**,
   reword it, **Save**. The count beside **Before you go** has not changed.
+- Tap **Edit** on it again and type a few words without saving. Open **Stops**
+  and come back to **Plan**: the words are still in the box, with the list
+  open. Tap **Cancel**: the list folds, as it does for a trip more than a week
+  away.
+- Add another line, so the list shows. Switch to another app for a moment and
+  back to ZZ Systema: the list has folded again, as it would have.
+
+## What the automated checks prove for this release
+
+Each guarantee is proved by the tests named beside it; the browser ones go in
+the way a person does, through the screens, a fake NAS and the clock.
+`npx playwright test -g "<name>"` or `npx vitest -t "<name>"` runs one. The
+browser tests run in Chromium and in WebKit with an iPhone profile, which does
+not establish native iPhone or live NAS behaviour.
+
+| Guarantee                                                                                                                                                                                                                                         | Test                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A revision changes only the cities its way in names: a city's **Paste** (prompt or Plan tab, refused if the city is deleted first), **Edit plan** (blocks read differently, an indented heading included), **Review Stops from plan** (read-only) | `every way into a plan revision keeps its city scope, read as Stops are read`; `a scoped revision changes only the cities it names`; `a one-city paste on the Plan tab revises only that city and matches the city action`                                          |
+| A city the trip returns to reads whole: the Plan tab filter, its prompt, its revision                                                                                                                                                             | `a city the trip returns to reads whole on the Plan tab and in its prompt, before and after a revision`                                                                                                                                                             |
+| A JupyterLab copy, Tab or Comma view, reads as the saved file; a stray or incomplete row is refused by number                                                                                                                                     | `reads a finder copy with a row number and tab before each comma line`                                                                                                                                                                                              |
+| **Tidy destinations** keeps every option, research entry and chosen trip, through offline choices and edits, a failed write and a restore, and relinks a trip only when its city and flight agree                                                 | `tidying numbered duplicates keeps research, options and the chosen trip in one destination`; `a tidy keeps every research entry and option id, and a replay adds nothing`                                                                                          |
+| Unsaved Getting ready words survive a sync that renames their line or deletes their trip                                                                                                                                                          | `a personal line in Before you go can be edited and never settles a booking`                                                                                                                                                                                        |
+| Folds start when you set off (for a booked ride to the airport, when you leave for it), follow the clock with the page open, and an added line's reveal ends on return or at the start                                                            | `a fold follows the trip start and the time now, and only your choice overrides it`; `starts the trip, and leaves a city, with its booked ride to the airport`; `while travelling, finished cities and documents start folded and a choice survives opening a stop` |
 
 ## Clean up
 

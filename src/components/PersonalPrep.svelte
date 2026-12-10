@@ -63,40 +63,6 @@
   const waitingOn = (i: PrepItem) =>
     i.after && !items.find((x) => x.key === i.after)?.done ? i.afterLabel : '';
 
-  const foldKey = $derived(`prep-open:${trip.id}`);
-  let choices = $state<Record<string, boolean>>({});
-  // A line just added is shown, unless you folded the list yourself: that
-  // choice stands. Showing it is not a choice of yours, so it lasts only until
-  // you next come back to the app or the trip starts; then the list folds as
-  // it would have.
-  let added = $state(false);
-  const underway = $derived(tripUnderway(trip, cities, now));
-  let wasUnderway = untrack(() => underway);
-  $effect(() => {
-    if (underway && !wasUnderway) added = false;
-    wasUnderway = underway;
-  });
-  $effect(() => {
-    const back = () => {
-      if (document.visibilityState === 'visible') added = false;
-    };
-    document.addEventListener('visibilitychange', back);
-    return () => document.removeEventListener('visibilitychange', back);
-  });
-  const open = $derived(
-    choices[foldKey] ?? recall<boolean | null>(foldKey, null) ?? (added || (due && !underway)),
-  );
-  function choose(o: boolean) {
-    choices[foldKey] = o;
-    remember(foldKey, o);
-  }
-  // A details element reports its first render as a toggle too: only a change
-  // from what is shown is the traveller's choice.
-  function toggled(e: Event) {
-    const o = (e.currentTarget as HTMLDetailsElement).open;
-    if (o !== open) choose(o);
-  }
-
   // What you have typed and not saved stays for the session (see PrepDraft):
   // back on this screen it is where you left it, and a sync that deletes the
   // trip leaves it on the trip list to copy.
@@ -122,6 +88,42 @@
   // The line being reworded was changed, put aside or removed elsewhere (a
   // sync, another tab): the words can't replace it, but they are never dropped.
   const orphan = $derived(!!editing && !items.some((i) => i.key === editing));
+
+  const foldKey = $derived(`prep-open:${trip.id}`);
+  let choices = $state<Record<string, boolean>>({});
+  // A line just added is shown, unless you folded the list yourself: that
+  // choice stands. Showing it is not a choice of yours, so it lasts only until
+  // you next come back to the app or the trip starts; then the list folds as
+  // it would have. A reword under way keeps its line in view.
+  let added = $state(false);
+  const underway = $derived(tripUnderway(trip, cities, now));
+  let wasUnderway = untrack(() => underway);
+  $effect(() => {
+    if (underway && !wasUnderway) added = false;
+    wasUnderway = underway;
+  });
+  $effect(() => {
+    const back = () => {
+      if (document.visibilityState === 'visible') added = false;
+    };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  });
+  const open = $derived(
+    choices[foldKey] ??
+      recall<boolean | null>(foldKey, null) ??
+      (added || (!!editing && !orphan) || (due && !underway)),
+  );
+  function choose(o: boolean) {
+    choices[foldKey] = o;
+    remember(foldKey, o);
+  }
+  // A details element reports its first render as a toggle too: only a change
+  // from what is shown is the traveller's choice.
+  function toggled(e: Event) {
+    const o = (e.currentTarget as HTMLDetailsElement).open;
+    if (o !== open) choose(o);
+  }
 
   // A refused or failed write says why and leaves what was typed where it was.
   async function write(run: () => Promise<void>): Promise<boolean> {
