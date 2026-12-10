@@ -28,6 +28,7 @@
     chosenOption,
     chooseOption,
     deleteOpportunity,
+    linkedDestination,
     measuredFacts,
     putOption,
     removeOption,
@@ -80,13 +81,15 @@
   // whether this week's fares are worth a look.
   const tripFor = (optionId: string) =>
     trips.find((t) => opp && chosenOption(t, opp)?.id === optionId);
-  const openTrip = $derived(trips.find((t) => opp && chosenOption(t, opp) && t.status !== 'done'));
+  const openTrip = $derived(
+    trips.find((t) => opp && linkedDestination(t, opp) && t.status !== 'done'),
+  );
   const visited = $derived(
     !!opp &&
       trips.some(
         (t) =>
           t.status === 'done' &&
-          (!opp.country || chosenOption(t, opp)) &&
+          (!opp.country || t.opportunityId === opp.id) &&
           ($citiesQ ?? []).some(
             (c) =>
               c.tripId === t.id && c.name.trim().toLowerCase() === opp.city.trim().toLowerCase(),

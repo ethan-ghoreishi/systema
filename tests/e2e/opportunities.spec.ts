@@ -1884,6 +1884,15 @@ test('Finder chosen badges, removal warnings and research links use the destinat
     await removeOption('fr', 'shared');
   });
   await expect(page.getByRole('link', { name: /What you know about Nantes/ })).toHaveCount(0);
+  // Older trips record the destination without recording an option choice.
+  await page.evaluate(async (trip) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.trips.update(trip, { optionId: undefined });
+  }, trip);
+  await expect(page.getByRole('link', { name: /What you know about Nantes/ })).toHaveAttribute(
+    'href',
+    '#/opp/fr',
+  );
 });
 
 test('tidying numbered duplicates keeps research, options and the chosen trip in one destination', async ({

@@ -1149,6 +1149,10 @@ it('a tidy keeps every research entry and option id, and a replay adds nothing',
   const empty = { ...n33, options: [] };
   const dangling = [trip('removed-option', empty.id, a)];
   expect(tidyPlan([n31, empty], dangling, []).trips).toEqual([]);
+  const legacy = { ...dangling[0], optionId: undefined };
+  expect(tidyPlan([n31, empty], [legacy], []).trips).toEqual([
+    { id: legacy.id, opportunityId: 'n31' },
+  ]);
 
   // A literal separator is part of the source's own entry, including on replay.
   const marker = { ...n33, research: `A\n\n⁂\n\nA` };

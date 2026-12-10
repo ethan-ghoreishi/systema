@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { chosenOption } from '../../lib/opportunities';
+  import { chosenOption, linkedDestination } from '../../lib/opportunities';
   import { untrack } from 'svelte';
   import { liveQuery } from 'dexie';
   import { db, type Trip } from '../../lib/db';
@@ -30,7 +30,9 @@
   const researchQ = liveQuery(async () =>
     trip.opportunityId ? ((await db.opportunities.get(trip.opportunityId)) ?? null) : null,
   );
-  const research = $derived($researchQ && chosenOption(trip, $researchQ) ? $researchQ : null);
+  const research = $derived($researchQ && linkedDestination(trip, $researchQ) ? $researchQ : null);
+
+  const linkedOption = $derived(research && chosenOption(trip, research));
 
   // A trip with no time on it yet: what is known so far, and the way to add more.
   const isDraft = $derived(
@@ -235,7 +237,7 @@
 
   {#if research}
     <a class="hint plan-research" href={`#/opp/${research.id}`}
-      >What you know about {research.city}{#if research.options.length > 1}, and the
+      >What you know about {research.city}{#if linkedOption && research.options.length > 1}, and the
         {research.options.length - 1} other way{research.options.length === 2 ? '' : 's'} of getting there{/if}
       →</a
     >

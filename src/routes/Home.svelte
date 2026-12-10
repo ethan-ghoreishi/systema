@@ -15,8 +15,8 @@
   import FinderImport from '../components/FinderImport.svelte';
   import { isPast, optionDates, pounds, viewOpportunity } from '../lib/options';
   import {
-    chosenOption,
     createOpportunity,
+    linkedDestination,
     measuredFacts,
     NUMBERED,
     tidyDestinations,
@@ -145,7 +145,7 @@
   const chosenOppIds = $derived(
     new Set(
       ($oppsQ ?? [])
-        .filter((o) => trips.some((t) => t.status !== 'done' && chosenOption(t, o)))
+        .filter((o) => trips.some((t) => t.status !== 'done' && linkedDestination(t, o)))
         .map((o) => o.id),
     ),
   );

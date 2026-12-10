@@ -92,7 +92,9 @@ subscription.**
   The tidy records which destination and option each move came from. A late
   choice follows that record only when it identifies a single surviving
   option. If the record is missing or leaves two possible versions, the trip
-  keeps its original link and all of its travel details.
+  keeps its original link and all of its travel details. Older trips that
+  record a destination without an option keep their research link and visit
+  history.
 
   The record of a tidy syncs with the other changes. Replaying a prior backup
   or sync on a device that has that record adds no duplicate entries. A ZIP

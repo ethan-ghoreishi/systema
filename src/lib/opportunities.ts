@@ -237,6 +237,11 @@ export function chosenOption(trip: Trip, destination: Opportunity): TripOption |
     : undefined;
 }
 
+/** A legacy trip can record only the destination, with no choice of option. */
+export function linkedDestination(trip: Trip, destination: Opportunity): boolean {
+  return trip.optionId ? !!chosenOption(trip, destination) : trip.opportunityId === destination.id;
+}
+
 const ENTRY_BREAK = '\n\n⁂\n\n';
 const TIDY_RECEIPT = 'finder-tidy:';
 
@@ -331,7 +336,7 @@ export function tidyNeeded(opps: Opportunity[], trips: Trip[], history: TidyRece
 export interface TidyPlan {
   put: Opportunity[];
   remove: string[];
-  trips: { id: string; opportunityId: string; optionId: string }[];
+  trips: { id: string; opportunityId: string; optionId?: string }[];
   receipts: TidyReceipt[];
 }
 
@@ -344,6 +349,7 @@ export function tidyPlan(
 ): TidyPlan {
   const plan: TidyPlan = { put: [], remove: [], trips: [], receipts: [] };
   const processed = new Set<string>();
+  const movedDestinations = new Map<string, string>();
   for (const numbered of opps.filter((o) => NUMBERED.test(o.city))) {
     if (processed.has(numbered.id)) continue;
     const destination = place(numbered);
@@ -377,6 +383,7 @@ export function tidyPlan(
       for (const entry of researchEntries(other, history)) research.add(entry);
       sources.push({ id: other.id, options: ids });
       plan.remove.push(other.id);
+      movedDestinations.set(other.id, survivor.id);
     }
     const receipt = { destination: survivor.id, ...destination, research: [...research], sources };
     if (sources.length && !history.some((r) => same(r, receipt))) plan.receipts.push(receipt);
@@ -395,6 +402,11 @@ export function tidyPlan(
   const evidence = [...history, ...plan.receipts];
   for (const trip of trips) {
     const before = opps.find((o) => o.id === trip.opportunityId);
+    if (before && !trip.optionId) {
+      const opportunityId = movedDestinations.get(before.id);
+      if (opportunityId) plan.trips.push({ id: trip.id, opportunityId });
+      continue;
+    }
     // A destination that still existed must actually have held the chosen option.
     if (before && !chosenOption(trip, before)) continue;
     const home = lateChoice(trip, after, evidence);
