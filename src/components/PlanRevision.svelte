@@ -29,8 +29,7 @@
     initialText = '',
     previousText = trip.planText,
     scope: givenScope = null,
-    compose = false,
-    edit = false,
+    mode,
     onSaved,
     onClose,
   }: {
@@ -39,12 +38,16 @@
     stops: Stop[];
     initialText?: string;
     previousText?: string;
-    /** The cities this revision speaks for; null is the whole trip. */
+    /** In 'answer' mode, the cities the answer is for, whatever it says; null: the cities it names. */
     scope?: RevisionScope;
-    /** The text is an answer to put into the plan: for `scope`, or the cities it names. */
-    compose?: boolean;
-    /** The text is the whole plan, edited: it speaks for the cities whose blocks changed. */
-    edit?: boolean;
+    /**
+     * What the text is, which decides the cities a revision speaks for:
+     * 'answer' — an answer to put into the plan, for `scope` or the cities it
+     * names; 'edit' — the whole plan, edited: the cities whose plans changed;
+     * 'saved' — the saved plan as it stands, for the whole trip. Only an answer
+     * or an edit can be edited here.
+     */
+    mode: 'answer' | 'edit' | 'saved';
     onSaved: () => void;
     onClose: () => void;
   } = $props();
@@ -62,17 +65,25 @@
   const legNames = $derived(researchCities(snapshot.cities).map((c) => c.name.trim()));
   // Worked out from the text as it is now, so editing it again can't leave
   // the scope, the plan saved and the places reviewed disagreeing.
-  const named = $derived(compose && !givenScope ? pastedScope(text, snapshot.cities) : null);
-  const mustChoose = $derived(compose && !givenScope && !named && legNames.length > 1);
+  const answer = $derived(mode === 'answer');
+  const named = $derived(answer && !givenScope ? pastedScope(text, snapshot.cities) : null);
+  const mustChoose = $derived(answer && !givenScope && !named && legNames.length > 1);
+  // An answer given for a city stays that city's, even if the city has gone
+  // since (Apply then refuses it). Otherwise, with one city its plan is the
+  // whole plan: an answer replaces all of it, so a plan saved without a
+  // heading never stays behind above the answer.
   const scope = $derived<RevisionScope>(
-    edit
+    mode === 'edit'
       ? editedScope(previousText, text, snapshot.cities)
-      : !compose
-        ? givenScope
-        : (givenScope ?? named ?? (mustChoose && chosen && chosen !== WHOLE ? [chosen] : null)),
+      : !answer
+        ? null
+        : (givenScope ??
+          (legNames.length < 2
+            ? null
+            : (named ?? (mustChoose && chosen && chosen !== WHOLE ? [chosen] : null)))),
   );
   const planText = $derived(
-    compose && scope ? composePlan(previousText, text, scope, snapshot.cities) : text,
+    answer && scope ? composePlan(previousText, text, scope, snapshot.cities) : text,
   );
   // Checked again by savePlanRevision at Apply.
   const problem = $derived(
@@ -289,9 +300,11 @@
             Route” section with one “### Place name” heading per stop.
           </p>
         {/if}
-        <button class="btn btn--ghost" disabled={saving} onclick={() => (reviewing = false)}
-          >Edit pasted text</button
-        >
+        {#if mode !== 'saved'}
+          <button class="btn btn--ghost" disabled={saving} onclick={() => (reviewing = false)}
+            >Edit pasted text</button
+          >
+        {/if}
       {/if}
       {#if mustChoose && !reviewing && text.trim()}
         <label class="label" for="revision-scope">Which plan does this answer replace?</label>

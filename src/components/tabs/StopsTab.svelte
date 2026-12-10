@@ -1080,6 +1080,7 @@
     {cities}
     stops={$stopsQ}
     initialText={trip.planText}
+    mode="saved"
     onSaved={() => {}}
     onClose={() => (reviewingPlan = false)}
   />

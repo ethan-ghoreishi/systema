@@ -7,6 +7,7 @@ import {
   replaceCityBlock,
   citiesNamed,
   cityBlock,
+  plansByCity,
 } from '../../src/lib/headings';
 
 describe('splitPlanByCity', () => {
@@ -138,6 +139,22 @@ describe('replaceCityBlock — paste one city at a time', () => {
     expect(replaceCityBlock(plan, 'Vienna', 'both', vsv)).toBe(
       '# Vienna\n\nboth\n\n# Salzburg\n\nold\n',
     );
+  });
+
+  // Family: every reader of a city's plan reads all its blocks — the Plan tab's
+  // city filter (plansByCity) and the city's prompt and plan check (cityBlock).
+  it("reads a returning city's plan from every block, once per city", () => {
+    const vsv = ['Vienna', 'Salzburg', 'Vienna'];
+    const plan =
+      'Overview\n# Vienna\n### Belvedere\n# Salzburg\n### Fortress\n# Vienna\n### Prater\n# Getting home\nTrain';
+    expect(cityBlock(plan, 'Vienna', vsv)).toBe('# Vienna\n### Belvedere\n\n# Vienna\n### Prater');
+    expect(cityBlock(plan, 'Salzburg', vsv)).toBe('# Salzburg\n### Fortress');
+    expect(cityBlock(plan, 'Graz', vsv)).toBeUndefined();
+    expect(plansByCity(plan, vsv)).toEqual([
+      { city: 'Vienna', text: 'Overview\n# Vienna\n### Belvedere\n\n# Vienna\n### Prater' },
+      { city: 'Salzburg', text: '# Salzburg\n### Fortress' },
+      { city: 'Getting home', text: '# Getting home\nTrain' },
+    ]);
   });
 
   it('counts a city inside a longer one it names once', () => {

@@ -224,6 +224,16 @@ describe('city-by-city research', () => {
     expect(text).toContain('## My existing plan for Bologna');
     expect(text).toContain('### Archiginnasio');
     expect(text).not.toContain('other');
+    // A city the trip returns to: its plan is every visit's block.
+    const again = buildCityPrompt(
+      { ...p, mode: 'have-plan' },
+      { ...planned, planText: `${planned.planText}\n# Bologna\n\n### Neptune` },
+      legs,
+      'blq',
+    );
+    expect(again).toContain('### Archiginnasio');
+    expect(again).toContain('### Neptune');
+    expect(again).not.toContain('other');
   });
 
   it('prints wall-clock times as written, whatever the device zone', () => {

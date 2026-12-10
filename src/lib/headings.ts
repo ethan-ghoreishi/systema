@@ -189,11 +189,32 @@ export function headingCity(heading: string, cityNames: string[]): string | unde
   return t.startsWith(n) && !/\p{L}/u.test(t.charAt(n.length)) ? named[0] : undefined;
 }
 
-/** The `# City` block for `city` in a plan, if there is one. */
+/**
+ * A city's plan: every `# City` block for `city` — a trip that returns to a
+ * city may have a block per visit — joined in plan order; undefined if none.
+ */
 export function cityBlock(planText: string, city: string, cityNames: string[]): string | undefined {
-  return splitByH1(planText).segments.find(
-    (s) => cityOfHeading(s.city, cityNames)?.toLowerCase() === city.trim().toLowerCase(),
-  )?.text;
+  const k = city.trim().toLowerCase();
+  const blocks = splitByH1(planText).segments.filter(
+    (s) => cityOfHeading(s.city, cityNames)?.toLowerCase() === k,
+  );
+  return blocks.length ? blocks.map((s) => s.text).join('\n\n') : undefined;
+}
+
+/**
+ * A plan read city by city: each city once, with all its blocks, in the order
+ * the cities first appear. A block is a city's when its heading is
+ * (headingCity); any other block stands on its own under its heading.
+ */
+export function plansByCity(planText: string, cityNames: string[]): PlanSegment[] {
+  const out: PlanSegment[] = [];
+  for (const s of splitPlanByCity(planText)) {
+    const city = headingCity(s.city, cityNames) ?? s.city;
+    const had = out.find((o) => o.city.toLowerCase() === city.toLowerCase());
+    if (had) had.text = `${had.text.trimEnd()}\n\n${s.text}`;
+    else out.push({ city, text: s.text });
+  }
+  return out;
 }
 
 /**

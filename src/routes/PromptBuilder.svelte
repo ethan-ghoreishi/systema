@@ -67,7 +67,9 @@
   let revisionText = $state<string | null>(null);
   // A city's answer speaks for that city alone, whatever headings it carries.
   let revisionScope = $state<string[] | null>(null);
-  let pasting = $state<{ cityId: string | null } | null>(null);
+  // The city an answer is pasted for, by name as it was then: deleted or
+  // renamed before Apply, the review refuses it rather than read it as the trip's.
+  let pasting = $state<{ cityId: string | null; city?: string } | null>(null);
 
   function remember() {
     if (!prefs) return;
@@ -86,12 +88,11 @@
     });
   }
 
-  async function savePasted(cityId: string | null, text: string) {
+  async function savePasted(city: string | undefined, text: string) {
     if (!trip) return;
-    const city = cities.find((c) => c.id === cityId);
     // Review puts the answer into the plan (replaceCityBlock), so editing it
     // there can only ever change this city's part.
-    revisionScope = city ? [city.name] : null;
+    revisionScope = city ? [city] : null;
     revisionText = text;
   }
 
@@ -284,7 +285,9 @@
                   class:btn--ghost={c.id !== nextCity}
                   onclick={() => copyCity(c.id, c.name)}>Research {c.name}</button
                 >
-                <button class="btn btn--ghost btn--sm" onclick={() => (pasting = { cityId: c.id })}
+                <button
+                  class="btn btn--ghost btn--sm"
+                  onclick={() => (pasting = { cityId: c.id, city: c.name })}
                   >Paste {c.name} plan</button
                 >
               </div>
@@ -318,16 +321,16 @@
   </div>
 
   {#if pasting}
-    {@const city = cities.find((c) => c.id === pasting?.cityId)}
+    {@const city = pasting.city}
     <PastePlanDialog
       saveLabel="Review Stops"
-      title={city ? `${city.name} plan` : 'Plan'}
+      title={city ? `${city} plan` : 'Plan'}
       hint={city
-        ? `Paste the answer for ${city.name}. It replaces ${city.name}'s part of the plan; other cities stay as they are. Review the new order and match renamed places before applying. Existing records are kept.`
+        ? `Paste the answer for ${city}. It replaces ${city}'s part of the plan; other cities stay as they are. Review the new order and match renamed places before applying. Existing records are kept.`
         : trip.planText.trim()
-          ? 'Paste the plan. It replaces the current plan (Edit plan on the Plan tab can undo it while editing). Review the new order and match renamed places before applying. Existing records are kept.'
+          ? 'Paste the plan. It replaces the plan of each city it has a “# City” heading for, and other cities stay as they are; with no such heading, you choose which plan it replaces. Review the new order and match renamed places before applying. Existing records are kept.'
           : 'Paste the plan. Review the new order and match renamed places before applying. Existing records are kept.'}
-      onSave={(text) => savePasted(pasting!.cityId, text)}
+      onSave={(text) => savePasted(pasting!.city, text)}
       onClose={() => (pasting = null)}
     />
   {/if}
@@ -339,7 +342,7 @@
     {cities}
     stops={$stopsQ}
     initialText={revisionText}
-    compose={!!revisionScope}
+    mode="answer"
     scope={revisionScope}
     onSaved={() => (status = 'Plan and Stops updated. Personal information and history kept.')}
     onClose={() => (revisionText = null)}

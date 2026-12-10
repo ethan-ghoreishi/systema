@@ -3,7 +3,8 @@
   import { liveQuery } from 'dexie';
   import { db, type Trip } from '../../lib/db';
   import { renderPlan } from '../../lib/markdown';
-  import { splitPlanByCity } from '../../lib/headings';
+  import { plansByCity } from '../../lib/headings';
+  import { researchCities } from '../../lib/prompt';
   import { updateTrip } from '../../lib/trips';
   import { recall, remember } from '../../lib/ui-memory';
   import JournalView from '../JournalView.svelte';
@@ -65,9 +66,15 @@
   $effect(() => remember(viewKey, view));
   const showing = $derived(view === 'journal' && hasJournal ? 'journal' : 'plan');
 
-  // A multi-city plan (one `# City` block per city) can be filtered to one city
-  // at a time — separate spaces, and a shorter contents list for long plans.
-  const citySegments = $derived(splitPlanByCity(trip.planText));
+  // A multi-city plan (a `# City` block per city, or per visit to a city the
+  // trip returns to) can be filtered to one city at a time — all its blocks —
+  // for separate spaces and a shorter contents list for long plans.
+  const citySegments = $derived(
+    plansByCity(
+      trip.planText,
+      researchCities(cities).map((c) => c.name),
+    ),
+  );
   const multiCityPlan = $derived(citySegments.length > 1);
   const filterKey = untrack(() => `plan:${trip.id}:city`);
   let cityFilter = $state<string | null>(recall(filterKey, null));
@@ -377,8 +384,7 @@
     stops={$stopsQ}
     initialText={draft}
     previousText={original}
-    compose={editing !== 'planText'}
-    edit={editing === 'planText'}
+    mode={editing === 'planText' ? 'edit' : 'answer'}
     onSaved={() => {
       remember(draftKey, null);
       editing = null;

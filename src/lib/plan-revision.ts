@@ -21,17 +21,18 @@ const cityNames = (cities: City[]) => researchCities(cities).map((c) => c.name.t
 
 /**
  * Whether a scoped revision speaks for a Stop. A Stop belongs to its leg's
- * city or, with no leg, to the city its plan source names. A place added by
- * hand with neither is 'free': any city's revision may match it, none retires
- * it.
+ * city or, with no leg, to the city its plan source names. One with neither —
+ * added by hand, or read from a plan with no city headings before the trip
+ * had legs — is 'free': any city's revision may match it, none retires it.
  */
 function stopScope(s: Stop, cities: City[], scope: Set<string>): 'in' | 'free' | 'out' {
   if (s.cityId) {
     const leg = cities.find((c) => c.id === s.cityId);
     return leg && scope.has(key(leg.name)) ? 'in' : 'out';
   }
-  if (!s.planSource) return 'free';
-  return scope.has(key(s.planSource.city ?? '')) ? 'in' : 'out';
+  const city = s.planSource?.city;
+  if (!city) return 'free';
+  return scope.has(key(city)) ? 'in' : 'out';
 }
 
 /** The places a revision may match: all of them, or those of its cities and the free ones. */
@@ -76,7 +77,7 @@ export function planProblem(text: string, cities: City[]): string | null {
   return stray ? `The heading “# ${stray.city}” is not one of this trip's cities` : null;
 }
 
-/** Blank lines and indentation are layout, not a change to a city's plan. */
+/** A city's text as words: its layout counts only where it changes the places read from it. */
 const words = (t: string) =>
   t
     .split('\n')
@@ -84,16 +85,27 @@ const words = (t: string) =>
     .filter(Boolean)
     .join('\n');
 
-/** Each city's text, all its blocks, in a plan read city by city; null when it can't be (see planProblem). */
+/**
+ * Each city's plan — all its blocks — in a plan read city by city, as its
+ * words and as the places the Stop extractor reads from it: an indented
+ * heading is no place, so it changes the city's plan though not its words.
+ * null when the plan can't be read city by city (see planProblem).
+ */
 function blocksByCity(text: string, cities: City[]): Map<string, string> | null {
   const segments = splitPlanByCity(text);
   if (!segments.length || planProblem(text, cities)) return null;
   const names = cityNames(cities);
   const out = new Map<string, string>();
-  for (const s of segments) {
-    const k = key(headingCity(s.city, names)!);
-    out.set(k, [out.get(k), words(s.text)].filter(Boolean).join('\n'));
-  }
+  const add = (k: string, part: string) =>
+    out.set(k, [out.get(k), part].filter(Boolean).join('\n'));
+  for (const s of segments) add(key(headingCity(s.city, names)!), words(s.text));
+  // Words above the first heading are read as its city's (see splitPlanByCity).
+  const first = key(headingCity(segments[0].city, names)!);
+  for (const c of extractStopsFromPlan(
+    text,
+    cities.map((l) => l.name),
+  ))
+    add(c.city ? key(c.city) : first, `\u0000${JSON.stringify(c)}`);
   return out;
 }
 
@@ -137,6 +149,10 @@ export function scopeProblem(
   cities: City[],
 ): string | null {
   if (!scope) return null;
+  // A city deleted or renamed since the answer was pasted for it: it has nowhere to go.
+  const gone = scope.find((n) => !cityNames(cities).some((m) => key(m) === key(n)));
+  if (gone)
+    return `${gone} is no longer one of this trip's cities, so this answer has no plan to replace. Copy it, then paste it for the city it is for`;
   const bad = planProblem(text, cities);
   if (bad)
     return `${bad}, so it can't be told which part is whose. Correct the plan's headings with Edit plan first`;
@@ -201,13 +217,12 @@ export function planCityId(candidate: StopCandidate, cities: City[]): string | n
 /**
  * Whether a revision may take an existing place as this candidate. In a
  * scoped revision a place with no leg belongs to the city its plan source
- * names, and only that city's candidates may take it; one added by hand, with
- * no source, may be taken by any.
+ * names, and only that city's candidates may take it; one whose source names
+ * no city (see stopScope) may be taken by any.
  */
 export function mayMatch(c: StopCandidate, s: Stop, scope: RevisionScope): boolean {
-  return (
-    !scope || !!s.cityId || !s.planSource || key(s.planSource.city ?? '') === key(c.city ?? '')
-  );
+  const city = s.planSource?.city;
+  return !scope || !!s.cityId || !city || key(city) === key(c.city ?? '');
 }
 
 /**
