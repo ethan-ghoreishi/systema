@@ -1,12 +1,15 @@
 ---
 id: consider-destinations-and-choose-trip
 proposalType: update
-reason: A JupyterLab Tab-view Finder copy now reads as the file does, and Home
-  offers a confirmed tidy of destinations an older copy filed under row numbers,
-  keeping every option id and note and repairing a late choice from another
-  device (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+reason: A JupyterLab copy, Tab or Comma view, reads as the saved file does, a
+  note over several lines included, and a stray or incomplete row is refused by
+  number rather than skipped. Tidy destinations keeps every option (a different
+  one under a taken id moves to an id derived from its record), keeps research
+  entry by entry, and relinks a trip only when its city and flight agree —
+  through offline choices and edits, a failed write and a restore (change
+  20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
 proposedBy: agent
-createdAt: 2026-12-10T14:19:39.364Z
+createdAt: 2026-12-10T19:14:26.462Z
 status: works
 presentation:
   title: Compare options and choose a trip
@@ -22,16 +25,18 @@ truth:
       action: Add a destination manually, or pick or paste Finder results with
         optional search settings, and select rows.
       shows: Destinations and selected options appear under Considering; a copy from
-        JupyterLab's Tab or Comma view reads as the saved file does; a table
-        that cannot be lined up, a tab left inside a comma-split cell, or
-        settings that cannot be read, is refused and named; rows already listed
-        are marked.
+        JupyterLab's Tab or Comma view reads as the saved file does, a note over
+        several lines included; a table that cannot be lined up, a Tab-view line
+        without its row number, a tab left inside a comma-split cell, a row with
+        no city or outbound date, or settings that cannot be read, is refused
+        and named by line or row, and no row is skipped; rows already listed are
+        marked.
       changes: Local opportunities and options are created or refreshed without
         duplicates.
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-10T00:00:00.000Z
+        at: 2026-12-10T19:10:00.000Z
     - actor: Traveller
       action: Open a destination, edit research or options (a link alone is enough to
         start one) and compare by fare or by estimate.
@@ -62,19 +67,23 @@ truth:
     behind the choice.
   variations:
     - name: Tidy numbered destinations
-      differs: When destinations carry a copied row number before the city
-        ("31\tNantes"), or a trip chosen on another device still names a
+      differs: "When destinations carry a copied row number before the city
+        (\"31\\tNantes\"), or a trip chosen on another device still names a
         destination tidied away since, Home offers Tidy destinations; once
         confirmed, one transaction makes each city one destination in the same
-        non-blank country only (the oldest record, renamed), keeping every
-        option with its own id and note (an exact copy too, which another device
-        may have chosen), appending each distinct research text once, compared
-        as whole paragraphs, and relinking every trip to its chosen option; an
-        id held with different content is kept under an id derived from its
-        record, so a restored or synced record maps to it again. A late trip is
-        relinked keeping its option id. A second tidy, or one after a restore
-        brings a numbered record back, adds nothing, and the result syncs as
-        ordinary edits.
+        non-blank country only (the oldest record, renamed). Every option stays
+        with its own note: an exact copy keeps its id (another device may have
+        chosen it), and a different option under an id already held moves to an
+        id derived from its record (and a counter, if that is taken too), so a
+        restored or synced record maps to it again. Research is kept entry by
+        entry, each once, with a ⁂ line between entries. A trip follows its
+        chosen option only when one destination holds it, the trip goes to that
+        city, and its outbound date, hub and flight are the option's; otherwise
+        its link is left as it was. An option chosen or edited offline, or
+        research added, on a record the tidy removed comes back with the next
+        sync and is tidied the same way, as is a backup from before the tidy
+        once restored; a write that fails part-way changes nothing, a second
+        tidy adds nothing, and the result syncs as ordinary edits."
       status: works
   rules: []
   involves: []
@@ -114,7 +123,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** A JupyterLab Tab-view Finder copy now reads as the file does, and Home offers a confirmed tidy of destinations an older copy filed under row numbers, keeping every option id and note and repairing a late choice from another device (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+**Reason:** A JupyterLab copy, Tab or Comma view, reads as the saved file does, a note over several lines included, and a stray or incomplete row is refused by number rather than skipped. Tidy destinations keeps every option (a different one under a taken id moves to an id derived from its record), keeps research entry by entry, and relinks a trip only when its city and flight agree — through offline choices and edits, a failed write and a restore (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
 
 ## Goal
 
@@ -131,7 +140,7 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
-   - Shows: Destinations and selected options appear under Considering; a copy from JupyterLab's Tab or Comma view reads as the saved file does; a table that cannot be lined up, a tab left inside a comma-split cell, or settings that cannot be read, is refused and named; rows already listed are marked.
+   - Shows: Destinations and selected options appear under Considering; a copy from JupyterLab's Tab or Comma view reads as the saved file does, a note over several lines included; a table that cannot be lined up, a Tab-view line without its row number, a tab left inside a comma-split cell, a row with no city or outbound date, or settings that cannot be read, is refused and named by line or row, and no row is skipped; rows already listed are marked.
    - Changes: Local opportunities and options are created or refreshed without duplicates.
 
 2. **Traveller** Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.
@@ -148,7 +157,7 @@ A linked trip is available for planning without losing the research behind the c
 
 ## Variations
 
-- **Tidy numbered destinations** — When destinations carry a copied row number before the city ("31\tNantes"), or a trip chosen on another device still names a destination tidied away since, Home offers Tidy destinations; once confirmed, one transaction makes each city one destination in the same non-blank country only (the oldest record, renamed), keeping every option with its own id and note (an exact copy too, which another device may have chosen), appending each distinct research text once, compared as whole paragraphs, and relinking every trip to its chosen option; an id held with different content is kept under an id derived from its record, so a restored or synced record maps to it again. A late trip is relinked keeping its option id. A second tidy, or one after a restore brings a numbered record back, adds nothing, and the result syncs as ordinary edits. _(Works now)_
+- **Tidy numbered destinations** — When destinations carry a copied row number before the city ("31\tNantes"), or a trip chosen on another device still names a destination tidied away since, Home offers Tidy destinations; once confirmed, one transaction makes each city one destination in the same non-blank country only (the oldest record, renamed). Every option stays with its own note: an exact copy keeps its id (another device may have chosen it), and a different option under an id already held moves to an id derived from its record (and a counter, if that is taken too), so a restored or synced record maps to it again. Research is kept entry by entry, each once, with a ⁂ line between entries. A trip follows its chosen option only when one destination holds it, the trip goes to that city, and its outbound date, hub and flight are the option's; otherwise its link is left as it was. An option chosen or edited offline, or research added, on a record the tidy removed comes back with the next sync and is tidied the same way, as is a backup from before the tidy once restored; a write that fails part-way changes nothing, a second tidy adds nothing, and the result syncs as ordinary edits. _(Works now)_
 
 ## Rules
 

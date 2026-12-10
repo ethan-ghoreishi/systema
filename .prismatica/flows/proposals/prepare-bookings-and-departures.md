@@ -1,12 +1,14 @@
 ---
 id: prepare-bookings-and-departures
 proposalType: update
-reason: Before you go and Getting ready became one card; personal-list writes
-  now read the stored trip and refuse duplicates; Tickets and documents folds
-  from the trip's start (change
+reason: Getting ready and Tickets and documents fold from setting off — for a
+  booked ride to the airport or station, when you leave for it — also while the
+  page stays open; a line just added shows the list only until the next return
+  to the app or that start; unsaved Getting ready words survive a sync that
+  renames their line or deletes their trip (change
   20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
 proposedBy: agent
-createdAt: 2026-12-10T00:35:22.418Z
+createdAt: 2026-12-10T19:14:26.462Z
 status: works
 presentation:
   title: Prepare bookings and departures
@@ -27,18 +29,22 @@ truth:
         says which ticket a covered journey is on, and opens its saved
         originals, with the traveller's own list (Getting ready) under the
         derived lines in the same card: Add is always offered, the list opens a
-        week before departure and folds from the trip's start. Tickets and
-        documents is open before the trip and folded from its start. The
-        departure card gives leave-by from the ride’s own time less the time to
-        reach it and the cushion, when it lands and, where the ride home is
-        known, when you are home."
+        week before departure and folds from the trip's start — setting off for
+        a booked ride to the airport or station where its time is known, else
+        leaving home, else the first day — also while the page stays open; a
+        line just added shows the list until the next return to the app or that
+        start, and a reword under way keeps it in view. Tickets and documents is
+        open before the trip and folded from the same start. The departure card
+        gives leave-by from the ride’s own time less the time to reach it and
+        the cushion, when it lands and, where the ride home is known, when you
+        are home."
       changes: Booking needs are derived rather than stored; a payment or document
         stays with the departure it was for when legs are added or moved; a fold
         or unfold of the traveller's own is kept for the session.
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-10T00:00:00.000Z
+        at: 2026-12-10T19:10:00.000Z
     - actor: Traveller
       action: Open a need and enter the known reservation or actual payment, say which
         other ticket it is on, or attach a saved ticket or receipt.
@@ -58,15 +64,19 @@ truth:
       shows: The remaining preparation updates; the derived lines' count and states
         never change; adding or rewording onto a line already there is refused
         by name, and a failed save (the trip deleted elsewhere) says so and
-        keeps the typed text.
+        keeps the typed text. Unsaved Add and reword text is kept for the
+        session and is where it was on return; a reword whose line another
+        device changes keeps its words, to add as a line of their own; a trip a
+        sync deletes leaves them on the trip list to copy or dismiss.
       changes: Preparation choices are written to the trip as stored, so quick ticks
         or an intervening sync never undo each other; Trip.prep keeps its shape;
         a personal line never writes an expense, quote or booking reference;
-        check-in persists on the departure.
+        check-in persists on the departure; unsaved words stay on this device
+        for the session, never synced or backed up.
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-10T00:00:00.000Z
+        at: 2026-12-10T19:10:00.000Z
   endsWith: Remaining arrangements, departure and landing times, and the saved
     originals reflect the saved evidence.
   variations: []
@@ -87,6 +97,7 @@ mechanics:
     - src/lib/quotes.ts
     - src/lib/attachments.ts
     - src/lib/db.ts
+    - src/routes/Home.svelte
   routes:
     - "#/trip/:id/plan"
   components:
@@ -119,13 +130,16 @@ mechanics:
     - file: tests/e2e/stops-travel.spec.ts
       steps:
         - 1
+    - file: tests/unit/prep.test.ts
+      steps:
+        - 1
 ---
 
 # Proposed update: Prepare bookings and departures
 
 _Proposed by agent · Works now_
 
-**Reason:** Before you go and Getting ready became one card; personal-list writes now read the stored trip and refuse duplicates; Tickets and documents folds from the trip's start (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+**Reason:** Getting ready and Tickets and documents fold from setting off — for a booked ride to the airport or station, when you leave for it — also while the page stays open; a line just added shows the list only until the next return to the app or that start; unsaved Getting ready words survive a sync that renames their line or deletes their trip (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
 
 ## Goal
 
@@ -142,7 +156,7 @@ The traveller opens the Plan tab of an upcoming trip.
 ## Steps
 
 1. **Systema** Derive needs, personal preparation and the next departure from the saved trip, with a ticket for every journey between places (out, each hop, home) and the journey another ticket covers marked as riding on it.
-   - Shows: Before you go lists each ticket and ride as planned, booked or paid, says which ticket a covered journey is on, and opens its saved originals, with the traveller's own list (Getting ready) under the derived lines in the same card: Add is always offered, the list opens a week before departure and folds from the trip's start. Tickets and documents is open before the trip and folded from its start. The departure card gives leave-by from the ride’s own time less the time to reach it and the cushion, when it lands and, where the ride home is known, when you are home.
+   - Shows: Before you go lists each ticket and ride as planned, booked or paid, says which ticket a covered journey is on, and opens its saved originals, with the traveller's own list (Getting ready) under the derived lines in the same card: Add is always offered, the list opens a week before departure and folds from the trip's start — setting off for a booked ride to the airport or station where its time is known, else leaving home, else the first day — also while the page stays open; a line just added shows the list until the next return to the app or that start, and a reword under way keeps it in view. Tickets and documents is open before the trip and folded from the same start. The departure card gives leave-by from the ride’s own time less the time to reach it and the cushion, when it lands and, where the ride home is known, when you are home.
    - Changes: Booking needs are derived rather than stored; a payment or document stays with the departure it was for when legs are added or moved; a fold or unfold of the traveller's own is kept for the session.
 
 2. **Traveller** Open a need and enter the known reservation or actual payment, say which other ticket it is on, or attach a saved ticket or receipt.
@@ -150,8 +164,8 @@ The traveller opens the Plan tab of an upcoming trip.
    - Changes: Booking facts and linked payment changes save together; a reference alone creates no payment; a document is linked, not copied.
 
 3. **Traveller** Mark check-in or preparation items, add, reword or delete personal items, or put irrelevant ones aside.
-   - Shows: The remaining preparation updates; the derived lines' count and states never change; adding or rewording onto a line already there is refused by name, and a failed save (the trip deleted elsewhere) says so and keeps the typed text.
-   - Changes: Preparation choices are written to the trip as stored, so quick ticks or an intervening sync never undo each other; Trip.prep keeps its shape; a personal line never writes an expense, quote or booking reference; check-in persists on the departure.
+   - Shows: The remaining preparation updates; the derived lines' count and states never change; adding or rewording onto a line already there is refused by name, and a failed save (the trip deleted elsewhere) says so and keeps the typed text. Unsaved Add and reword text is kept for the session and is where it was on return; a reword whose line another device changes keeps its words, to add as a line of their own; a trip a sync deletes leaves them on the trip list to copy or dismiss.
+   - Changes: Preparation choices are written to the trip as stored, so quick ticks or an intervening sync never undo each other; Trip.prep keeps its shape; a personal line never writes an expense, quote or booking reference; check-in persists on the departure; unsaved words stay on this device for the session, never synced or backed up.
 
 ## Ends with
 
@@ -169,7 +183,7 @@ _none stated_
 
 _not specified_
 
-**Kept as the current Flow has it (not mentioned by this proposal):** presentation, truth.variations, truth.rules, truth.involves, mechanics.touchpoints, mechanics.routes, mechanics.components, mechanics.entities
+**Kept as the current Flow has it (not mentioned by this proposal):** nothing
 
 **Removes from the current Flow:** nothing
 

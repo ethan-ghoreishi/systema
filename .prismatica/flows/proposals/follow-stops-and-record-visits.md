@@ -1,12 +1,11 @@
 ---
 id: follow-stops-and-record-visits
 proposalType: update
-reason: Stops groups each leg under a foldable heading with counts; a leg
-  already left starts folded while travelling, and a fold of the traveller's own
-  survives opening a stop (change
-  20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+reason: A leg folds once you have set off from it — for its booked ride to the
+  airport or station, when you leave for that — also while the page stays open
+  (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
 proposedBy: agent
-createdAt: 2026-12-10T00:35:22.418Z
+createdAt: 2026-12-10T19:14:26.462Z
 status: works
 presentation:
   title: Follow Stops and record visits
@@ -21,15 +20,16 @@ truth:
       action: Open the list or map, choose a city and open a Stop.
       shows: Planned order, notes, visit guidance, checklists and available pins
         appear; with two or more legs each leg's places sit under a heading with
-        their stop and visited counts, a leg whose departure has passed while a
-        later leg follows starts folded, an untimed leg never folds, and
-        reordering shows every leg.
+        their stop and visited counts, a leg you have set off from — its
+        departure, or the time you leave for its booked ride to the airport or
+        station — while a later leg follows starts folded, also while the page
+        stays open, an untimed leg never folds, and reordering shows every leg.
       changes: The chosen view, and any fold or unfold the traveller makes, are
         remembered locally for the session, across opening a Stop and returning.
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-10T00:00:00.000Z
+        at: 2026-12-10T19:10:00.000Z
     - actor: Traveller
       action: Open directions for a Stop with a pin.
       shows: Google Maps opens for the destination.
@@ -73,6 +73,7 @@ mechanics:
     - src/lib/moments.ts
     - src/lib/tz.ts
     - src/lib/db.ts
+    - src/lib/trip-shape.ts
   routes:
     - "#/trip/:id/stops"
     - "#/trip/:id/stops/:stopId"
@@ -94,13 +95,16 @@ mechanics:
     - file: tests/e2e/travel-reliability.spec.ts
       steps:
         - 3
+    - file: tests/unit/prep.test.ts
+      steps:
+        - 1
 ---
 
 # Proposed update: Follow Stops and record visits
 
 _Proposed by agent · Works now_
 
-**Reason:** Stops groups each leg under a foldable heading with counts; a leg already left starts folded while travelling, and a fold of the traveller's own survives opening a stop (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+**Reason:** A leg folds once you have set off from it — for its booked ride to the airport or station, when you leave for that — also while the page stays open (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
 
 ## Goal
 
@@ -117,7 +121,7 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Open the list or map, choose a city and open a Stop.
-   - Shows: Planned order, notes, visit guidance, checklists and available pins appear; with two or more legs each leg's places sit under a heading with their stop and visited counts, a leg whose departure has passed while a later leg follows starts folded, an untimed leg never folds, and reordering shows every leg.
+   - Shows: Planned order, notes, visit guidance, checklists and available pins appear; with two or more legs each leg's places sit under a heading with their stop and visited counts, a leg you have set off from — its departure, or the time you leave for its booked ride to the airport or station — while a later leg follows starts folded, also while the page stays open, an untimed leg never folds, and reordering shows every leg.
    - Changes: The chosen view, and any fold or unfold the traveller makes, are remembered locally for the session, across opening a Stop and returning.
 
 2. **Traveller** Open directions for a Stop with a pin.
@@ -144,7 +148,7 @@ _none stated_
 
 _not specified_
 
-**Kept as the current Flow has it (not mentioned by this proposal):** presentation, truth.rules, truth.involves, mechanics.touchpoints, mechanics.routes, mechanics.components, mechanics.entities, mechanics.tests
+**Kept as the current Flow has it (not mentioned by this proposal):** nothing
 
 **Removes from the current Flow:** nothing
 
