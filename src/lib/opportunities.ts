@@ -1,4 +1,4 @@
-import { db, type City, type Opportunity, type TripOption } from './db';
+import { db, type City, type Opportunity, type Trip, type TripOption } from './db';
 import { newId } from './ids';
 import {
   DEFAULT_PARTY_SIZE,
@@ -210,6 +210,121 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
     }
   });
   return result;
+}
+
+// ---- Tidying numbered duplicates ----
+
+/**
+ * Digits then a TAB at the start of a destination: the row number a copy from
+ * JupyterLab's Tab view left in front of the city before the importer read it
+ * (see finderTable). Every import of such a copy filed each row as a new place.
+ */
+const NUMBERED = /^\d+\t/;
+const cleanCity = (city: string) => city.replace(NUMBERED, '').trim();
+
+/** The tidy's signature: a numbered destination, or a trip whose destination is gone but whose option is still held. */
+export function tidyNeeded(opps: Opportunity[], trips: Trip[]): boolean {
+  const held = new Set(opps.flatMap((o) => o.options.map((x) => x.id)));
+  const ids = new Set(opps.map((o) => o.id));
+  return (
+    opps.some((o) => NUMBERED.test(o.city)) ||
+    trips.some((t) => t.opportunityId && !ids.has(t.opportunityId) && held.has(t.optionId ?? ''))
+  );
+}
+
+export interface TidyPlan {
+  put: Opportunity[];
+  remove: string[];
+  trips: { id: string; opportunityId: string; optionId?: string }[];
+}
+
+/**
+ * What tidying changes, worked out without writing. Each numbered record
+ * joins the destinations with its clean city and the same country; a blank
+ * country is only renamed, never merged. The oldest of a group survives under
+ * the clean name, holding every option with its id and note — an option is
+ * dropped only when a kept one is identical but for its id and no trip points
+ * at it — and each distinct research text once. Trips follow their option.
+ * Running it on its own result changes nothing.
+ */
+export function tidyPlan(opps: Opportunity[], trips: Trip[], now = Date.now()): TidyPlan {
+  const place = (o: Opportunity) =>
+    destinationName(o.country)
+      ? `${destinationName(cleanCity(o.city))}|${destinationName(o.country)}`
+      : `#${o.id}`;
+  const chosen = new Set(trips.map((t) => t.optionId).filter(Boolean));
+  const plan: TidyPlan = { put: [], remove: [], trips: [] };
+  const moved = new Map<string, { opportunityId: string; options: Map<string, string> }>();
+  const done = new Set<string>();
+  for (const numbered of opps.filter((o) => NUMBERED.test(o.city))) {
+    const k = place(numbered);
+    if (done.has(k)) continue;
+    done.add(k);
+    const [survivor, ...rest] = opps
+      .filter((o) => place(o) === k)
+      .sort((a, b) => a.createdAt - b.createdAt);
+    const options = [...survivor.options];
+    let research = survivor.research;
+    for (const other of rest) {
+      const ids = new Map<string, string>();
+      for (const option of other.options) {
+        const sameId = options.find((o) => o.id === option.id);
+        if (sameId && same(sameId, option)) continue;
+        const copy = options.some((o) => same({ ...o, id: '' }, { ...option, id: '' }));
+        if (!sameId && copy && !chosen.has(option.id)) continue;
+        const id = sameId ? newId() : option.id;
+        if (sameId) ids.set(option.id, id);
+        options.push({ ...option, id });
+      }
+      const text = other.research?.trim();
+      if (text && !research?.includes(text))
+        research = research?.trim() ? `${research.trim()}\n\n${text}` : text;
+      moved.set(other.id, { opportunityId: survivor.id, options: ids });
+      plan.remove.push(other.id);
+    }
+    plan.put.push({
+      ...survivor,
+      city: cleanCity(survivor.city),
+      ...(research !== undefined ? { research } : {}),
+      options,
+      updatedAt: now,
+    });
+  }
+  const after = [
+    ...opps.filter((o) => !plan.remove.includes(o.id) && !plan.put.some((p) => p.id === o.id)),
+    ...plan.put,
+  ];
+  for (const t of trips) {
+    const to = t.opportunityId ? moved.get(t.opportunityId) : undefined;
+    if (to) {
+      const optionId = t.optionId && to.options.get(t.optionId);
+      plan.trips.push({
+        id: t.id,
+        opportunityId: to.opportunityId,
+        ...(optionId ? { optionId } : {}),
+      });
+    } else if (t.opportunityId && t.optionId && !after.some((o) => o.id === t.opportunityId)) {
+      // Chosen on a device that had not seen the tidy: find the option it holds.
+      const home = after.find((o) => o.options.some((x) => x.id === t.optionId));
+      if (home) plan.trips.push({ id: t.id, opportunityId: home.id });
+    }
+  }
+  return plan;
+}
+
+/** Tidy numbered duplicates in one write over destinations and trips. */
+export async function tidyDestinations(): Promise<{
+  merged: number;
+  renamed: number;
+  relinked: number;
+}> {
+  return db.transaction('rw', db.opportunities, db.trips, async () => {
+    const plan = tidyPlan(await db.opportunities.toArray(), await db.trips.toArray());
+    await db.opportunities.bulkPut(plan.put);
+    await db.opportunities.bulkDelete(plan.remove);
+    for (const { id, ...patch } of plan.trips) await db.trips.update(id, patch);
+    return { merged: plan.remove.length, renamed: plan.put.length, relinked: plan.trips.length };
+  });
 }
 
 // ---- Choosing one ----

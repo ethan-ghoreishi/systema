@@ -5,6 +5,7 @@ import {
   slugify,
   splitPlanByCity,
   replaceCityBlock,
+  citiesNamed,
   cityBlock,
 } from '../../src/lib/headings';
 
@@ -101,5 +102,38 @@ describe('replaceCityBlock — paste one city at a time', () => {
   it('names a mislabelled heading after the city', () => {
     const next = replaceCityBlock('', 'Bologna', '# A day of porticoes\n\ntext', order);
     expect(next.startsWith('# Bologna — A day of porticoes')).toBe(true);
+  });
+
+  it('keeps one block per city, naming one city, and loses nothing pasted', () => {
+    const plan = '# Bologna\n\nold\n\n# Barcelona\n\nkeep\n';
+    const heads = (p: string) => p.split('\n').filter((l) => /^#\s/.test(l));
+    // Words before the heading go under it, not into the city before.
+    const chatter = replaceCityBlock(plan, 'Barcelona', 'Sure!\n# Barcelona\n\nnew', order);
+    expect(chatter).toBe('# Bologna\n\nold\n\n# Barcelona\n\nSure!\n\nnew\n');
+    // The other city's heading, or two cities', becomes a section of this one.
+    for (const wrong of ['# Barcelona: day two', '# Bologna and Barcelona']) {
+      const next = replaceCityBlock(plan, 'Bologna', `${wrong}\n\nnew`, order);
+      expect(heads(next)).toEqual(['# Bologna', '# Barcelona']);
+      expect(next).toContain(`#${wrong}`);
+      expect(cityBlock(next, 'Barcelona', order)).toBe('# Barcelona\n\nkeep\n');
+    }
+    const inner = replaceCityBlock(
+      plan,
+      'Bologna',
+      '# Bologna\n\none\n\n# Bologna again\n\ntwo',
+      order,
+    );
+    expect(heads(inner)).toEqual(['# Bologna', '# Barcelona']);
+    expect(inner).toContain('## Bologna again\n\ntwo');
+  });
+
+  it('counts a city inside a longer one it names once', () => {
+    expect(citiesNamed('Bologna Centrale at dawn', ['Bologna', 'Bologna Centrale'])).toEqual([
+      'Bologna Centrale',
+    ]);
+    expect(citiesNamed('Vienna, then Vienna', ['Vienna', 'Salzburg', 'Vienna'])).toEqual([
+      'Vienna',
+    ]);
+    expect(citiesNamed('Verona — Tirana', ['Verona', 'Tirana'])).toHaveLength(2);
   });
 });

@@ -552,3 +552,110 @@ test('deleted stop writes fail and NAS deletion keeps the open drafts recoverabl
     .click();
   await expect(phone.getByRole('button', { name: /Archiginnasio/ }).first()).toBeVisible();
 });
+
+// Folding follows the trip, not a setting: a city you have left folds, the one
+// you are in stays open, and a fold of your own outlasts opening a stop.
+test('while travelling, finished cities and documents start folded and a choice survives opening a stop', async ({
+  makeContext,
+}) => {
+  const context = await makeContext({ timezoneId: 'UTC' });
+  const page = context.pages()[0] ?? (await context.newPage());
+  await page.clock.setFixedTime(new Date('2027-03-10T12:00:00Z'));
+  await page.route('https://tile.openstreetmap.org/**', (r) => r.abort());
+  await page.goto('/');
+  const ids = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { createTrip, addCity, updateTrip } = await import('/src/lib/trips.ts');
+    const { addStop, toggleVisited } = await import('/src/lib/stops.ts');
+    const make = async (veronaLeaves?: string) => {
+      const id = await createTrip('custom');
+      await updateTrip(id, {
+        outbound: { at: '2027-03-12T06:00', tz: 'Europe/London', hub: 'STN' },
+      });
+      const verona = await addCity(id, 'Verona', 'EUR', {
+        tz: 'Europe/Rome',
+        arrival: '2027-03-12T09:35',
+        ...(veronaLeaves ? { departure: veronaLeaves } : {}),
+      });
+      const tirana = await addCity(id, 'Tirana', 'ALL', {
+        tz: 'Europe/Tirane',
+        arrival: '2027-03-14T11:30',
+        departure: '2027-03-16T18:00',
+      });
+      const durres = await addCity(id, 'Durrës', 'ALL', { tz: 'Europe/Tirane' });
+      for (const [name, leg] of [
+        ['Arena', verona],
+        ['Castelvecchio', verona],
+        ['Pyramid', tirana],
+        ["Bunk'Art", tirana],
+        ['Amphitheatre', durres],
+      ] as const)
+        await addStop(id, name, leg);
+      const arena = (await db.stops.where('tripId').equals(id).toArray()).find(
+        (s) => s.name === 'Arena',
+      )!;
+      await toggleVisited(arena, Date.parse('2027-03-12T15:00:00Z'));
+      return id;
+    };
+    return { trip: await make('2027-03-14T10:00'), untimed: await make() };
+  });
+  const group = (city: string) => page.locator('details.stop-group', { hasText: city });
+  const docs = page
+    .getByRole('region', { name: 'Tickets and documents' })
+    .locator('details.docs-fold');
+
+  // Before the trip: every city open, and the documents open.
+  await page.goto(`/#/trip/${ids.trip}/stops`);
+  for (const city of ['Verona', 'Tirana', 'Durrës'])
+    await expect(group(city)).toHaveJSProperty('open', true);
+  await page.goto(`/#/trip/${ids.trip}/plan`);
+  await expect(docs).toHaveJSProperty('open', true);
+
+  // During the second leg.
+  await page.clock.setFixedTime(new Date('2027-03-15T12:00:00Z'));
+  await page.reload();
+  await expect(docs).toHaveJSProperty('open', false);
+  await expect(page.getByRole('region', { name: 'Before you go' })).toBeVisible();
+  await page.goto(`/#/trip/${ids.trip}/stops`);
+  await expect(group('Verona')).toHaveJSProperty('open', false);
+  await expect(group('Verona').locator('summary')).toHaveText(/Verona\s*2 stops · 1 visited/);
+  await expect(page.getByRole('button', { name: 'Castelvecchio' })).toBeHidden();
+  await expect(group('Tirana')).toHaveJSProperty('open', true);
+  await expect(group('Durrës')).toHaveJSProperty('open', true);
+  // A city with no departure time is never taken to be over.
+  await page.goto(`/#/trip/${ids.untimed}/stops`);
+  await expect(group('Verona')).toHaveJSProperty('open', true);
+  await page.goto(`/#/trip/${ids.trip}/stops`);
+
+  // Your own choice wins, across opening a stop and coming back.
+  await group('Verona').locator('summary').click();
+  await group('Tirana').locator('summary').click();
+  await expect(group('Verona')).toHaveJSProperty('open', true);
+  await expect(group('Tirana')).toHaveJSProperty('open', false);
+  await page.getByRole('button', { name: 'Castelvecchio' }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByRole('button', { name: 'Amphitheatre' }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(group('Verona')).toHaveJSProperty('open', true);
+  await expect(group('Tirana')).toHaveJSProperty('open', false);
+  await page.goto(`/#/trip/${ids.trip}/plan`);
+  await docs.locator('summary').click();
+  await expect(docs).toHaveJSProperty('open', true);
+  await page.goto(`/#/trip/${ids.trip}/stops`);
+  await expect(group('Tirana')).toHaveJSProperty('open', false);
+  await page.goto(`/#/trip/${ids.trip}/plan`);
+  await expect(docs).toHaveJSProperty('open', true);
+
+  // Reordering shows every group; done, the folds are as they were.
+  await page.goto(`/#/trip/${ids.trip}/stops`);
+  await page.getByRole('button', { name: 'Reorder plan' }).click();
+  for (const city of ['Verona', 'Tirana', 'Durrës'])
+    await expect(group(city)).toHaveJSProperty('open', true);
+  await expect(page.getByRole('button', { name: 'Move up' })).toHaveCount(5);
+  await group('Verona').locator('summary').click();
+  await expect(group('Verona')).toHaveJSProperty('open', true);
+  await page.getByRole('button', { name: 'Done reordering' }).click();
+  await expect(group('Tirana')).toHaveJSProperty('open', false);
+  await expect(group('Verona')).toHaveJSProperty('open', true);
+  await context.close();
+});

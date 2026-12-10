@@ -1,7 +1,7 @@
 import { db, type City, type Trip } from './db';
 import { tripDepartures } from './readiness';
-import { tripHotelNights, tripShape } from './trip-shape';
-import { HOME_TZ, instantToWall, timedInstant } from './tz';
+import { tripHotelNights, tripShape, tripStartIso } from './trip-shape';
+import { HOME_TZ, instantToWall, timedInstant, wallToInstant } from './tz';
 
 /**
  * Getting yourself ready — the half of a trip no booking covers.
@@ -323,8 +323,17 @@ export function prepIsDue(trip: Trip, cities: City[], now = Date.now()): boolean
   return first > now - 86_400_000 && first - now < PREP_WINDOW_DAYS * 86_400_000;
 }
 
+/** From the first departure (or, untimed, the first day) the trip is under way. */
+export function tripUnderway(trip: Trip, cities: City[], now = Date.now()): boolean {
+  const first =
+    tripDepartures(trip, [...cities])[0]?.at ??
+    wallToInstant(tripStartIso(trip, cities), HOME_TZ);
+  return first != null && first <= now;
+}
+
 // ---- Ticking one ----
 
+type Prep = ReturnType<typeof prepOf>;
 const prepOf = (trip: Trip) => ({
   done: [...(trip.prep?.done ?? [])],
   extra: [...(trip.prep?.extra ?? [])],
@@ -332,26 +341,46 @@ const prepOf = (trip: Trip) => ({
   groups: { ...(trip.prep?.groups ?? {}) },
 });
 
+/**
+ * Change the stored list, never the screen's copy of it: two quick taps, or a
+ * sync landing between them, would otherwise each write back a list missing
+ * the other's change. A refusal throws a message meant for the screen.
+ */
+async function writePrep(trip: Trip, change: (prep: Prep) => void): Promise<void> {
+  await db.transaction('rw', db.trips, async () => {
+    const stored = await db.trips.get(trip.id);
+    if (!stored)
+      throw new Error(
+        'This trip has been deleted, here or on another device, so nothing was saved',
+      );
+    const prep = prepOf(stored);
+    change(prep);
+    await db.trips.update(trip.id, { prep, updatedAt: Date.now() });
+  });
+}
+
+const sameLine = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /** Tick or untick one line. */
 export async function setPrepDone(trip: Trip, key: string, value: boolean): Promise<void> {
-  const prep = prepOf(trip);
-  prep.done = value ? [...new Set([...prep.done, key])] : prep.done.filter((k) => k !== key);
-  await db.trips.update(trip.id, { prep, updatedAt: Date.now() });
+  await writePrep(trip, (prep) => {
+    prep.done = value ? [...new Set([...prep.done, key])] : prep.done.filter((k) => k !== key);
+  });
 }
 
 /** Put a line aside as not applying to this trip, or bring it back. */
 export async function setPrepSkipped(trip: Trip, key: string, value: boolean): Promise<void> {
-  const prep = prepOf(trip);
-  prep.skipped = value
-    ? [...new Set([...prep.skipped, key])]
-    : prep.skipped.filter((k) => k !== key);
-  await db.trips.update(trip.id, { prep, updatedAt: Date.now() });
+  await writePrep(trip, (prep) => {
+    prep.skipped = value
+      ? [...new Set([...prep.skipped, key])]
+      : prep.skipped.filter((k) => k !== key);
+  });
 }
 
 /**
  * Add something the rules did not think of, or take it away again. `group`
  * says which section it belongs in — anything of your own went under the flat
- * before, whatever it was about.
+ * before, whatever it was about. A line already there is refused, not merged.
  */
 export async function setOwnPrep(
   trip: Trip,
@@ -361,32 +390,38 @@ export async function setOwnPrep(
 ): Promise<void> {
   const t = text.trim();
   if (!t) return;
-  const prep = prepOf(trip);
-  prep.extra = keep ? [...new Set([...prep.extra, t])] : prep.extra.filter((x) => x !== t);
-  if (keep) prep.groups[t] = group;
-  else {
-    prep.done = prep.done.filter((k) => k !== `own:${t}`);
-    prep.skipped = prep.skipped.filter((k) => k !== `own:${t}`);
-    delete prep.groups[t];
-  }
-  await db.trips.update(trip.id, { prep, updatedAt: Date.now() });
+  await writePrep(trip, (prep) => {
+    if (keep) {
+      const there = prep.extra.find((x) => sameLine(x, t));
+      if (there) throw new Error(`“${there}” is already on the list`);
+      prep.extra = [...prep.extra, t];
+      prep.groups[t] = group;
+    } else {
+      prep.extra = prep.extra.filter((x) => x !== t);
+      prep.done = prep.done.filter((k) => k !== `own:${t}`);
+      prep.skipped = prep.skipped.filter((k) => k !== `own:${t}`);
+      delete prep.groups[t];
+    }
+  });
 }
 
-/** Reword a line of your own, keeping its section and its tick. */
+/** Reword a line of your own, keeping its section and its tick. Never onto another line. */
 export async function renameOwnPrep(trip: Trip, from: string, to: string): Promise<void> {
   const next = to.trim();
   const old = from.trim();
   if (!next || next === old) return;
-  const prep = prepOf(trip);
-  if (!prep.extra.includes(old)) return;
-  prep.extra = [...new Set(prep.extra.map((x) => (x === old ? next : x)))];
-  const group = prep.groups[old];
-  if (group) {
-    delete prep.groups[old];
-    prep.groups[next] = group;
-  }
-  const rekey = (list: string[]) => list.map((k) => (k === `own:${old}` ? `own:${next}` : k));
-  prep.done = rekey(prep.done);
-  prep.skipped = rekey(prep.skipped);
-  await db.trips.update(trip.id, { prep, updatedAt: Date.now() });
+  await writePrep(trip, (prep) => {
+    if (!prep.extra.includes(old)) throw new Error(`“${old}” is no longer on the list`);
+    const there = prep.extra.find((x) => x !== old && sameLine(x, next));
+    if (there) throw new Error(`“${there}” is already on the list`);
+    prep.extra = prep.extra.map((x) => (x === old ? next : x));
+    const group = prep.groups[old];
+    if (group) {
+      delete prep.groups[old];
+      prep.groups[next] = group;
+    }
+    const rekey = (list: string[]) => list.map((k) => (k === `own:${old}` ? `own:${next}` : k));
+    prep.done = rekey(prep.done);
+    prep.skipped = rekey(prep.skipped);
+  });
 }

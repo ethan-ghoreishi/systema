@@ -1,6 +1,7 @@
 <script lang="ts">
   import { liveQuery } from 'dexie';
   import { db, type City, type Trip } from '../lib/db';
+  import { recall, remember } from '../lib/ui-memory';
   import {
     GROUPS,
     GROUP_LABEL,
@@ -11,6 +12,7 @@
     setOwnPrep,
     setPrepDone,
     setPrepSkipped,
+    tripUnderway,
     type PrepGroup,
     type PrepItem,
   } from '../lib/prep';
@@ -26,6 +28,11 @@
    * so it comes back if the trip changes), a line of your own goes in the
    * section you choose and can be reworded, and anything you have added on a
    * previous trip is offered here in one tap.
+   *
+   * It is the second half of Before you go, under the derived lines and never
+   * touching them: a tick here is yours, not a booking. Add is always in reach;
+   * the list itself opens the week before and folds away once you have left,
+   * unless you have opened or folded it yourself.
    */
   let { trip, cities }: { trip: Trip; cities: City[] } = $props();
 
@@ -54,30 +61,61 @@
   const waitingOn = (i: PrepItem) =>
     i.after && !items.find((x) => x.key === i.after)?.done ? i.afterLabel : '';
 
+  const foldKey = $derived(`prep-open:${trip.id}`);
+  let choices = $state<Record<string, boolean>>({});
+  const open = $derived(
+    choices[foldKey] ??
+      recall<boolean | null>(foldKey, null) ??
+      (due && !tripUnderway(trip, cities, now)),
+  );
+  function choose(o: boolean) {
+    choices[foldKey] = o;
+    remember(foldKey, o);
+  }
+  // A details element reports its first render as a toggle too: only a change
+  // from what is shown is the traveller's choice.
+  function toggled(e: Event) {
+    const o = (e.currentTarget as HTMLDetailsElement).open;
+    if (o !== open) choose(o);
+  }
+
   let adding = $state(false);
   let text = $state('');
   let group = $state<PrepGroup>('other');
   let editing = $state<string | null>(null);
   let editText = $state('');
+  let error = $state('');
+
+  // A refused or failed write says why and leaves what was typed where it was.
+  async function write(run: () => Promise<void>): Promise<boolean> {
+    error = '';
+    try {
+      await run();
+      return true;
+    } catch (err) {
+      error = `Not saved: ${err instanceof Error ? err.message : String(err)}.`;
+      return false;
+    }
+  }
 
   async function add(line = text, into: PrepGroup = group) {
-    await setOwnPrep(trip, line, true, into);
+    if (!(await write(() => setOwnPrep(trip, line, true, into)))) return;
     text = '';
     adding = false;
+    if (!open) choose(true);
   }
 
   async function saveRename(from: string) {
-    await renameOwnPrep(trip, from, editText);
-    editing = null;
+    if (await write(() => renameOwnPrep(trip, from, editText))) editing = null;
   }
 </script>
 
-{#if trip.status !== 'done' && all.length}
-  <section class="card prep" aria-labelledby="prep-title">
-    <details open={due}>
+<div class="prep">
+  {#if all.length}
+    <details {open} ontoggle={toggled}>
       <summary class="card-head prep-summary">
-        <span class="section-title" id="prep-title">Getting ready</span>
-        <span class="before-count">{left ? `${left} to do` : 'All done'}</span>
+        <span class="section-title">Getting ready</span>
+        <span class="prep-count">{left ? `${left} to do` : 'All done'}</span>
       </summary>
 
       {#each groups as [g, list] (g)}
@@ -105,7 +143,7 @@
                 <input
                   type="checkbox"
                   checked={item.done}
-                  onchange={() => void setPrepDone(trip, item.key, !item.done)}
+                  onchange={() => void write(() => setPrepDone(trip, item.key, !item.done))}
                 />
                 <span class="need-main">
                   <span class="need-label">{item.label}</span>
@@ -126,55 +164,21 @@
                 <button
                   class="btn btn--ghost btn--sm"
                   aria-label={`Delete ${item.label}`}
-                  onclick={() => void setOwnPrep(trip, item.label, false)}>Delete</button
+                  onclick={() => void write(() => setOwnPrep(trip, item.label, false))}
+                  >Delete</button
                 >
               {:else}
                 <button
                   class="btn btn--ghost btn--sm"
                   aria-label={`Not for this trip: ${item.label}`}
-                  onclick={() => void setPrepSkipped(trip, item.key, true)}>Skip</button
+                  onclick={() => void write(() => setPrepSkipped(trip, item.key, true))}
+                  >Skip</button
                 >
               {/if}
             </div>
           {/if}
         {/each}
       {/each}
-
-      {#if adding}
-        <input
-          class="field"
-          type="text"
-          aria-label="Something else to do"
-          placeholder="Pick up the parcel"
-          bind:value={text}
-          onkeydown={(e) => e.key === 'Enter' && text.trim() && void add()}
-        />
-        <div class="chips" role="group" aria-label="Which section">
-          {#each GROUPS as g (g)}
-            <button class="chip chip--sm" class:chip--on={group === g} onclick={() => (group = g)}
-              >{GROUP_LABEL[g]}</button
-            >
-          {/each}
-        </div>
-        <div class="cluster">
-          <button
-            class="btn btn--primary btn--sm"
-            onclick={() => void add()}
-            disabled={!text.trim()}>Add</button
-          >
-          <button class="btn btn--ghost btn--sm" onclick={() => (adding = false)}>Cancel</button>
-        </div>
-        {#if suggestions.length}
-          <span class="section-title">From your other trips</span>
-          <div class="chips">
-            {#each suggestions.slice(0, 8) as s (s)}
-              <button class="chip chip--sm" onclick={() => void add(s, 'other')}>+ {s}</button>
-            {/each}
-          </div>
-        {/if}
-      {:else}
-        <button class="btn btn--ghost btn--sm" onclick={() => (adding = true)}>Add your own</button>
-      {/if}
 
       {#if aside.length}
         <details class="before-done">
@@ -188,12 +192,14 @@
               {#if item.own}
                 <button
                   class="btn btn--ghost btn--sm"
-                  onclick={() => void setPrepSkipped(trip, item.key, false)}>Restore</button
+                  onclick={() => void write(() => setPrepSkipped(trip, item.key, false))}
+                  >Restore</button
                 >
               {:else}
                 <button
                   class="btn btn--ghost btn--sm"
-                  onclick={() => void setPrepSkipped(trip, item.key, false)}>Bring back</button
+                  onclick={() => void write(() => setPrepSkipped(trip, item.key, false))}
+                  >Bring back</button
                 >
               {/if}
             </div>
@@ -208,5 +214,40 @@
         </p>
       {/if}
     </details>
-  </section>
-{/if}
+  {/if}
+
+  {#if error}<p class="hint hint--warn" role="alert">{error}</p>{/if}
+  {#if adding}
+    <input
+      class="field"
+      type="text"
+      aria-label="Something else to do"
+      placeholder="Pick up the parcel"
+      bind:value={text}
+      onkeydown={(e) => e.key === 'Enter' && text.trim() && void add()}
+    />
+    <div class="chips" role="group" aria-label="Which section">
+      {#each GROUPS as g (g)}
+        <button class="chip chip--sm" class:chip--on={group === g} onclick={() => (group = g)}
+          >{GROUP_LABEL[g]}</button
+        >
+      {/each}
+    </div>
+    <div class="cluster">
+      <button class="btn btn--primary btn--sm" onclick={() => void add()} disabled={!text.trim()}
+        >Add</button
+      >
+      <button class="btn btn--ghost btn--sm" onclick={() => (adding = false)}>Cancel</button>
+    </div>
+    {#if suggestions.length}
+      <span class="section-title">From your other trips</span>
+      <div class="chips">
+        {#each suggestions.slice(0, 8) as s (s)}
+          <button class="chip chip--sm" onclick={() => void add(s, 'other')}>+ {s}</button>
+        {/each}
+      </div>
+    {/if}
+  {:else}
+    <button class="btn btn--ghost btn--sm" onclick={() => (adding = true)}>Add your own</button>
+  {/if}
+</div>

@@ -316,6 +316,15 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
     if (at < 0) continue;
     head = rows[at];
     body = rows.slice(at + 1);
+    if (delimiter === ',') {
+      // JupyterLab's Tab view of the saved file: each line whole, after its row
+      // number and a TAB. Any other TAB in a cell is a table this can't split.
+      body = body.map((r) => [r[0].replace(/^\d+\t\s*/, ''), ...r.slice(1)]);
+      if ([head, ...body].some((r) => r.some((c) => c.includes('\t'))))
+        throw new OptionParseError(
+          'That table has a tab inside a cell, so its columns cannot be told apart. Pick the .csv file the search saved.',
+        );
+    }
     break;
   }
   if (!head)

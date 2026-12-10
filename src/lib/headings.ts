@@ -159,6 +159,23 @@ export function cityOfHeading(heading: string, cityNames: string[]): string | un
   return best;
 }
 
+/**
+ * Every trip city a heading names, once each. A name inside a longer one it
+ * matched ("Bologna" in "Bologna Centrale") is not a second city.
+ */
+export function citiesNamed(heading: string, cityNames: string[]): string[] {
+  let t = heading.toLowerCase();
+  const out: string[] = [];
+  const names = [...new Set(cityNames.map((c) => c.trim()).filter(Boolean))];
+  for (const name of names.sort((a, b) => b.length - a.length)) {
+    const n = name.toLowerCase();
+    if (!t.includes(n)) continue;
+    if (!out.some((o) => o.toLowerCase() === n)) out.push(name);
+    t = t.split(n).join(' '.repeat(n.length));
+  }
+  return out;
+}
+
 /** The `# City` block for `city` in a plan, if there is one. */
 export function cityBlock(planText: string, city: string, cityNames: string[]): string | undefined {
   return splitByH1(planText).segments.find(
@@ -170,8 +187,11 @@ export function cityBlock(planText: string, city: string, cityNames: string[]): 
  * Put one city's plan into the trip plan: replacing that city's `# City`
  * block if there is one, else inserting it in itinerary order (`order`: the
  * legs' city names). The pasted text is made to start with a `# City`
- * heading, so the city filter and stop extraction always find it. Anything
- * else in the plan — other cities, an overview above them — is kept.
+ * heading naming that city and no other, so the city filter and stop
+ * extraction always find it. Everything pasted is this city's: words before
+ * its heading go under it, and any other `#` heading in it becomes a `##`
+ * section, so the plan keeps one block per city and loses nothing pasted.
+ * Anything else in the plan — other cities, an overview above them — is kept.
  */
 export function replaceCityBlock(
   planText: string,
@@ -180,14 +200,29 @@ export function replaceCityBlock(
   order: string[],
 ): string {
   const name = city.trim();
-  let block = pasted.trim();
-  const first = block.match(/^#\s+(.+?)\s*#*\s*$/m);
-  const startsWithH1 = !!first && block.indexOf(first[0]) === block.search(/\S/);
-  if (!startsWithH1) block = `# ${name}\n\n${block}`;
-  else if (!first![1].toLowerCase().includes(name.toLowerCase()))
-    block = block.replace(first![0], `# ${name} — ${first![1]}`);
+  const { pre, segments } = splitByH1(pasted.trim());
+  const [first, ...rest] = segments;
+  const demote = (s: PlanSegment) => `#${s.text.trim()}`;
+  let block = `# ${name}\n\n${pre.trim()}`;
+  if (first) {
+    const text = first.text.trim();
+    const nl = text.indexOf('\n');
+    const line = nl < 0 ? text : text.slice(0, nl);
+    const body = nl < 0 ? '' : text.slice(nl + 1);
+    const named = citiesNamed(first.city, order);
+    const own = named.length === 1 && named[0].toLowerCase() === name.toLowerCase();
+    const head = own ? line : named.length ? `# ${name}` : `# ${name} — ${first.city}`;
+    // A heading naming another city stays, as a section of this one.
+    const moved = !own && named.length ? `#${line}` : '';
+    const lead = pre.trim();
+    block =
+      lead || moved
+        ? [head, lead, moved, body.trim()].filter(Boolean).join('\n\n')
+        : `${head}\n${body}`.trim();
+  }
+  block = [block, ...rest.map(demote)].join('\n\n').trim();
 
-  const { pre, segments } = splitByH1(planText);
+  const plan = splitByH1(planText);
   const key = (heading: string) => cityOfHeading(heading, order)?.toLowerCase();
   const target = name.toLowerCase();
   const rank = (heading: string) => {
@@ -196,12 +231,12 @@ export function replaceCityBlock(
     return i < 0 ? Infinity : i;
   };
   const mine = order.findIndex((c) => c.trim().toLowerCase() === target);
-  const out = segments.filter((s) => key(s.city) !== target).map((s) => s.text.trim());
-  const at = segments
+  const out = plan.segments.filter((s) => key(s.city) !== target).map((s) => s.text.trim());
+  const at = plan.segments
     .filter((s) => key(s.city) !== target)
     .findIndex((s) => rank(s.city) > (mine < 0 ? Infinity : mine));
   out.splice(at < 0 ? out.length : at, 0, block);
-  return [pre.trim(), ...out].filter(Boolean).join('\n\n') + '\n';
+  return [plan.pre.trim(), ...out].filter(Boolean).join('\n\n') + '\n';
 }
 
 /** Extract ATX (`#`-style) headings, ignoring anything inside fenced code. */

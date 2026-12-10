@@ -1863,3 +1863,71 @@ test('stale captures and resolved cross-trip references cannot commit', async ({
   expect(result.staleLink).toContain('no longer exists');
   expect(result.count).toEqual([0, 0, 0, 0, 0]);
 });
+
+// Coming back to the app fetches what another device changed meanwhile, at
+// most about once a minute; the open prompt follows the stored trip.
+test('returning to the app pulls another device leg change into an open prompt', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const mac = await device(makeContext, nas);
+  const trip = await mac.evaluate(async () => {
+    const { createTrip, addCity } = (window as any).m;
+    const id = await createTrip('custom');
+    await addCity(id, 'Verona', 'EUR', {
+      tz: 'Europe/Rome',
+      arrival: '2027-03-12T09:35',
+      departure: '2027-03-14T10:00',
+    });
+    await addCity(id, 'Tirana', 'ALL', { tz: 'Europe/Tirane', arrival: '2027-03-14T11:30' });
+    return id;
+  });
+  expect((await sync(mac)).ok).toBe(true);
+  const phone = await device(makeContext, nas);
+  expect((await sync(phone)).ok).toBe(true);
+  await phone.goto(`/#/trip/${trip}/prompt`);
+  const prompt = phone.locator('.pack-preview');
+  await expect(prompt).toContainText('Verona** · arrive Friday 12 March 2027, 9:35am');
+
+  await mac.evaluate(async (trip) => {
+    const { db } = (window as any).m;
+    const verona = (await db.cities.where('tripId').equals(trip).toArray()).find(
+      (c: any) => c.name === 'Verona',
+    );
+    await db.cities.update(verona.id, { arrival: '2027-03-12T11:05' });
+  }, trip);
+  expect((await sync(mac)).ok).toBe(true);
+  await expect(prompt).toContainText('9:35am');
+
+  // device() stubs schedule; put the real one back, counting each call, and
+  // make the phone's last attempt older than the minimum gap.
+  const visible = (state: 'visible' | 'hidden') =>
+    phone.evaluate((state) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      document.dispatchEvent(new Event('visibilitychange'));
+      return (window as any).scheduled.length as number;
+    }, state);
+  await phone.evaluate(() => {
+    const nb = (window as any).m.nasBackup;
+    const real = Object.getPrototypeOf(nb).schedule;
+    (window as any).scheduled = [];
+    nb.schedule = (delay?: number) => {
+      (window as any).scheduled.push(delay);
+      real.call(nb, 0);
+    };
+    nb.lastAttempt = { ...nb.lastAttempt, at: Date.now() - 2 * 60_000 };
+  });
+  expect(await visible('hidden')).toBe(0);
+  await expect(prompt).toContainText('9:35am');
+  expect(await visible('visible')).toBe(1);
+  await expect(prompt).toContainText('Verona** · arrive Friday 12 March 2027, 11:05am');
+  await expect(prompt).not.toContainText('9:35am');
+
+  // Back again within the minute: nothing is scheduled.
+  await expect
+    .poll(() => phone.evaluate(() => (window as any).m.nasBackup.lastAttempt?.at ?? 0))
+    .toBeGreaterThan(Date.now() - 30_000);
+  const before = await phone.evaluate(() => (window as any).scheduled.length as number);
+  expect(await visible('hidden')).toBe(before);
+  expect(await visible('visible')).toBe(before);
+});

@@ -1,10 +1,13 @@
 # Systema: physical iPhone acceptance
 
-About 8–10 minutes on the phone, after a few minutes of setup on the Mac. It
-covers only what a browser on a Mac cannot show: the Files and Photos pickers,
-a PDF in the installed app, pinch zoom, and a real cold start in Airplane Mode.
-NAS sync, backup damage, migration and hostile files are covered by automated
-checks; do not repeat them by hand.
+About 13–15 minutes, after a few minutes of setup on the Mac. It covers only
+what a browser on a Mac cannot show: the Files and Photos pickers, a PDF in the
+installed app, pinch zoom, a real cold start in Airplane Mode, a copy out of
+JupyterLab, folds that survive Google Maps, and the iPhone keyboard. NAS sync,
+backup damage, migration and hostile files are covered by automated checks; do
+not repeat them by hand. Sync stays off throughout, so the foreground sync that
+pulls another device's changes when the app comes back rests on the automated
+fake-NAS check alone.
 
 Everything here is synthetic and disposable. The preview has its own web
 address, so it has its own storage: your installed Systema, its trips and your
@@ -109,6 +112,32 @@ On the iPhone, in Safari:
   you left it. Do the same with the brown **LEFTOVER** picture under **More
   photographs**; expect LEFTOVER, and the same place after closing.
 - Turn Airplane Mode off.
+
+## 4. A copied finder table, a kept fold and a line of your own (5 minutes)
+
+The walkthrough trip is in the future, so **Tickets and documents** is open as
+in step 2; from the trip's first departure it starts folded and needs one tap.
+
+- On the Mac, open today's Finder results `.csv` in JupyterLab and choose the
+  **Tab** delimiter view: each line shows whole, after its row number. Select
+  the header and a few rows and copy. In the preview's Home → **Add a finder
+  search** → **Or paste the table**, paste and tap **Read the table**, then
+  **Add**. Expect one destination per city, with no number in front of any
+  name. Paste the same copy again: expect no new destination, and the message
+  to say the options came in with a fresher fare. Repeat once from the
+  **Comma** view (cells, with row numbers): same result. The preview is
+  disposable, so these destinations go with it.
+- On the iPhone, in **ZZ Verona and Tirana → Stops**, type **Arena** in **Add a
+  stop**, choose **Verona** beside it and tap **+**; then **Pyramid**, with
+  **Tirana**. Tap the **Verona** heading to fold it (its heading shows how many
+  places it holds). Open **Pyramid**, tap **Find in Google Maps**, come back to
+  ZZ Systema and tap **Done**: Verona is still folded. Tap it again to unfold.
+- **Plan → Tickets and documents**: tap the heading to fold it, and again to
+  open it.
+- **Plan → Before you go**: under the derived lines, tap **Add your own**, type
+  a line with the iPhone keyboard (for example _Pick up the parcel_) and tap
+  **Add**. It appears under **Getting ready** with its own tick; tap **Edit**,
+  reword it, **Save**. The count beside **Before you go** has not changed.
 
 ## Clean up
 

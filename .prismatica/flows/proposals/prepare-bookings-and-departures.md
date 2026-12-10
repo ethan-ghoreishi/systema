@@ -1,0 +1,176 @@
+---
+id: prepare-bookings-and-departures
+proposalType: update
+reason: Before you go and Getting ready became one card; personal-list writes
+  now read the stored trip and refuse duplicates; Tickets and documents folds
+  from the trip's start (change
+  20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+proposedBy: agent
+createdAt: 2026-12-10T00:35:22.418Z
+status: works
+presentation:
+  title: Prepare bookings and departures
+  journey: Travel
+  order: 3
+truth:
+  goal: See what remains to arrange, keep reservation and payment facts, and
+    prepare to leave.
+  startsWhen: The traveller opens the Plan tab of an upcoming trip.
+  needs:
+    - A trip with enough details to derive the relevant needs.
+  steps:
+    - actor: Systema
+      action: Derive needs, personal preparation and the next departure from the saved
+        trip, with a ticket for every journey between places (out, each hop,
+        home) and the journey another ticket covers marked as riding on it.
+      shows: "Before you go lists each ticket and ride as planned, booked or paid,
+        says which ticket a covered journey is on, and opens its saved
+        originals, with the traveller's own list (Getting ready) under the
+        derived lines in the same card: Add is always offered, the list opens a
+        week before departure and folds from the trip's start. Tickets and
+        documents is open before the trip and folded from its start. The
+        departure card gives leave-by from the ride’s own time less the time to
+        reach it and the cushion, when it lands and, where the ride home is
+        known, when you are home."
+      changes: Booking needs are derived rather than stored; a payment or document
+        stays with the departure it was for when legs are added or moved; a fold
+        or unfold of the traveller's own is kept for the session.
+      assumes: []
+      evidence:
+        method: inferred
+        at: 2026-12-10T00:00:00.000Z
+    - actor: Traveller
+      action: Open a need and enter the known reservation or actual payment, say which
+        other ticket it is on, or attach a saved ticket or receipt.
+      shows: A reference-only save reads booked; payment appears in Expenses with any
+        pending currency rate stated; a journey on another ticket reads booked
+        once that ticket is.
+      changes: Booking facts and linked payment changes save together; a reference
+        alone creates no payment; a document is linked, not copied.
+      assumes: []
+      evidence:
+        method: manual
+        at: 2026-11-28T02:03:55.733Z
+        commit: 0c678afa4a1c9d16acd813759a434ae0504a1ae7
+    - actor: Traveller
+      action: Mark check-in or preparation items, add, reword or delete personal
+        items, or put irrelevant ones aside.
+      shows: The remaining preparation updates; the derived lines' count and states
+        never change; adding or rewording onto a line already there is refused
+        by name, and a failed save (the trip deleted elsewhere) says so and
+        keeps the typed text.
+      changes: Preparation choices are written to the trip as stored, so quick ticks
+        or an intervening sync never undo each other; Trip.prep keeps its shape;
+        a personal line never writes an expense, quote or booking reference;
+        check-in persists on the departure.
+      assumes: []
+      evidence:
+        method: inferred
+        at: 2026-12-10T00:00:00.000Z
+  endsWith: Remaining arrangements, departure and landing times, and the saved
+    originals reflect the saved evidence.
+  variations: []
+  rules: []
+  involves: []
+mechanics:
+  touchpoints:
+    - src/components/tabs/PlanTab.svelte
+    - src/components/BeforeYouGo.svelte
+    - src/components/BookNeed.svelte
+    - src/components/PersonalPrep.svelte
+    - src/components/NextDeparture.svelte
+    - src/components/TripDocuments.svelte
+    - src/components/AttachmentViewer.svelte
+    - src/lib/needs.ts
+    - src/lib/prep.ts
+    - src/lib/readiness.ts
+    - src/lib/quotes.ts
+    - src/lib/attachments.ts
+    - src/lib/db.ts
+  routes:
+    - "#/trip/:id/plan"
+  components:
+    - src/components/tabs/PlanTab.svelte
+    - src/components/BeforeYouGo.svelte
+    - src/components/BookNeed.svelte
+    - src/components/PersonalPrep.svelte
+    - src/components/NextDeparture.svelte
+  entities:
+    - Trip
+    - City
+    - Stop
+    - Expense
+  tests:
+    - file: tests/e2e/booking-workflow.spec.ts
+      steps:
+        - 1
+        - 2
+    - file: tests/e2e/roundtrip.spec.ts
+      steps: []
+    - file: tests/unit/needs.test.ts
+      steps:
+        - 1
+    - file: tests/unit/readiness.test.ts
+      steps:
+        - 1
+    - file: tests/e2e/opportunities.spec.ts
+      steps:
+        - 3
+    - file: tests/e2e/stops-travel.spec.ts
+      steps:
+        - 1
+---
+
+# Proposed update: Prepare bookings and departures
+
+_Proposed by agent · Works now_
+
+**Reason:** Before you go and Getting ready became one card; personal-list writes now read the stored trip and refuse duplicates; Tickets and documents folds from the trip's start (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+
+## Goal
+
+See what remains to arrange, keep reservation and payment facts, and prepare to leave.
+
+## Starts when
+
+The traveller opens the Plan tab of an upcoming trip.
+
+## Needs first
+
+- A trip with enough details to derive the relevant needs.
+
+## Steps
+
+1. **Systema** Derive needs, personal preparation and the next departure from the saved trip, with a ticket for every journey between places (out, each hop, home) and the journey another ticket covers marked as riding on it.
+   - Shows: Before you go lists each ticket and ride as planned, booked or paid, says which ticket a covered journey is on, and opens its saved originals, with the traveller's own list (Getting ready) under the derived lines in the same card: Add is always offered, the list opens a week before departure and folds from the trip's start. Tickets and documents is open before the trip and folded from its start. The departure card gives leave-by from the ride’s own time less the time to reach it and the cushion, when it lands and, where the ride home is known, when you are home.
+   - Changes: Booking needs are derived rather than stored; a payment or document stays with the departure it was for when legs are added or moved; a fold or unfold of the traveller's own is kept for the session.
+
+2. **Traveller** Open a need and enter the known reservation or actual payment, say which other ticket it is on, or attach a saved ticket or receipt.
+   - Shows: A reference-only save reads booked; payment appears in Expenses with any pending currency rate stated; a journey on another ticket reads booked once that ticket is.
+   - Changes: Booking facts and linked payment changes save together; a reference alone creates no payment; a document is linked, not copied.
+
+3. **Traveller** Mark check-in or preparation items, add, reword or delete personal items, or put irrelevant ones aside.
+   - Shows: The remaining preparation updates; the derived lines' count and states never change; adding or rewording onto a line already there is refused by name, and a failed save (the trip deleted elsewhere) says so and keeps the typed text.
+   - Changes: Preparation choices are written to the trip as stored, so quick ticks or an intervening sync never undo each other; Trip.prep keeps its shape; a personal line never writes an expense, quote or booking reference; check-in persists on the departure.
+
+## Ends with
+
+Remaining arrangements, departure and landing times, and the saved originals reflect the saved evidence.
+
+## Variations
+
+_none_
+
+## Rules
+
+_none stated_
+
+## Involves
+
+_not specified_
+
+**Kept as the current Flow has it (not mentioned by this proposal):** presentation, truth.variations, truth.rules, truth.involves, mechanics.touchpoints, mechanics.routes, mechanics.components, mechanics.entities
+
+**Removes from the current Flow:** nothing
+
+<!-- prismatica:completed-against status=2fc8ad4541cd957b presentation=db4282d93d2bc519 truth.goal=1f1e2449383c5b68 truth.startsWhen=457ddd16f8e0ced7 truth.needs=a145daacceb8cf4c truth.steps=3d27e37d63fa6997 truth.endsWith=6e77e9fa4bbc5a76 truth.variations=4f53cda18c2baa0c truth.rules=4f53cda18c2baa0c truth.involves=4f53cda18c2baa0c mechanics.touchpoints=80a89b73aecc7203 mechanics.routes=caaa01918db83a7e mechanics.components=46c7745af88815de mechanics.entities=4f59960ebad318dd mechanics.tests=12840119d54f231e -->

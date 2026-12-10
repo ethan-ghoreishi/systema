@@ -4,14 +4,15 @@
   import { db, type Trip } from '../../lib/db';
   import { renderPlan } from '../../lib/markdown';
   import { splitPlanByCity } from '../../lib/headings';
+  import { editedScope } from '../../lib/plan-revision';
   import { updateTrip } from '../../lib/trips';
   import { recall, remember } from '../../lib/ui-memory';
   import JournalView from '../JournalView.svelte';
   import NextDeparture from '../NextDeparture.svelte';
   import BeforeYouGo from '../BeforeYouGo.svelte';
   import PlanRevision from '../PlanRevision.svelte';
-  import PersonalPrep from '../PersonalPrep.svelte';
   import TripDocuments from '../TripDocuments.svelte';
+  import { tripUnderway } from '../../lib/prep';
   import { safeLink } from '../../lib/options';
   import { tripDepartures } from '../../lib/readiness';
   import { shortDateSpan, tripEndIso, tripStartIso } from '../../lib/trip-shape';
@@ -151,6 +152,22 @@
     if (await scheduleSave(clearingJournal)) editing = null;
   }
 
+  // Folded from the trip's start, when Next departure already carries the
+  // next ticket; open before it. A fold or unfold of your own wins.
+  const docsKey = $derived(`docs-open:${trip.id}`);
+  let docsChoice = $state<Record<string, boolean>>({});
+  const docsOpen = $derived(
+    docsChoice[docsKey] ??
+      recall<boolean | null>(docsKey, null) ??
+      !tripUnderway(trip, cities, Date.now()),
+  );
+  function docsToggled(e: Event) {
+    const o = (e.currentTarget as HTMLDetailsElement).open;
+    if (o === docsOpen) return;
+    docsChoice[docsKey] = o;
+    remember(docsKey, o);
+  }
+
   function scrollTo(slug: string) {
     document.getElementById(slug)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -158,14 +175,17 @@
 
 {#snippet documents()}
   <section class="card" aria-labelledby="docs-title">
-    <div class="card-head">
-      <h2 class="section-title" id="docs-title">Tickets and documents</h2>
-    </div>
-    <p class="hint">
-      Screenshots and PDFs, saved now and matched to a booking or payment whenever you like.
-      Private: never in the journal, covers or anything you export or share.
-    </p>
-    <TripDocuments {trip} {cities} />
+    <details class="docs-fold" open={docsOpen} ontoggle={docsToggled}>
+      <summary class="card-head prep-summary">
+        <h2 class="section-title" id="docs-title">Tickets and documents</h2>
+        <span class="prep-count" aria-hidden="true">{docsOpen ? 'Hide' : 'Show'}</span>
+      </summary>
+      <p class="hint">
+        Screenshots and PDFs, saved now and matched to a booking or payment whenever you like.
+        Private: never in the journal, covers or anything you export or share.
+      </p>
+      <TripDocuments {trip} {cities} />
+    </details>
   </section>
 {/snippet}
 
@@ -201,7 +221,6 @@
   {#if trip.status !== 'done'}
     <NextDeparture {trip} {cities} />
     <BeforeYouGo {trip} {cities} />
-    <PersonalPrep {trip} {cities} />
     {@render documents()}
   {/if}
 
@@ -350,12 +369,15 @@
 </div>
 
 {#if revising && $stopsQ && $citiesQ}
+  <!-- Edit plan speaks for the cities whose blocks it changed; a paste, for the cities it names. -->
   <PlanRevision
     {trip}
     {cities}
     stops={$stopsQ}
     initialText={draft}
     previousText={original}
+    compose={editing !== 'planText'}
+    scope={editing === 'planText' ? editedScope(original, draft, cities) : null}
     onSaved={() => {
       remember(draftKey, null);
       editing = null;

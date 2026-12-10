@@ -77,7 +77,14 @@ subscription.**
   called the usual allowance) and tick the trips worth
   comparing. The same table pastes from the file, the notebook or a spreadsheet
   without saying which: a notebook's row numbers, which a copy leaves without a
-  heading, are lined up rather than read as a column, and a table that can't be
+  heading, are lined up rather than read as a column; a copy from JupyterLab's
+  Tab view, each line of the file after its row number and a tab, reads exactly
+  as the file does, and a tab left anywhere else in a comma table refuses it. An
+  older copy of that kind filed each row as its own destination ("31 Nantes",
+  "33 Nantes"): Home offers **Tidy destinations** once, and after you confirm,
+  each city becomes one destination in the same country only, keeping every
+  option with its note, each research text and every chosen trip's link; an
+  option is dropped only when it is an exact copy no trip uses. A table that can't be
   lined up is refused — as is one with two headings for one column (`Out date`
   and `Out Date`) or a time no clock shows. A blank return day stays unknown. The search's price map and its older calendar exports
   share their first four columns with the results, so they are refused by name
@@ -176,14 +183,18 @@ subscription.**
   return ticket is one purchase — tick "the same ticket covers the way back" and
   it settles both journeys without pretending they are one.
   Checking in is the one plain tick (the airline's window leaves no trace in the
-  data), and it only appears within 48 hours of the flight.
+  data), and it only appears within 48 hours of the flight. Under the derived
+  lines, in the same card, is your own list (**Getting ready**, below); nothing
+  on it ever settles a line above it, a payment or a booking.
 - **Tickets and documents** — screenshots and PDFs, saved to the trip the moment
   they are picked from Photos or Files and matched later, to as many bookings and
   payments as they serve. One original is stored once; taking it off a booking,
   or deleting the expense it was a receipt for, leaves it with the trip, and only
   deleting it (or the trip) removes it. They open from the trip, the booking, the
   next departure and the reopened expense with no connection. Private: never in
-  the journal, a cover, the trip pack or the shared photos.
+  the journal, a cover, the trip pack or the shared photos. The card is open
+  before the trip and folded from its start, when Next departure carries the
+  next ticket; a fold or unfold of your own is kept until the app is closed.
 - **Getting ready** — the half of a trip no booking covers: food, charging, the
   bag, the flat. Not a list copied from the last trip — ten rules, each shown
   with the fact about _this_ trip that earned it, so a 04:00 dash is fed and
@@ -193,8 +204,13 @@ subscription.**
   section you choose, and it is offered again on your next trip. A line that
   does not apply is put aside and kept, so it returns if the trip changes; a
   line of your own can be reworded or deleted; a step that waits on another says
-  which one, in words. It opens itself a week before you leave, and sits folded
-  away until then.
+  which one, in words. It is the second half of **Before you go**: **Add your
+  own** is always there, the list opens itself a week before you leave and
+  folds away again once the trip is under way, and a fold of your own wins.
+  Each tick and edit is made to the trip as stored, so two quick ticks, or a
+  sync landing between them, never undo each other. A line already on the list
+  is refused by name rather than merged, and a save that fails — the trip
+  deleted on another device, say — says so and keeps what you typed.
 - A trip is described by its **legs** — each city with its arrival and
   departure (as printed on the tickets, in that city's own time zone), where you
   slept (nothing / airport / hotel), an optional hotel/base, how you get in from
@@ -230,13 +246,19 @@ subscription.**
      Claude prompts — for a multi-city trip **one city at a time** (Research
      Bologna, Paste Bologna plan, then Barcelona), each with only that city's
      hours, base and transfers — in a format the app imports automatically.
+     Your answers are kept for next time, except a companions line still in
+     the app's own words ("party of 3"), which follows the trip's party size.
      Two modes: _plan a new route_, or _I already have the plan_. Once a
      journal is saved, the tab grows a Plan | Journal toggle.
   2. **Stops** — an ordered, tickable list of places grouped by city, with
      notes, discovery checklists, photos and, for major sites, a **visit
      anchor** (where to begin, the 10–20 minute version, three things to look
      for, a stretch, what can be skipped), plus off-plan moments in their
-     city. **List | Map | Visited** keeps the planned route separate from actual
+     city. Once you have left a city — its departure has passed and another
+     leg follows — its places start folded under a heading with their count and
+     how many are visited; a city with no departure time never folds, a fold or
+     unfold of your own is kept while you open places and come back, and
+     **Reorder plan** shows every city. **List | Map | Visited** keeps the planned route separate from actual
      visit history. **Go** opens Google Maps directions to the saved pin;
      **Find** searches by name and city when there is no pin. The map numbers
      show planned order, joined by straight sequence lines, with a separate
@@ -252,6 +274,14 @@ subscription.**
      Unvisited places stay with the trip, ready for another visit. One tap
      **extracts stops from the plan**. Use **Paste revised plan** to review the
      new order, match renamed places, and apply the plan and Stops together.
+     A revision speaks only for the cities it names: an answer under one
+     "# Verona" heading (chatter above it included) replaces Verona's plan and
+     Stops and says that every other city stays as it is — their text, places,
+     order, visits and notes are not touched — exactly as the prompt's
+     **Paste Verona plan** does. An answer with no city heading asks which
+     city's plan it replaces, or the whole trip's; **Edit plan** that changes one
+     city's block revises only that city. A city whose places went to **Kept off
+     the route** comes back, visits and all, by pasting its plan again.
      When two of your places could be the same plan entry (a city the trip
      returns to, or a renamed place), the review asks which one it is, or
      whether it is new, before it applies. A city the trip visits twice never
@@ -498,6 +528,9 @@ tests/
   has moved on.
   Clearing a field is an edit like any other — never an empty space for the
   other device's old text to flow back into.
+  Coming back to the app syncs when the last attempt is over a minute old, so a
+  leg changed on the Mac reaches an open research prompt on the iPhone without
+  a tap once that change is on the NAS.
   Two devices pushing at the same moment would otherwise leave the NAS with a
   newest snapshot that is missing one of them: each push says which snapshot
   it was merged from, and the receiver (version 3) refuses one that has been

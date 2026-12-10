@@ -101,13 +101,29 @@ export function itineraryLines(trip: Trip, cities: City[]): string[] {
   return out;
 }
 
+const defaultCompanions = (n: number) => (n === 2 ? 'travelling as a party of 2' : `party of ${n}`);
+
+/**
+ * The answers a prompt uses: the saved ones over the defaults. A companions
+ * line still in the app's own wording was never the traveller's — it follows
+ * the party size as it is now. Anything they typed is used as typed.
+ */
+export function promptPrefsFor(trip: Trip, cities: City[]): PromptPrefs {
+  const defaults = defaultPromptPrefs(trip, cities);
+  if (!trip.promptPrefs) return defaults;
+  const prefs = { ...defaults, ...trip.promptPrefs };
+  const n = /^(?:travelling as a )?party of (\d+)$/.exec(prefs.companions ?? '')?.[1];
+  if (n && defaultCompanions(+n) === prefs.companions) prefs.companions = defaults.companions;
+  return prefs;
+}
+
 export function defaultPromptPrefs(trip: Trip, _cities: City[]): PromptPrefs {
   const alreadyPlanned = trip.status === 'done' || trip.planText.trim() !== '';
   return {
     mode: alreadyPlanned ? 'have-plan' : 'plan',
     pace: 'medium to fast',
     budget: 'medium',
-    companions: trip.partySize === 2 ? 'travelling as a party of 2' : `party of ${trip.partySize}`,
+    companions: defaultCompanions(trip.partySize),
     interests: [...interestOptions.slice(0, 5)],
     museumsMax: 2,
     hotel: '',

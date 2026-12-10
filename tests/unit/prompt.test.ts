@@ -4,6 +4,7 @@ import {
   buildResearchPrompt,
   defaultPromptPrefs,
   humanWall,
+  promptPrefsFor,
 } from '../../src/lib/prompt';
 import type { City, Trip } from '../../src/lib/db';
 
@@ -50,6 +51,27 @@ describe('defaultPromptPrefs', () => {
     expect(defaultPromptPrefs(trip({ status: 'done' }), cities).mode).toBe('have-plan');
     expect(defaultPromptPrefs(trip({ planText: '# Plan' }), cities).mode).toBe('have-plan');
   });
+});
+
+it('describes the party from the current party size, not one saved with the answers', () => {
+  const saved = { ...defaultPromptPrefs(trip(), cities), pace: 'slow', museumsMax: 4 };
+  expect(saved.companions).toBe('travelling as a party of 2');
+  const now3 = trip({ partySize: 3, promptPrefs: saved });
+  expect(promptPrefsFor(now3, cities)).toEqual({ ...saved, companions: 'party of 3' });
+  expect(buildResearchPrompt(promptPrefsFor(now3, cities), now3, cities)).toContain(
+    'Companion context: party of 3',
+  );
+  // From 3 back to 2, the default follows as well.
+  const back = trip({ partySize: 2, promptPrefs: { ...saved, companions: 'party of 3' } });
+  expect(promptPrefsFor(back, cities).companions).toBe('travelling as a party of 2');
+  // Typed by the traveller: used as saved, as is every other answer.
+  for (const typed of ['with my sister, both slow walkers', 'party of 3 adults', 'Party of 2'])
+    expect(
+      promptPrefsFor(trip({ partySize: 3, promptPrefs: { ...saved, companions: typed } }), cities),
+    ).toEqual({ ...saved, companions: typed });
+  expect(promptPrefsFor(trip({ partySize: 3 }), cities)).toEqual(
+    defaultPromptPrefs(trip({ partySize: 3 }), cities),
+  );
 });
 
 describe('buildResearchPrompt — plan mode', () => {

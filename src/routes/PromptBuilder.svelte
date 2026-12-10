@@ -8,7 +8,7 @@
   import {
     buildCityPrompt,
     buildResearchPrompt,
-    defaultPromptPrefs,
+    promptPrefsFor,
     paceOptions,
     budgetOptions,
     interestOptions,
@@ -33,9 +33,7 @@
   let loadedFor = $state<string | null>(null);
   $effect(() => {
     if (trip && loadedFor !== trip.id) {
-      prefs = trip.promptPrefs
-        ? { ...defaultPromptPrefs(trip, cities), ...trip.promptPrefs }
-        : defaultPromptPrefs(trip, cities);
+      prefs = promptPrefsFor(trip, cities);
       loadedFor = trip.id;
     }
   });
@@ -57,6 +55,8 @@
 
   let status = $state('');
   let revisionText = $state<string | null>(null);
+  // A city's answer speaks for that city alone, whatever headings it carries.
+  let revisionScope = $state<string[] | null>(null);
   let pasting = $state<{ cityId: string | null } | null>(null);
 
   function remember() {
@@ -80,6 +80,7 @@
     if (!trip) return;
     const city = cities.find((c) => c.id === cityId);
     const planText = city ? replaceCityBlock(trip.planText, city.name, text, names) : text;
+    revisionScope = city ? [city.name] : null;
     revisionText = planText;
   }
 
@@ -327,6 +328,7 @@
     {cities}
     stops={$stopsQ}
     initialText={revisionText}
+    scope={revisionScope}
     onSaved={() => (status = 'Plan and Stops updated. Personal information and history kept.')}
     onClose={() => (revisionText = null)}
   />

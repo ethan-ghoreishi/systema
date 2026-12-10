@@ -614,3 +614,545 @@ test('a place put back on the route stays there when the plan is applied again',
     ['Castle', false],
   ]);
 });
+
+// ---- Revision scope (issue #33) ----
+// Proof route: ac-1, ac-2 and ac-3 of the "Revise one city safely" change are
+// the three tests below, each run in Chromium, mobile Chromium and WebKit by
+// the configured `npx playwright test`. They drive savePlanRevision and the
+// Plan tab against synthetic trips in fresh contexts; nothing here reaches an
+// installed app or a NAS. What they cannot show — the iPhone keyboard and real
+// clipboard — stays with the owner's walkthrough (docs/iphone-mac-acceptance.md).
+
+test('a scoped revision changes only the cities it names', async ({ page }) => {
+  await page.goto('/');
+  const out = await page.evaluate(async () => {
+    const load = (p: string) => import(/* @vite-ignore */ p);
+    const { db } = await load('/src/lib/db.ts');
+    const { createTrip, addCity } = await load('/src/lib/trips.ts');
+    const st = await load('/src/lib/stops.ts');
+    const rev = await load('/src/lib/plan-revision.ts');
+    const { replaceCityBlock, cityBlock } = await load('/src/lib/headings.ts');
+    const { addMoment } = await load('/src/lib/moments.ts');
+    const stopsOf = (trip: string) => db.stops.where('tripId').equals(trip).sortBy('order');
+    const legsOf = (trip: string) => db.cities.where('tripId').equals(trip).sortBy('order');
+    const key = (s?: string) => (s ?? '').trim().toLowerCase();
+    // Review, then Apply, for the cities `scope` names: the candidates are
+    // picked here, independently of the code under test.
+    async function revise(trip: string, text: string, scope: string[]) {
+      const cities = await legsOf(trip);
+      const stops = await stopsOf(trip);
+      const candidates = st
+        .extractStopsFromPlan(
+          text,
+          cities.map((c: any) => c.name),
+        )
+        .filter((c: any) => scope.some((n) => key(n) === key(c.city)));
+      const matches = rev.reviewMatches(candidates, stops, cities, scope);
+      const tripRow = await db.trips.get(trip);
+      await rev.savePlanRevision(
+        tripRow,
+        text,
+        candidates,
+        matches,
+        stops,
+        cities,
+        undefined,
+        scope,
+      );
+      return { matches, before: stops, after: await stopsOf(trip) };
+    }
+    async function seed(planText: string, names: string[]) {
+      const trip = await createTrip('custom');
+      for (const n of names) await addCity(trip, n, 'EUR');
+      await db.trips.update(trip, { planText });
+      await st.importStopsFromPlan(trip, planText, [], await legsOf(trip));
+      return trip;
+    }
+    const find = async (trip: string, name: string, cityId?: string | null) =>
+      (await stopsOf(trip)).find(
+        (s: any) => s.name === name && (cityId === undefined || s.cityId === cityId),
+      );
+
+    // Three cities. Barcelona and Porto are as the traveller left them.
+    const plan3 =
+      '# Bologna\n## Route\n### Archiginnasio\nAnatomy theatre\n### Neptune\nFountain\n' +
+      '# Barcelona\n## Route\n### Sagrada\nBasilica\n- [ ] Find the side door\n### Park\nGaudí\n### Born\nQuarter\n### Picasso\nMuseum\n### Montjuïc\nHill\n' +
+      '# Porto\n## Route\n### Ribeira\nRiver\n### Livraria\nBooks';
+    const trip = await seed(plan3, ['Bologna', 'Barcelona', 'Porto']);
+    const [, bc, po] = (await legsOf(trip)).map((c: any) => c.id);
+    const sagrada = await find(trip, 'Sagrada');
+    await st.toggleChecklistItem(sagrada, sagrada.checklist[0].id);
+    await st.updateStop(sagrada.id, { notes: 'Side door opens at nine' });
+    const park = await find(trip, 'Park');
+    await st.updateStop(park.id, { visited: true, visitedAt: 1_000 });
+    const moment = await addMoment({
+      tripId: trip,
+      cityId: bc,
+      stopId: park.id,
+      title: 'Tiles',
+      at: 1_000,
+    });
+    await db.stops.update((await find(trip, 'Picasso')).id, { offPlan: true, order: 90 });
+    const montjuic = (await find(trip, 'Montjuïc')).id;
+    await db.stops.update(montjuic, { offPlan: true, order: 91 });
+    await st.returnToRoute(montjuic);
+    await st.addStop(trip, 'Dinner', bc);
+    const route = (await stopsOf(trip)).filter((s: any) => !s.offPlan);
+    const at = (name: string) => route.find((s: any) => s.name === name);
+    await st.reorderStops(
+      [
+        'Archiginnasio',
+        'Neptune',
+        'Born',
+        'Dinner',
+        'Sagrada',
+        'Park',
+        'Montjuïc',
+        'Livraria',
+        'Ribeira',
+      ].map(at),
+    );
+    const names3 = ['Bologna', 'Barcelona', 'Porto'];
+    // The prompt screen's city action for Bologna.
+    const one = await revise(
+      trip,
+      replaceCityBlock(
+        (await db.trips.get(trip)).planText,
+        'Bologna',
+        '# Bologna\n## Route\n### Neptune\nFountain, revised\n### Santo Stefano\nSeven churches',
+        names3,
+      ),
+      ['Bologna'],
+    );
+    // A Plan-tab paste naming two of the three cities.
+    const paste =
+      'Both revised, as asked.\n# Bologna\n## Route\n### Neptune\nFountain\n### Santo Stefano\nChurches\n' +
+      '# Porto\n## Route\n### Ribeira\nRiver\n### Livraria\nBooks\n### Serralves\nGardens';
+    const scope2 = rev.pastedScope(paste, await legsOf(trip));
+    const two = await revise(
+      trip,
+      rev.composePlan((await db.trips.get(trip)).planText, paste, scope2, await legsOf(trip)),
+      scope2,
+    );
+    const momentAfter = (await db.moments.get(moment)).stopId;
+
+    // Vienna, Salzburg, Vienna: Vienna places on both legs, and one with no
+    // leg, as a new place on a city the trip returns to starts.
+    const vsvPlan =
+      '# Vienna\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket\n' +
+      '# Salzburg\n## Route\n### Fortress\nAbove the river\n' +
+      '# Vienna\n## Route\n### Prater\nWheel\n### Hofburg\nPalace';
+    const vsv = await seed(vsvPlan, ['Vienna', 'Salzburg', 'Vienna']);
+    const [v1, sb, v2] = (await legsOf(vsv)).map((c: any) => c.id);
+    for (const name of ['Belvedere', 'Naschmarkt'])
+      await st.updateStop((await find(vsv, name)).id, { cityId: v1 });
+    await st.updateStop((await find(vsv, 'Prater')).id, { cityId: v2 });
+    await st.addStop(vsv, 'Café Central', v2);
+    const viennaHofburg = (await find(vsv, 'Hofburg', null)).id;
+    const namesVsv = ['Vienna', 'Salzburg'];
+    const salzburg = await revise(
+      vsv,
+      replaceCityBlock(
+        (await db.trips.get(vsv)).planText,
+        'Salzburg',
+        '# Salzburg\n## Route\n### Fortress\nFunicular\n### Hofburg\nNot the Vienna one',
+        namesVsv,
+      ),
+      ['Salzburg'],
+    );
+    const vienna = await revise(
+      vsv,
+      replaceCityBlock(
+        (await db.trips.get(vsv)).planText,
+        'Vienna',
+        '# Vienna\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket\n### Prater\nWheel\n### Stephansdom\nCathedral',
+        namesVsv,
+      ),
+      ['Vienna'],
+    );
+
+    // Where the scope comes from.
+    const vt = await seed(
+      '# Verona\n## Route\n### Arena\nRoman arena\n# Tirana\n## Route\n### Pyramid\nConcrete',
+      ['Verona', 'Tirana'],
+    );
+    const vtLegs = await legsOf(vt);
+    const vtPlan = (await db.trips.get(vt)).planText;
+    const mislabelled = replaceCityBlock(
+      vtPlan,
+      'Verona',
+      '# Tirana: by mistake\n## Route\n### Arena\nRoman arena\n### Castelvecchio\nBridge',
+      ['Verona', 'Tirana'],
+    );
+    return {
+      bc,
+      po,
+      one,
+      two,
+      scope2,
+      momentAfter,
+      park: park.id,
+      v1,
+      sb,
+      v2,
+      viennaHofburg,
+      salzburg,
+      vienna,
+      scopes: {
+        none: rev.pastedScope('# Verona\n## Route\n### Arena\n# Overview\nAll of it', vtLegs),
+        two: rev.pastedScope('# Verona and Tirana\n## Route\n### Arena', vtLegs),
+        unlabelled: rev.pastedScope('## Route\n### Arena', vtLegs),
+        chatter: rev.pastedScope('Here you go!\n# Verona\n## Route\n### Arena', vtLegs),
+        edited: rev.editedScope(
+          vtPlan,
+          vtPlan.replace('Roman arena', 'Roman arena, at dusk'),
+          vtLegs,
+        ),
+      },
+      mislabelled: {
+        headings: mislabelled.split('\n').filter((l: string) => /^#\s/.test(l)),
+        tirana: cityBlock(mislabelled, 'Tirana', ['Verona', 'Tirana'])?.trim(),
+        tiranaBefore: cityBlock(vtPlan, 'Tirana', ['Verona', 'Tirana'])?.trim(),
+        cities: st
+          .extractStopsFromPlan(mislabelled, ['Verona', 'Tirana'])
+          .map((c: any) => [c.name, c.city]),
+        kept: mislabelled.includes('Tirana: by mistake'),
+      },
+    };
+  });
+
+  // Every Stop outside the scope keeps every field but its order number, its
+  // on- or off-route state, and its place relative to the others outside.
+  // A row is written only when its order number moved, and a write stamps
+  // updatedAt for sync; a row whose number stayed is not written at all.
+  const body = ({ order: _order, updatedAt: _updatedAt, ...s }: any) => s;
+  const unwritten = (run: any, outOfScope: (s: any) => boolean) =>
+    run.after.filter(
+      (s: any) =>
+        outOfScope(s) &&
+        run.before.some(
+          (b: any) => b.id === s.id && b.order === s.order && b.updatedAt !== s.updatedAt,
+        ),
+    );
+  const outside = (rows: any[], legs: string[]) =>
+    rows.filter((s) => legs.includes(s.cityId)).map(body);
+  const onLegs = (legs: string[]) => (s: any) => legs.includes(s.cityId);
+  const viennaPlace = (s: any) =>
+    s.cityId === out.v1 || s.cityId === out.v2 || s.id === out.viennaHofburg;
+  expect(unwritten(out.one, onLegs([out.bc, out.po]))).toEqual([]);
+  expect(unwritten(out.two, onLegs([out.bc]))).toEqual([]);
+  expect(unwritten(out.salzburg, viennaPlace)).toEqual([]);
+  expect(unwritten(out.vienna, onLegs([out.sb]))).toEqual([]);
+  expect(outside(out.one.after, [out.bc, out.po])).toEqual(
+    outside(out.one.before, [out.bc, out.po]),
+  );
+  // The other city's hand order, which the city action used to reset.
+  expect(out.one.after.filter((s: any) => s.cityId === out.bc).map((s: any) => s.name)).toEqual([
+    'Born',
+    'Dinner',
+    'Sagrada',
+    'Park',
+    'Montjuïc',
+    'Picasso',
+  ]);
+  expect(out.scope2).toEqual(['Bologna', 'Porto']);
+  expect(outside(out.two.after, [out.bc])).toEqual(outside(out.two.before, [out.bc]));
+  expect(out.two.after.filter((s: any) => s.cityId === out.bc).map((s: any) => s.name)).toEqual([
+    'Born',
+    'Dinner',
+    'Sagrada',
+    'Park',
+    'Montjuïc',
+    'Picasso',
+  ]);
+  expect(out.momentAfter).toBe(out.park);
+
+  // Revising Salzburg leaves Vienna alone and never takes a Vienna place.
+  expect(out.salzburg.after.filter(viennaPlace).map(body)).toEqual(
+    out.salzburg.before.filter(viennaPlace).map(body),
+  );
+  const viennaIds = out.salzburg.before.filter(viennaPlace).map((s: any) => s.id);
+  expect(out.salzburg.matches.filter((id: string) => viennaIds.includes(id))).toEqual([]);
+  // Revising Vienna keeps each leg's places where that leg is, and retires the
+  // stale Vienna place that had no leg.
+  expect(out.vienna.after.map((s: any) => [s.name, s.cityId, !!s.offPlan])).toEqual([
+    ['Belvedere', out.v1, false],
+    ['Naschmarkt', out.v1, false],
+    ['Stephansdom', null, false],
+    ['Fortress', out.sb, false],
+    ['Hofburg', out.sb, false],
+    ['Prater', out.v2, false],
+    ['Café Central', out.v2, false],
+    ['Hofburg', null, true],
+  ]);
+  expect(out.vienna.after.find((s: any) => s.id === out.viennaHofburg).offPlan).toBe(true);
+
+  // A heading that names no trip city, or two, decides nothing on its own.
+  expect(out.scopes).toEqual({
+    none: null,
+    two: null,
+    unlabelled: null,
+    chatter: ['Verona'],
+    edited: ['Verona'],
+  });
+  // An answer headed with the other city, pasted through Verona's action, is
+  // still Verona's: one heading per city, Tirana untouched, nothing lost.
+  expect(out.mislabelled.headings).toEqual(['# Verona', '# Tirana']);
+  expect(out.mislabelled.tirana).toBe(out.mislabelled.tiranaBefore);
+  expect(out.mislabelled.cities).toEqual([
+    ['Arena', 'Verona'],
+    ['Castelvecchio', 'Verona'],
+    ['Pyramid', 'Tirana'],
+  ]);
+  expect(out.mislabelled.kept).toBe(true);
+});
+
+/** Verona then Tirana; Tirana hand-ordered, with a visit, a booking reference, a note and a Moment. */
+async function seedVeronaTirana(page: import('@playwright/test').Page) {
+  return page.evaluate(async () => {
+    const load = (p: string) => import(/* @vite-ignore */ p);
+    const { db } = await load('/src/lib/db.ts');
+    const { createTrip, addCity } = await load('/src/lib/trips.ts');
+    const st = await load('/src/lib/stops.ts');
+    const { addMoment } = await load('/src/lib/moments.ts');
+    const planText =
+      '# Verona\n## Route\n### Arena\nRoman arena\n### Castelvecchio\nBridge\n' +
+      "# Tirana\n## Route\n### Pyramid\nConcrete\n### Bunk'Art\nBunker\n### Skanderbeg Square\nCentre";
+    const trip = await createTrip('custom');
+    await addCity(trip, 'Verona', 'EUR');
+    const tirana = await addCity(trip, 'Tirana', 'ALL');
+    await db.trips.update(trip, { planText });
+    const legs = await db.cities.where('tripId').equals(trip).sortBy('order');
+    await st.importStopsFromPlan(trip, planText, [], legs);
+    const rows = await db.stops.where('tripId').equals(trip).sortBy('order');
+    const at = (n: string) => rows.find((s: any) => s.name === n);
+    await st.updateStop(at('Pyramid').id, {
+      visited: true,
+      visitedAt: 2_000,
+      bookingRef: 'TIR-7',
+      booked: true,
+    });
+    await st.updateStop(at("Bunk'Art").id, { notes: 'Ask about the second bunker' });
+    const moment = await addMoment({
+      tripId: trip,
+      cityId: tirana,
+      stopId: at('Pyramid').id,
+      title: 'Steps at sunset',
+      at: 2_000,
+    });
+    await st.reorderStops(
+      ['Arena', 'Castelvecchio', 'Skanderbeg Square', 'Pyramid', "Bunk'Art"].map(at),
+    );
+    return { trip, tirana, moment, pyramid: at('Pyramid').id, planText };
+  });
+}
+
+/** A trip's plan text, and its Stops in order with everything but ids and stamps. */
+const tripState = (page: import('@playwright/test').Page, trip: string) =>
+  page.evaluate(async (trip) => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    const legs = await db.cities.where('tripId').equals(trip).toArray();
+    const stops = await db.stops.where('tripId').equals(trip).sortBy('order');
+    return {
+      planText: (await db.trips.get(trip)).planText as string,
+      stops: stops.map((s: any) => ({
+        name: s.name,
+        city: legs.find((c: any) => c.id === s.cityId)?.name ?? null,
+        offPlan: !!s.offPlan,
+        notes: s.notes,
+        visited: s.visited,
+        bookingRef: s.bookingRef,
+        checklist: s.checklist.map((i: any) => [i.text, i.done]),
+      })),
+      raw: stops,
+    };
+  }, trip);
+
+test('a one-city paste on the Plan tab revises only that city and matches the city action', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const viaPlan = await seedVeronaTirana(page);
+  const viaPrompt = await seedVeronaTirana(page);
+  const before = await tripState(page, viaPlan.trip);
+  const paste =
+    'Here is the revised Verona plan.\n# Verona\n## Route\n### Castelvecchio\nBridge at dusk\n### Arena\nRoman arena\n### San Zeno\nBasilica';
+
+  // Plan tab > Paste revised plan, with only Verona's answer.
+  await page.goto(`/#/trip/${viaPlan.trip}/plan`);
+  await page.getByRole('button', { name: 'Paste revised plan' }).click();
+  const sheet = page.locator('dialog[open]');
+  await sheet.getByLabel('Plan text', { exact: true }).fill(paste);
+  await sheet.getByRole('button', { name: 'Review Stops', exact: true }).click();
+  await expect(sheet.locator('.revision-scope')).toHaveText(
+    "Replaces Verona's plan; Tirana stays as it is.",
+  );
+  await sheet.getByRole('button', { name: 'Apply plan' }).click();
+  await expect(sheet).toHaveCount(0);
+  const after = await tripState(page, viaPlan.trip);
+
+  const block = (plan: string, city: string) =>
+    page.evaluate(
+      async ([plan, city]) => {
+        const { cityBlock } = await import(/* @vite-ignore */ '/src/lib/headings.ts');
+        return cityBlock(plan, city, ['Verona', 'Tirana'])?.trim();
+      },
+      [plan, city] as const,
+    );
+  expect(await block(after.planText, 'Tirana')).toBe(await block(before.planText, 'Tirana'));
+  const tirana = (s: { city: string | null }) => s.city === 'Tirana';
+  expect(after.stops.filter(tirana)).toEqual(before.stops.filter(tirana));
+  expect(after.stops.filter(tirana).map((s) => s.name)).toEqual([
+    'Skanderbeg Square',
+    'Pyramid',
+    "Bunk'Art",
+  ]);
+  const headings = after.planText.split('\n').filter((l) => /^#\s/.test(l));
+  expect(headings).toEqual(['# Verona', '# Tirana']);
+  expect(after.planText).toContain('Here is the revised Verona plan.');
+  expect(after.stops.filter((s) => s.city === 'Verona').map((s) => [s.name, s.offPlan])).toEqual([
+    ['Castelvecchio', false],
+    ['Arena', false],
+    ['San Zeno', false],
+  ]);
+  const moment = await page.evaluate(async (id) => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    return (await db.moments.get(id)).stopId;
+  }, viaPlan.moment);
+  expect(moment).toBe(viaPlan.pyramid);
+
+  // The same answer through the prompt screen's city action stores the same.
+  await page.goto(`/#/trip/${viaPrompt.trip}/prompt`);
+  await page.getByRole('button', { name: 'Paste Verona plan' }).click();
+  await page.locator('dialog[open]').getByLabel('Plan text').fill(paste);
+  await page.locator('dialog[open]').getByRole('button', { name: 'Review Stops' }).click();
+  await expect(sheet.locator('.revision-scope')).toHaveText(
+    "Replaces Verona's plan; Tirana stays as it is.",
+  );
+  await sheet.getByRole('button', { name: 'Apply plan' }).click();
+  await expect(sheet).toHaveCount(0);
+  const prompted = await tripState(page, viaPrompt.trip);
+  expect(prompted.planText).toBe(after.planText);
+  expect(prompted.stops).toEqual(after.stops);
+
+  // An answer with no city heading waits for a choice; the whole trip is today's revision.
+  const unlabelled = await seedVeronaTirana(page);
+  const today = await seedVeronaTirana(page);
+  const bare = '## Route\n### Arena\nRoman arena\n### San Zeno\nBasilica';
+  await page.goto(`/#/trip/${unlabelled.trip}/plan`);
+  await page.getByRole('button', { name: 'Paste revised plan' }).click();
+  await sheet.getByLabel('Plan text', { exact: true }).fill(bare);
+  const reviewButton = sheet.getByRole('button', { name: 'Review Stops', exact: true });
+  await expect(reviewButton).toBeDisabled();
+  await sheet.getByLabel('Which plan does this answer replace?').selectOption({
+    label: "The whole trip's plan",
+  });
+  await reviewButton.click();
+  await expect(sheet.getByRole('status')).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Apply plan' }).click();
+  await expect(sheet).toHaveCount(0);
+  await page.evaluate(
+    async ([trip, bare]) => {
+      const load = (p: string) => import(/* @vite-ignore */ p);
+      const { db } = await load('/src/lib/db.ts');
+      const st = await load('/src/lib/stops.ts');
+      const rev = await load('/src/lib/plan-revision.ts');
+      const cities = await db.cities.where('tripId').equals(trip).sortBy('order');
+      const stops = await db.stops.where('tripId').equals(trip).sortBy('order');
+      const candidates = st.extractStopsFromPlan(
+        bare,
+        cities.map((c: any) => c.name),
+      );
+      const matches = rev.reviewMatches(candidates, stops, cities);
+      await rev.savePlanRevision(
+        await db.trips.get(trip),
+        bare,
+        candidates,
+        matches,
+        stops,
+        cities,
+      );
+    },
+    [today.trip, bare] as const,
+  );
+  const whole = await tripState(page, unlabelled.trip);
+  const expected = await tripState(page, today.trip);
+  expect(whole.planText).toBe(bare);
+  expect(whole.stops).toEqual(expected.stops);
+});
+
+test('re-pasting a lost city brings its kept-off-route places back with their visits', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const ids = await seedVeronaTirana(page);
+  // The affected state: a Verona-only paste applied as the whole plan, before
+  // revisions had a scope — Tirana's text gone, its places kept off the route.
+  await page.evaluate(async (trip) => {
+    const load = (p: string) => import(/* @vite-ignore */ p);
+    const { db } = await load('/src/lib/db.ts');
+    const st = await load('/src/lib/stops.ts');
+    const rev = await load('/src/lib/plan-revision.ts');
+    const text = '# Verona\n## Route\n### Arena\nRoman arena\n### Castelvecchio\nBridge';
+    const cities = await db.cities.where('tripId').equals(trip).sortBy('order');
+    const stops = await db.stops.where('tripId').equals(trip).sortBy('order');
+    const candidates = st.extractStopsFromPlan(
+      text,
+      cities.map((c: any) => c.name),
+    );
+    await rev.savePlanRevision(
+      await db.trips.get(trip),
+      text,
+      candidates,
+      rev.reviewMatches(candidates, stops, cities),
+      stops,
+      cities,
+    );
+  }, ids.trip);
+  const lost = await tripState(page, ids.trip);
+  expect(lost.planText).not.toContain('# Tirana');
+  expect(lost.raw.filter((s: any) => s.cityId === ids.tirana).every((s: any) => s.offPlan)).toBe(
+    true,
+  );
+
+  await page.goto(`/#/trip/${ids.trip}/plan`);
+  await page.getByRole('button', { name: 'Paste revised plan' }).click();
+  const sheet = page.locator('dialog[open]');
+  await sheet
+    .getByLabel('Plan text', { exact: true })
+    .fill(
+      "# Tirana\n## Route\n### Skanderbeg Square\nCentre\n### Pyramid\nConcrete\n### Bunk'Art\nBunker",
+    );
+  await sheet.getByRole('button', { name: 'Review Stops', exact: true }).click();
+  await expect(sheet.locator('.revision-scope')).toHaveText(
+    "Replaces Tirana's plan; Verona stays as it is.",
+  );
+  await expect(sheet.getByText('Keeps your record · Tirana · visited')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Apply plan' }).click();
+  await expect(sheet).toHaveCount(0);
+  const back = await tripState(page, ids.trip);
+  const was = (id: string) => lost.raw.find((s: any) => s.id === id);
+  const tiranaNow = back.raw.filter((s: any) => s.cityId === ids.tirana);
+  // The same records, on the route, with their visit, note and booking.
+  expect(tiranaNow.map((s: any) => [s.id, s.name, !!s.offPlan])).toEqual(
+    ['Skanderbeg Square', 'Pyramid', "Bunk'Art"].map((n) => {
+      const s = lost.raw.find((r: any) => r.name === n);
+      return [s.id, n, false];
+    }),
+  );
+  const kept = (s: any) => [s.visited, s.visitedAt, s.notes, s.bookingRef];
+  expect(tiranaNow.map(kept)).toEqual(tiranaNow.map((s: any) => kept(was(s.id))));
+  expect(tiranaNow.find((s: any) => s.id === ids.pyramid)).toMatchObject({
+    visited: true,
+    bookingRef: 'TIR-7',
+  });
+  expect(back.raw).toHaveLength(lost.raw.length);
+  expect(new Set(back.raw.map((s: any) => s.name)).size).toBe(back.raw.length);
+  expect(
+    await page.evaluate(async (id) => {
+      const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+      return (await db.moments.get(id)).stopId;
+    }, ids.moment),
+  ).toBe(ids.pyramid);
+  expect(back.planText).toContain('# Tirana');
+});

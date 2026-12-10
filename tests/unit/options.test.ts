@@ -931,6 +931,46 @@ it('reads equivalent Finder file and clipboard rows without shifting columns', (
   expect(parseFinderCsv(edit(16, '0')).rows[0].option.outFarePP).toBe(0);
 });
 
+// JupyterLab's CSV viewer, where the owner opens a search's results, copies
+// two ways. Its Tab view shows each line of the file whole, so a copy is
+// "<row number>TAB<comma row>" under a TAB-led header; its Comma view shows
+// cells, so a copy is TAB-separated cells with row numbers.
+it('reads a finder copy with a row number and tab before each comma line', () => {
+  const file = readFileSync('tests/fixtures/reliability/finder-results.csv', 'utf8');
+  const copy = readFileSync('tests/fixtures/reliability/finder-copy.txt', 'utf8');
+  // The saved file's first two rows: the third has a line break in a cell.
+  const [header, first, second, third, fourth] = file.split('\n');
+  const saved = [header, first, second].join('\n');
+  expect(copy).toBe(`\t${header}\n1\t${first}\n2\t${second}\n`);
+  const fields = (text: string) =>
+    parseFinderCsv(text).rows.map(({ option: { id: _id, ...option }, ...row }) => ({
+      ...row,
+      option,
+    }));
+  expect(parseFinderCsv(copy).rows.map((r) => r.city)).toEqual(['Testhaven', 'Examplia']);
+  expect(fields(copy)).toEqual(fields(saved));
+  const cells = (line: string) =>
+    [...line.matchAll(/(?:^|,)("(?:[^"]|"")*"|[^,]*)/g)].map((m) =>
+      m[1].replace(/^"([\s\S]*)"$/, '$1').replace(/""/g, '"'),
+    );
+  const commaView = [
+    ['', ...cells(header)],
+    ['1', ...cells(first)],
+    ['2', ...cells(second)],
+  ]
+    .map((r) => r.join('\t'))
+    .join('\n');
+  expect(fields(commaView)).toEqual(fields(saved));
+
+  // A TAB left inside a comma-split cell anywhere else is refused, never stored.
+  const refuse = (text: string) =>
+    expect(() => parseFinderCsv(text)).toThrow(/Pick the \.csv file the search saved/);
+  refuse(copy.replace('Testhaven,Portugal', 'Testhaven\tTown,Portugal'));
+  refuse(copy.replace(',OK,', ',O\tK,'));
+  refuse(`${copy}3\t${third}\n4\t${fourth}\n`);
+  refuse(`${header}\nTesthaven,Portugal\t1,${first.split(',').slice(2).join(',')}`);
+});
+
 // ---- A fare is a quote; an estimate is arithmetic on top of one ----
 
 it('ranks complete quoted fares independently of accommodation and transfers', () => {

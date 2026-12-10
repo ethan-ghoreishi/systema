@@ -15,6 +15,8 @@
   import AttachmentViewer from './AttachmentViewer.svelte';
   import BookNeed from './BookNeed.svelte';
   import Icon from './Icon.svelte';
+  import PersonalPrep from './PersonalPrep.svelte';
+  import { prepItems } from '../lib/prep';
 
   /**
    * What is still unresolved before this trip — worked out, not ticked.
@@ -24,6 +26,9 @@
    * the city, a payment in the ledger. So the list shrinks as the trip comes
    * together and empties itself at the end, instead of being the twenty-five
    * identical items that get copied from the last trip.
+   *
+   * Under them, in the same card, the traveller's own list (PersonalPrep): the
+   * card shows while either half has something to say.
    */
   let { trip, cities }: { trip: Trip; cities: City[] } = $props();
 
@@ -83,13 +88,13 @@
   {/each}
 {/snippet}
 
-{#if trip.status !== 'done' && !over}
+{#if trip.status !== 'done' && (!over || prepItems(trip, cities).length)}
   <section class="card before" aria-labelledby="before-title">
     <div class="card-head">
       <span class="section-title" id="before-title">Before you go</span>
-      <span class="before-count"
-        >{todo.length ? `${todo.length} to sort out` : 'Nothing outstanding'}</span
-      >
+      {#if !over}<span class="before-count"
+          >{todo.length ? `${todo.length} to sort out` : 'Nothing outstanding'}</span
+        >{/if}
     </div>
 
     {#if status}<p class="hint hint--ok" role="status">{status}</p>{/if}
@@ -167,12 +172,14 @@
       </details>
     {/if}
 
-    {#if !todo.length && needs.length}
+    {#if !over && !todo.length && needs.length}
       <p class="hint">
         Everything this trip needs is in place. Nothing here is a reminder to tick — each line
         watches the trip's own details.
       </p>
     {/if}
+
+    <PersonalPrep {trip} {cities} />
   </section>
 {/if}
 

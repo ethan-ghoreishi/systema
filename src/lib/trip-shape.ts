@@ -577,3 +577,12 @@ export function shortDateSpan(trip: Trip, cities: City[]): string {
   const [bd, bm] = b.split(' ');
   return am === bm ? `${ad}–${bd} ${bm}` : `${a} – ${b}`;
 }
+
+/**
+ * A leg left behind: its own departure has passed and a later leg follows.
+ * An untimed leg is never taken to be over.
+ */
+export function legLeft(leg: City, cities: City[], now = Date.now()): boolean {
+  const at = timedInstant(leg.departure, leg.tz);
+  return at != null && at <= now && cities.some((c) => c.order > leg.order);
+}
