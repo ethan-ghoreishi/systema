@@ -252,9 +252,16 @@ export function replaceCityBlock(
   };
   const mine = order.findIndex((c) => c.trim().toLowerCase() === target);
   const out = plan.segments.filter((s) => key(s.city) !== target).map((s) => s.text.trim());
-  const at = plan.segments
-    .filter((s) => key(s.city) !== target)
-    .findIndex((s) => rank(s.city) > (mine < 0 ? Infinity : mine));
+  // Where the city has a block, its answer takes the first one's place, so a
+  // trip returning to a city keeps its order; a city new to the plan goes in
+  // itinerary order.
+  const was = plan.segments.findIndex((s) => key(s.city) === target);
+  const at =
+    was >= 0
+      ? was
+      : plan.segments
+          .filter((s) => key(s.city) !== target)
+          .findIndex((s) => rank(s.city) > (mine < 0 ? Infinity : mine));
   out.splice(at < 0 ? out.length : at, 0, block);
   return [plan.pre.trim(), ...out].filter(Boolean).join('\n\n') + '\n';
 }

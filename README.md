@@ -287,10 +287,13 @@ subscription.**
      city's plan it replaces, or the whole trip's; **Edit plan** that changes one
      city's block revises only that city. A heading counts as a city's only
      when it starts with that city's name ("Getting to Tirana" is no city's).
+     A city the trip returns to may have a block per visit; its plan is all of
+     them, and its answer replaces them with one where the first was.
      **Apply** checks again what was reviewed: text that also changes a city
-     outside the revision, a heading that is no trip city's, a city's second
-     heading, or a saved plan that a sync changed after the text was started
-     is refused, saying what to do, and nothing is written. A place with no leg
+     outside the revision, a heading that is no trip city's (mend it with
+     **Edit plan**, which reads such a plan as the whole trip's), or a saved
+     plan that a sync changed after the text was started is refused, saying
+     what to do, and nothing is written. A place with no leg
      from one city's plan can be matched only by that city's places. A city whose places went to **Kept off
      the route** comes back, visits and all, by pasting its plan again.
      When two of your places could be the same plan entry (a city the trip

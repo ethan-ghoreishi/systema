@@ -66,18 +66,14 @@ export function pastedScope(text: string, cities: City[]): string[] | null {
 
 /**
  * What stops a plan being read city by city: a `#` heading that is no single
- * trip city's, or a city with two blocks. null when every block is one city's.
+ * trip city's. null when every block is one city's. A city may have several
+ * blocks — a block per visit, for a city the trip returns to — and its plan
+ * is all of them.
  */
 export function planProblem(text: string, cities: City[]): string | null {
   const names = cityNames(cities);
-  const seen = new Set<string>();
-  for (const s of splitPlanByCity(text)) {
-    const city = headingCity(s.city, names);
-    if (!city) return `The heading “# ${s.city}” is not one of this trip's cities`;
-    if (seen.has(key(city))) return `${city} has two “# ${city}” sections`;
-    seen.add(key(city));
-  }
-  return null;
+  const stray = splitPlanByCity(text).find((s) => !headingCity(s.city, names));
+  return stray ? `The heading “# ${stray.city}” is not one of this trip's cities` : null;
 }
 
 /** Blank lines and indentation are layout, not a change to a city's plan. */
@@ -88,12 +84,17 @@ const words = (t: string) =>
     .filter(Boolean)
     .join('\n');
 
-/** Each city's text, in a plan read city by city; null when it can't be (see planProblem). */
+/** Each city's text, all its blocks, in a plan read city by city; null when it can't be (see planProblem). */
 function blocksByCity(text: string, cities: City[]): Map<string, string> | null {
   const segments = splitPlanByCity(text);
   if (!segments.length || planProblem(text, cities)) return null;
   const names = cityNames(cities);
-  return new Map(segments.map((s) => [key(headingCity(s.city, names)!), words(s.text)]));
+  const out = new Map<string, string>();
+  for (const s of segments) {
+    const k = key(headingCity(s.city, names)!);
+    out.set(k, [out.get(k), words(s.text)].filter(Boolean).join('\n'));
+  }
+  return out;
 }
 
 /**

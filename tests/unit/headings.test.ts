@@ -128,6 +128,18 @@ describe('replaceCityBlock — paste one city at a time', () => {
     expect(inner).toContain('**Bologna again**\n\ntwo');
   });
 
+  it('puts a city answer where its block was, so a returning city keeps its order', () => {
+    const vsv = ['Vienna', 'Salzburg'];
+    const plan = '# Vienna\n\none\n\n# Salzburg\n\nold\n\n# Vienna\n\ntwo\n';
+    expect(replaceCityBlock(plan, 'Salzburg', 'new', vsv)).toBe(
+      '# Vienna\n\none\n\n# Salzburg\n\nnew\n\n# Vienna\n\ntwo\n',
+    );
+    // The returning city's answer is its whole plan: one block, where its first was.
+    expect(replaceCityBlock(plan, 'Vienna', 'both', vsv)).toBe(
+      '# Vienna\n\nboth\n\n# Salzburg\n\nold\n',
+    );
+  });
+
   it('counts a city inside a longer one it names once', () => {
     expect(citiesNamed('Bologna Centrale at dawn', ['Bologna', 'Bologna Centrale'])).toEqual([
       'Bologna Centrale',
