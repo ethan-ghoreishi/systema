@@ -1,6 +1,6 @@
 ---
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-at: 2026-12-10T14:25:45.443Z
+at: 2026-12-10T19:16:37.394Z
 by: agent
 none: false
 entries:
@@ -40,37 +40,6 @@ entries:
     steps: []
     reverify: []
     truthHash: 5a69cca7db774a55f10b0b712dc6f4c01ef6cb27b567799218fc9dcce86cfd8c
-  - flowId: research-and-revise-trip-plan
-    status: truth-proposed
-    reason: Plan revisions are now scoped to the cities they name on every paste
-      path and Edit plan; default-worded companions follow the party size.
-      Update proposed in .prismatica/flows/proposals.
-    steps: []
-    reverify: []
-    truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
-  - flowId: prepare-bookings-and-departures
-    status: truth-proposed
-    reason: Before you go and Getting ready are one card with Add always offered;
-      personal-list writes read the stored trip and refuse duplicates; Tickets
-      and documents folds from the trip's start. Update proposed.
-    steps: []
-    reverify: []
-    truthHash: 6862cdcff09765437a2b35e37a71e279df6402039540e92b15bc62ba37c46f6b
-  - flowId: follow-stops-and-record-visits
-    status: truth-proposed
-    reason: Stops legs fold under headings with counts once left while travelling; a
-      fold of your own survives opening a stop; reordering shows every leg.
-      Update proposed.
-    steps: []
-    reverify: []
-    truthHash: 514fa6d9edd3601e194d740a43d0a3d5ea0db7074158fa907b1ff5aa9b9ff9a5
-  - flowId: consider-destinations-and-choose-trip
-    status: truth-proposed
-    reason: A JupyterLab Tab-view Finder copy reads as the file; Home offers a
-      confirmed tidy of numbered duplicate destinations. Update proposed.
-    steps: []
-    reverify: []
-    truthHash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
   - flowId: sync-devices-and-resolve-conflicts
     status: truth-proposed
     reason: Returning to the foreground schedules a sync when the last attempt is
@@ -99,6 +68,43 @@ entries:
     steps: []
     reverify: []
     truthHash: 42575f3eeb819d0582db66cb7b86bbf82565f82a38a29702366ae0e6fb7c26c1
+  - flowId: research-and-revise-trip-plan
+    status: truth-proposed
+    reason: Every way into a plan revision has one explicit scope (a city's Paste,
+      kept and refused if the city is deleted; Edit plan as the extractor reads
+      it; a read-only Review Stops from plan); a returning city is read whole by
+      the Plan tab filter and its prompt; default-worded companions follow the
+      party size. Update proposed in .prismatica/flows/proposals.
+    steps: []
+    reverify: []
+    truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
+  - flowId: prepare-bookings-and-departures
+    status: truth-proposed
+    reason: Before you go and Getting ready are one card; personal-list writes read
+      the stored trip and refuse duplicates; Getting ready and Tickets and
+      documents fold from setting off, a booked ride out included, also with the
+      page open; an added line's reveal ends on return or at the start; unsaved
+      words survive a sync. Update proposed.
+    steps: []
+    reverify: []
+    truthHash: 6862cdcff09765437a2b35e37a71e279df6402039540e92b15bc62ba37c46f6b
+  - flowId: follow-stops-and-record-visits
+    status: truth-proposed
+    reason: Stops legs fold under headings with counts once left, from a booked ride
+      out where one is known and also with the page open; a fold of your own
+      survives opening a stop; reordering shows every leg. Update proposed.
+    steps: []
+    reverify: []
+    truthHash: 514fa6d9edd3601e194d740a43d0a3d5ea0db7074158fa907b1ff5aa9b9ff9a5
+  - flowId: consider-destinations-and-choose-trip
+    status: truth-proposed
+    reason: Both JupyterLab copies read as the saved Finder file and stray or
+      incomplete rows are refused by number; Home offers a confirmed tidy of
+      numbered duplicates that keeps every option and research entry and relinks
+      only verified trips. Update proposed.
+    steps: []
+    reverify: []
+    truthHash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
 ---
 
 ## capture-moments-and-photos — mechanics-updated
@@ -117,22 +123,6 @@ Mapped implementation touched: touchpoint(s) src/lib/trip-shape.ts matched chang
 
 Mapped implementation touched: touchpoint(s) src/components/tabs/PlanTab.svelte matched changed file(s) src/components/tabs/PlanTab.svelte. Derived from the diff alone — this says nothing about whether any test ran or whether behaviour changed.
 
-## research-and-revise-trip-plan — truth-proposed
-
-Plan revisions are now scoped to the cities they name on every paste path and Edit plan; default-worded companions follow the party size. Update proposed in .prismatica/flows/proposals.
-
-## prepare-bookings-and-departures — truth-proposed
-
-Before you go and Getting ready are one card with Add always offered; personal-list writes read the stored trip and refuse duplicates; Tickets and documents folds from the trip's start. Update proposed.
-
-## follow-stops-and-record-visits — truth-proposed
-
-Stops legs fold under headings with counts once left while travelling; a fold of your own survives opening a stop; reordering shows every leg. Update proposed.
-
-## consider-destinations-and-choose-trip — truth-proposed
-
-A JupyterLab Tab-view Finder copy reads as the file; Home offers a confirmed tidy of numbered duplicate destinations. Update proposed.
-
 ## sync-devices-and-resolve-conflicts — truth-proposed
 
 Returning to the foreground schedules a sync when the last attempt is over a minute old. Update proposed.
@@ -148,4 +138,20 @@ No service worker, router, update or offline code changed.
 ## record-and-review-expenses — unchanged
 
 No expense code changed; the personal Before you go list never writes an expense, and its test checks the ledger is untouched.
+
+## research-and-revise-trip-plan — truth-proposed
+
+Every way into a plan revision has one explicit scope (a city's Paste, kept and refused if the city is deleted; Edit plan as the extractor reads it; a read-only Review Stops from plan); a returning city is read whole by the Plan tab filter and its prompt; default-worded companions follow the party size. Update proposed in .prismatica/flows/proposals.
+
+## prepare-bookings-and-departures — truth-proposed
+
+Before you go and Getting ready are one card; personal-list writes read the stored trip and refuse duplicates; Getting ready and Tickets and documents fold from setting off, a booked ride out included, also with the page open; an added line's reveal ends on return or at the start; unsaved words survive a sync. Update proposed.
+
+## follow-stops-and-record-visits — truth-proposed
+
+Stops legs fold under headings with counts once left, from a booked ride out where one is known and also with the page open; a fold of your own survives opening a stop; reordering shows every leg. Update proposed.
+
+## consider-destinations-and-choose-trip — truth-proposed
+
+Both JupyterLab copies read as the saved Finder file and stray or incomplete rows are refused by number; Home offers a confirmed tidy of numbered duplicates that keeps every option and research entry and relinks only verified trips. Update proposed.
 
