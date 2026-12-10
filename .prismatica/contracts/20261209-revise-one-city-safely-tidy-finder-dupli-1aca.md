@@ -11,7 +11,7 @@ baseline:
   branch: main
 branch: change/20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 worktree: /Users/Ehsan/workspace/active/systema-lanes/20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-builder: claude
+builder: codex
 planHash: 386118567b39d397d7ac5bec8fa18d5d87ae81942c3bd409ce31c01737ba27d4
 allowedPaths:
   - src/lib/plan-revision.ts
