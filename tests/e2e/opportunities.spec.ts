@@ -1683,6 +1683,12 @@ test('Finder preserves distinct services and promotes only the current option wi
 
 // Copies from JupyterLab's Tab view used to file each row under "<n>\t<city>",
 // a new destination per row. The tidy puts each city back together.
+// Family: the tidy keeps every option (by id, and beside one it holds with
+// other content), every research entry whole, and each trip on the option it
+// chose. Proved over the real paths a late change takes: a choice made
+// offline through Choose, an offline edit to a record the tidy removed coming
+// back through sync, a write that fails half-way, and a restore of a backup
+// taken before the tidy. Repeating it changes nothing.
 test('tidying numbered duplicates keeps research, options and the chosen trip in one destination', async ({
   makeContext,
 }) => {
@@ -1712,6 +1718,8 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
         options: [
           { ...base, id: 'opt-33', outFarePP: 22, note: 'Same flights, a week later price' },
           { ...first, id: 'opt-copy' },
+          // n31's option, back from an earlier merge with a note of its own.
+          { ...first, note: 'The early one, seat by the window' },
         ],
       });
       const planning = await createTrip('custom');
@@ -1722,53 +1730,94 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
     },
     [HEAD, nantesRow] as const,
   );
+  // A backup from before the tidy, restored at the end.
+  const preTidy = await mac.evaluate(() => (window as any).m.buildDataBackup());
   expect((await sync(mac)).ok).toBe(true);
   const phone = await device(makeContext, nas);
   expect((await sync(phone)).ok).toBe(true);
-  // Offline, before it hears of the tidy, the phone chooses the exact copy:
-  // an option no trip on the Mac points to.
+  const tablet = await device(makeContext, nas);
+  expect((await sync(tablet)).ok).toBe(true);
+  for (const page of [phone, tablet])
+    await page.evaluate(async () => {
+      (window as any).opps = await import(/* @vite-ignore */ '/src/lib/opportunities.ts');
+    });
+  // Offline, before they hear of the tidy: the phone chooses the exact copy —
+  // an option no trip on the Mac points to — and the tablet edits n33's copy
+  // of n31's option, and n33's research.
   await phone.context().setOffline(true);
   const offline = await phone.evaluate(async () => {
-    const { createTrip, updateTrip } = (window as any).m;
-    const id = await createTrip('custom');
-    await updateTrip(id, { opportunityId: 'n33', optionId: 'opt-copy' });
-    return id;
+    const { db } = (window as any).m;
+    const opp = await db.opportunities.get('n33');
+    const copy = opp.options.find((o: any) => o.id === 'opt-copy');
+    return (await (window as any).opps.chooseOption(opp, copy)).tripId as string;
+  });
+  await tablet.context().setOffline(true);
+  await tablet.evaluate(async () => {
+    const { db } = (window as any).m;
+    const { putOption, updateOpportunity } = (window as any).opps;
+    const opt = (await db.opportunities.get('n33')).options.find((o: any) => o.id === 'opt-31');
+    await putOption('n33', { ...opt, note: 'Seat 12A, edited offline' }, opt);
+    await updateOpportunity('n33', {
+      research: 'Market at Talensac on Sunday\n\nClosed in August',
+    });
   });
 
   const state = (page: import('@playwright/test').Page) =>
     page.evaluate(async () => {
       const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
-      const opps = (await db.opportunities.toArray()).sort((a: any, b: any) =>
-        a.id.localeCompare(b.id),
-      );
+      const opps = (await db.opportunities.toArray())
+        .sort((a: any, b: any) => a.id.localeCompare(b.id))
+        .map(({ updatedAt: _u, ...o }: any) => o);
       const trips = (await db.trips.toArray())
         .map((t: any) => [t.opportunityId, t.optionId])
         .sort();
       return { opps, trips };
     });
+  const tidyAgain = (page: import('@playwright/test').Page) =>
+    page.evaluate(async () => {
+      const { tidyDestinations } = await import(/* @vite-ignore */ '/src/lib/opportunities.ts');
+      return tidyDestinations();
+    });
   const before = await state(mac);
 
+  // A write that fails half-way changes nothing: destinations and trips are one write.
   await mac.goto('/#/');
   const notice = mac.getByRole('region', { name: 'Numbered destinations' });
+  await mac.evaluate(() => {
+    (window as any).diskFull = () => {
+      throw new Error('Disk full');
+    };
+    (window as any).m.db.trips.hook('updating', (window as any).diskFull);
+  });
   await notice.getByRole('button', { name: 'Tidy destinations' }).click();
+  await notice.getByRole('button', { name: 'Tidy now' }).click();
+  await expect(notice.getByRole('alert')).toContainText('Not tidied:');
+  await expect(notice.getByRole('alert')).toContainText('Nothing was changed.');
+  expect(await state(mac)).toEqual(before);
+  await mac.evaluate(() =>
+    (window as any).m.db.trips.hook('updating').unsubscribe((window as any).diskFull),
+  );
   await notice.getByRole('button', { name: 'Tidy now' }).click();
   await expect(mac.getByRole('status')).toContainText('1 duplicate merged into 2 destinations');
   await expect(notice).toHaveCount(0);
   const after = await state(mac);
   const byId = (id: string) => after.opps.find((o: any) => o.id === id);
-  // One Nantes, France: the oldest record, both research texts, every option
-  // with its id and note — the exact copy too, which the phone has chosen.
+  // One Nantes, France: the oldest record, both research entries, every option
+  // with its id and note — the exact copy too, which the phone has chosen, and
+  // n33's other note on n31's option, beside it.
   expect(after.opps.map((o: any) => [o.id, o.city, o.country])).toEqual([
     ['control', 'Testhaven', 'Portugal'],
     ['n31', 'Nantes', 'France'],
     ['n32', 'Nantes', 'Belgium'],
   ]);
-  expect(byId('n31').research).toBe('Tram 1 to the château\n\nMarket at Talensac on Sunday');
-  expect(byId('n31').options.map((o: any) => [o.id, o.note])).toEqual([
+  expect(byId('n31').research).toBe('Tram 1 to the château\n\n⁂\n\nMarket at Talensac on Sunday');
+  const merged = [
     ['opt-31', 'The early one, bag in the hold'],
     ['opt-33', 'Same flights, a week later price'],
     ['opt-copy', 'The early one, bag in the hold'],
-  ]);
+    ['opt-31~n33', 'The early one, seat by the window'],
+  ];
+  expect(byId('n31').options.map((o: any) => [o.id, o.note])).toEqual(merged);
   expect(byId('n32').options).toEqual(before.opps.find((o: any) => o.id === 'n32').options);
   expect(byId('control')).toEqual(before.opps.find((o: any) => o.id === 'control'));
   expect(after.trips).toEqual([
@@ -1784,12 +1833,7 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
   }
 
   // Tidying again changes nothing, and with no numbered name nothing is offered.
-  expect(
-    await mac.evaluate(async () => {
-      const { tidyDestinations } = await import(/* @vite-ignore */ '/src/lib/opportunities.ts');
-      return tidyDestinations();
-    }),
-  ).toEqual({ merged: 0, renamed: 0, relinked: 0 });
+  expect(await tidyAgain(mac)).toEqual({ merged: 0, renamed: 0, relinked: 0 });
   expect(await state(mac)).toEqual(after);
   await mac.goto('/#/');
   await expect(mac.getByText('Considering', { exact: true })).toBeVisible();
@@ -1808,11 +1852,11 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
     await expect(mac.getByRole('status')).toContainText('with a fresher fare');
     expect((await state(mac)).opps.map((o: any) => o.id)).toEqual(['control', 'n31', 'n32']);
   }
-  const final = await state(mac);
 
   // The Mac syncs the tidy before the phone is back. Once it is, the phone's
   // trip names a destination that is gone, so it is offered the repair, which
-  // relinks it to where its option now is, keeping its id; the Mac then has it.
+  // relinks it to where its option now is — the same city, and the option its
+  // outbound was chosen from — keeping its id; the Mac then has it.
   expect((await sync(mac)).ok).toBe(true);
   await phone.context().setOffline(false);
   expect((await sync(phone)).ok).toBe(true);
@@ -1826,12 +1870,40 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
   await expect(phoneNotice).toHaveCount(0);
   expect((await sync(phone)).ok).toBe(true);
   expect((await sync(mac)).ok).toBe(true);
-  for (const page of [phone, mac])
-    expect((await state(page)).trips).toEqual([
-      ['n31', 'opt-31'],
-      ['n31', 'opt-33'],
-      ['n31', 'opt-copy'],
-    ]);
+  const chosen = [
+    ['n31', 'opt-31'],
+    ['n31', 'opt-33'],
+    ['n31', 'opt-copy'],
+  ];
+  for (const page of [phone, mac]) expect((await state(page)).trips).toEqual(chosen);
+
+  // The tablet's offline edit outlives the record the tidy removed: back
+  // through sync, it is offered again, and tidying keeps the edited option
+  // beside both notes Nantes holds for it, and the edited research as an entry
+  // of its own.
+  await tablet.context().setOffline(false);
+  expect((await sync(tablet)).ok).toBe(true);
+  expect((await state(tablet)).opps.map((o: any) => o.id)).toContain('n33');
+  await tablet.goto('/#/');
+  const tabletNotice = tablet.getByRole('region', { name: 'Numbered destinations' });
+  await tabletNotice.getByRole('button', { name: 'Tidy destinations' }).click();
+  await tabletNotice.getByRole('button', { name: 'Tidy now' }).click();
+  await expect(tablet.getByRole('status')).toContainText('1 duplicate merged');
+  for (const page of [tablet, phone, mac, tablet]) expect((await sync(page)).ok).toBe(true);
+  const kept = await state(mac);
+  const nantes = kept.opps.find((o: any) => o.id === 'n31');
+  expect(nantes.options.map((o: any) => [o.id, o.note])).toEqual([
+    ...merged,
+    ['opt-31~n33~2', 'Seat 12A, edited offline'],
+  ]);
+  expect(nantes.research.split('\n\n⁂\n\n')).toEqual([
+    'Tram 1 to the château',
+    'Market at Talensac on Sunday',
+    'Market at Talensac on Sunday\n\nClosed in August',
+  ]);
+  for (const page of [phone, tablet]) expect(await state(page)).toEqual(kept);
+  expect(kept.trips).toEqual(chosen);
+
   // All three trips open the survivor's research, on the phone as on the Mac.
   for (const trip of [ids.planning, ids.other, offline]) {
     await phone.goto(`/#/trip/${trip}/plan`);
@@ -1839,22 +1911,18 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
     await expect(phone).toHaveURL(/#\/opp\/n31$/);
     await expect(phone.locator('.opp-research')).toContainText('Market at Talensac on Sunday');
   }
-  // Repeating the tidy, on either device, changes nothing.
-  for (const page of [phone, mac]) {
+
+  // A backup from before the tidy, restored (add only), brings the numbered
+  // records back; tidying them again adds nothing and moves no trip.
+  await mac.evaluate((backup) => (window as any).m.importBackup(backup), preTidy);
+  expect((await state(mac)).opps.map((o: any) => o.id)).toEqual(['control', 'n31', 'n32', 'n33']);
+  expect(await tidyAgain(mac)).toEqual({ merged: 1, renamed: 1, relinked: 0 });
+  expect(await state(mac)).toEqual(kept);
+
+  // Repeating the tidy, on any device, changes nothing.
+  for (const page of [phone, mac, tablet]) {
     const was = await state(page);
-    expect(
-      await page.evaluate(async () => {
-        const { tidyDestinations } = await import(/* @vite-ignore */ '/src/lib/opportunities.ts');
-        return tidyDestinations();
-      }),
-    ).toEqual({ merged: 0, renamed: 0, relinked: 0 });
+    expect(await tidyAgain(page)).toEqual({ merged: 0, renamed: 0, relinked: 0 });
     expect(await state(page)).toEqual(was);
   }
-  const synced = await state(phone);
-  expect(synced.opps.map((o: any) => [o.id, o.city, o.country, o.research ?? ''])).toEqual(
-    final.opps.map((o: any) => [o.id, o.city, o.country, o.research ?? '']),
-  );
-  expect(synced.opps.map((o: any) => o.options.map((x: any) => x.id))).toEqual(
-    final.opps.map((o: any) => o.options.map((x: any) => x.id)),
-  );
 });

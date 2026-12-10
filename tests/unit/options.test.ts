@@ -1023,11 +1023,13 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
 });
 
 // The Finder tidy (issue #33). Family: a tidy keeps every distinct research
-// entry and every option id, relinks each trip to its option without changing
-// the option it chose, and replaying it — again, or after a sync or an
-// add-only restore brings a numbered record back — adds nothing. The journey
-// over two devices is the Playwright test "tidying numbered duplicates keeps
-// research, options and the chosen trip in one destination".
+// entry, compared whole, and every option — an option whose id it already
+// holds with other content beside it, never dropped — relinks a trip only to
+// the place and option it was chosen from, and replaying it (again, or after
+// a sync or a restore brings a record back, edited or not) adds nothing. The
+// journey over two devices, with a real rollback and restore, is the
+// Playwright test "tidying numbered duplicates keeps research, options and
+// the chosen trip in one destination".
 it('a tidy keeps every research entry and option id, and a replay adds nothing', () => {
   const head = readFileSync('tests/fixtures/reliability/finder-results.csv', 'utf8')
     .split('\n')
@@ -1036,8 +1038,22 @@ it('a tidy keeps every research entry and option id, and a replay adds nothing',
   const base = parseFinderCsv(head).rows[0].option;
   const opp = (id: string, city: string, at: number, extra: Partial<Opportunity>) =>
     ({ id, city, country: 'France', createdAt: at, options: [], ...extra }) as Opportunity;
-  const trip = (id: string, opportunityId: string, optionId: string) =>
-    ({ id, opportunityId, optionId }) as Trip;
+  // As chooseOption leaves a trip: a leg named after the destination, and the
+  // option's outbound.
+  const cities: City[] = [];
+  const trip = (id: string, opportunityId: string, o: TripOption, leg = '33\tNantes') => {
+    cities.push({ id: `leg-${id}`, tripId: id, name: leg, currency: 'EUR', order: 0 });
+    return {
+      id,
+      opportunityId,
+      optionId: o.id,
+      outbound: {
+        at: `${o.outDate}T${o.outDep}`,
+        hub: o.outRoute[0],
+        number: o.outFlights?.split('+')[0].trim(),
+      },
+    } as Trip;
+  };
   const apply = (opps: Opportunity[], trips: Trip[], plan: TidyPlan) => ({
     opps: [
       ...opps.filter((o) => !plan.remove.includes(o.id) && !plan.put.some((p) => p.id === o.id)),
@@ -1045,22 +1061,26 @@ it('a tidy keeps every research entry and option id, and a replay adds nothing',
     ].sort((a, b) => a.id.localeCompare(b.id)),
     trips: trips.map((t) => ({ ...t, ...plan.trips.find((x) => x.id === t.id) })),
   });
+  const stable = (o: Opportunity[]) => o.map(({ updatedAt: _u, ...rest }) => rest);
+  const nothing = { put: [], remove: [], trips: [] };
   const a = { ...base, id: 'X', note: 'A' };
-  const n31 = opp('n31', '31\tNantes', 1, { research: 'Bus 160 to the château', options: [a] });
+  const b = { ...a, outFarePP: 99, note: 'B' }; // the same id, other content
+  // Nantes's own research holds "Bus 16" only as a part of a longer entry.
+  const n31 = opp('n31', '31\tNantes', 1, {
+    research: 'Getting there\n\nBus 16 from the station\n\nBus 16\n\nTaxi after ten',
+    options: [a],
+  });
   const n33 = opp('n33', '33\tNantes', 2, {
     research: 'Bus 16',
-    options: [
-      { ...a, outFarePP: 99, note: 'B' }, // the same id, other content
-      { ...a, id: 'copy' }, // an exact copy under its own id
-    ],
+    options: [b, { ...a, id: 'copy' }], // and an exact copy under its own id
   });
-  const trips = [trip('t1', 'n31', 'X'), trip('t2', 'n33', 'X')];
-  const once = apply([n31, n33], trips, tidyPlan([n31, n33], trips, 5));
-  const nantes = once.opps.find((o) => o.id === 'n31')!;
+  const trips = [trip('t1', 'n31', a, '31\tNantes'), trip('t2', 'n33', b)];
+  const once = apply([n31, n33], trips, tidyPlan([n31, n33], trips, cities, 5));
+  const nantes = () => once.opps.find((o) => o.id === 'n31')!;
   expect(once.opps.map((o) => [o.id, o.city])).toEqual([['n31', 'Nantes']]);
-  // Both entries, compared whole: "Bus 16" is not part of "Bus 160".
-  expect(nantes.research).toBe('Bus 160 to the château\n\nBus 16');
-  expect(nantes.options.map((o) => [o.id, o.note, o.outFarePP])).toEqual([
+  // Entries compared whole: n33's whole research is not taken to be held.
+  expect(nantes().research).toBe(`${n31.research}\n\n⁂\n\nBus 16`);
+  expect(nantes().options.map((o) => [o.id, o.note, o.outFarePP])).toEqual([
     ['X', 'A', a.outFarePP],
     ['X~n33', 'B', 99],
     ['copy', 'A', a.outFarePP],
@@ -1070,32 +1090,70 @@ it('a tidy keeps every research entry and option id, and a replay adds nothing',
     ['n31', 'X'],
     ['n31', 'X~n33'],
   ]);
-  expect(tidyNeeded(once.opps, once.trips)).toBe(false);
-  expect(tidyPlan(once.opps, once.trips, 6)).toEqual({ put: [], remove: [], trips: [] });
+  expect(tidyNeeded(once.opps, once.trips, cities)).toBe(false);
+  expect(tidyPlan(once.opps, once.trips, cities, 6)).toEqual(nothing);
 
   // A phone that had not seen the tidy chose from n33: the exact copy, and
   // n33's X. Once the tidy reaches it, the repair relinks both, the copy
   // under its own id.
-  const late = [...once.trips, trip('t3', 'n33', 'copy'), trip('t4', 'n33', 'X')];
-  expect(tidyNeeded(once.opps, late)).toBe(true);
-  const repaired = apply(once.opps, late, tidyPlan(once.opps, late, 7));
+  const late = [...once.trips, trip('t3', 'n33', { ...a, id: 'copy' }), trip('t4', 'n33', b)];
+  expect(tidyNeeded(once.opps, late, cities)).toBe(true);
+  const repaired = apply(once.opps, late, tidyPlan(once.opps, late, cities, 7));
   expect(repaired.opps).toEqual(once.opps);
   expect(repaired.trips.slice(2).map((t) => [t.opportunityId, t.optionId])).toEqual([
     ['n31', 'copy'],
     ['n31', 'X~n33'],
   ]);
-  expect(tidyPlan(repaired.opps, repaired.trips, 8)).toEqual({ put: [], remove: [], trips: [] });
+  expect(tidyPlan(repaired.opps, repaired.trips, cities, 8)).toEqual(nothing);
 
-  // An add-only restore brings n33 back beside Nantes, trips as they are now:
-  // the tidy merges it again and adds no option, research or relink.
+  // An add-only restore brings n33 back as it was: merged again, nothing added.
   const restored = [...repaired.opps, n33];
-  expect(tidyNeeded(restored, repaired.trips)).toBe(true);
-  const replay = tidyPlan(restored, repaired.trips, 9);
+  expect(tidyNeeded(restored, repaired.trips, cities)).toBe(true);
+  const replay = tidyPlan(restored, repaired.trips, cities, 9);
   expect(replay.trips).toEqual([]);
-  const again = apply(restored, repaired.trips, replay);
-  expect(again.opps.map(({ updatedAt: _u, ...o }) => o)).toEqual(
-    repaired.opps.map(({ updatedAt: _u, ...o }) => o),
+  expect(stable(apply(restored, repaired.trips, replay).opps)).toEqual(stable(repaired.opps));
+
+  // A sync brings it back edited offline (X's note, and its research): the
+  // edit is kept beside what is held, once, and a replay adds nothing more.
+  const edited = { ...n33, research: 'Bus 16\n\nMarket on Sunday', options: [{ ...b, note: 'C' }] };
+  const kept = apply(
+    [...repaired.opps, edited],
+    repaired.trips,
+    tidyPlan([...repaired.opps, edited], repaired.trips, cities, 10),
   );
+  const merged = kept.opps.find((o) => o.id === 'n31')!;
+  expect(merged.options.map((o) => [o.id, o.note])).toEqual([
+    ['X', 'A'],
+    ['X~n33', 'B'],
+    ['copy', 'A'],
+    ['X~n33~2', 'C'],
+  ]);
+  expect(merged.research!.split('\n\n⁂\n\n')).toEqual([
+    n31.research,
+    'Bus 16',
+    'Bus 16\n\nMarket on Sunday',
+  ]);
+  const twice = [...kept.opps, edited];
+  expect(stable(apply(twice, kept.trips, tidyPlan(twice, kept.trips, cities, 11)).opps)).toEqual(
+    stable(kept.opps),
+  );
+
+  // A trip whose destination is gone is relinked only to the place and option
+  // it was chosen from: never another city's, a second holder's, or an option
+  // its outbound no longer matches.
+  const gone = (id: string, o: TripOption, leg: string) => trip(id, 'gone', o, leg);
+  const lyon = opp('lyon', 'Lyon', 3, { options: [{ ...a, id: 'L' }] });
+  const sole = [...kept.opps, lyon];
+  const relinked = (t: Trip) => tidyPlan(sole, [t], cities, 12).trips;
+  expect(relinked(gone('g1', { ...a, id: 'L' }, 'Nantes'))).toEqual([]);
+  expect(relinked(gone('g2', { ...a, id: 'L' }, 'Lyon'))).toEqual([
+    { id: 'g2', opportunityId: 'lyon' },
+  ]);
+  expect(relinked(gone('g3', { ...a, id: 'L', outFlights: 'Other Air 1' }, 'Lyon'))).toEqual([]);
+  const brussels = opp('brussels', 'Lyon', 3, { country: 'Belgium', options: [{ ...a, id: 'L' }] });
+  expect(
+    tidyPlan([...sole, brussels], [gone('g4', { ...a, id: 'L' }, 'Lyon')], cities, 13).trips,
+  ).toEqual([]);
 });
 
 // ---- A fare is a quote; an estimate is arithmetic on top of one ----

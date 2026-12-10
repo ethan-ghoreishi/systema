@@ -168,7 +168,7 @@
   let importStatus = $state('');
   // Copies that carried a row number made one destination per row: offered
   // once, confirmed, and done in one write that keeps everything.
-  const tidy = $derived(!!$oppsQ && tidyNeeded($oppsQ, trips));
+  const tidy = $derived(!!$oppsQ && !!$citiesQ && tidyNeeded($oppsQ, trips, allCities));
   const numbered = $derived(($oppsQ ?? []).some((o) => NUMBERED.test(o.city)));
   let confirmingTidy = $state(false);
   let tidyError = $state('');

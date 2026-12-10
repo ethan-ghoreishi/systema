@@ -223,29 +223,55 @@ export const NUMBERED = /^\d+\t/;
 const cleanCity = (city: string) => city.replace(NUMBERED, '').trim();
 
 /**
- * An option that came from a numbered record holding the same id with
- * different content keeps both: this one under an id derived from the record,
- * so a record that comes back (a sync, a restore) maps to the same id again.
+ * An option that came from a numbered record holding the same id as one here
+ * with different content keeps both: this one under the first id derived from
+ * its record that is free or already holds it — `X~record`, `X~record~2`… — so
+ * a record that comes back (a sync, a restore) finds each of its options again.
  */
-const movedId = (optionId: string, recordId: string) => `${optionId}~${recordId}`;
+const movedId = (optionId: string, recordId: string, n = 1) =>
+  `${optionId}~${recordId}${n > 1 ? `~${n}` : ''}`;
 
-/** Where a trip whose destination is gone now finds its option: its record's copy first. */
+/** Whether a trip still records the outbound it was chosen with from this option (see chooseOption). */
+const chosenFrom = (t: Trip, o: TripOption) =>
+  (t.outbound?.at ?? t.outbound?.day ?? '').slice(0, 10) === o.outDate &&
+  (t.outbound?.hub ?? '') === (o.outRoute[0] ?? '') &&
+  (t.outbound?.number ?? '') === (firstFlight(o.outFlights) ?? '');
+
+/**
+ * Where a trip whose destination is gone now finds its option, where that can
+ * be told: one destination holds it (its record's copy first), that
+ * destination is the city the trip was chosen for — a leg of the trip carries
+ * its name — and the trip still records that option's outbound. A trip keeps
+ * no country, so a city of the same name elsewhere holding the same option,
+ * unchanged, can't be told apart; anything less certain is left as it is.
+ */
 function homeOf(
   trip: Trip,
   opps: Opportunity[],
+  cities: City[],
 ): { opportunityId: string; optionId: string } | undefined {
   if (!trip.optionId || !trip.opportunityId) return undefined;
   if (opps.some((o) => o.id === trip.opportunityId)) return undefined;
+  const legs = cities
+    .filter((c) => c.tripId === trip.id)
+    .map((c) => destinationName(cleanCity(c.name)));
   for (const optionId of [movedId(trip.optionId, trip.opportunityId), trip.optionId]) {
-    const home = opps.find((o) => o.options.some((x) => x.id === optionId));
-    if (home) return { opportunityId: home.id, optionId };
+    const holders = opps.filter((o) => o.options.some((x) => x.id === optionId));
+    if (!holders.length) continue;
+    const [home] = holders;
+    const option = home.options.find((x) => x.id === optionId)!;
+    return holders.length === 1 &&
+      legs.includes(destinationName(cleanCity(home.city))) &&
+      chosenFrom(trip, option)
+      ? { opportunityId: home.id, optionId }
+      : undefined;
   }
   return undefined;
 }
 
 /** The tidy's signature: a numbered destination, or a trip whose destination is gone but whose option is still held. */
-export function tidyNeeded(opps: Opportunity[], trips: Trip[]): boolean {
-  return opps.some((o) => NUMBERED.test(o.city)) || trips.some((t) => homeOf(t, opps));
+export function tidyNeeded(opps: Opportunity[], trips: Trip[], cities: City[]): boolean {
+  return opps.some((o) => NUMBERED.test(o.city)) || trips.some((t) => homeOf(t, opps, cities));
 }
 
 export interface TidyPlan {
@@ -254,29 +280,36 @@ export interface TidyPlan {
   trips: { id: string; opportunityId: string; optionId?: string }[];
 }
 
-/** Research as whole paragraphs, so "Bus 16" is never taken to be in "Bus 160". */
-const paragraphs = (t: string) =>
-  t
-    .split(/\n\s*\n/)
-    .map((p) => p.trim())
+/**
+ * The line a tidy sets between the research of the records it joins, so each
+ * record's research — an entry — can be told whole again: one that comes back
+ * is found exactly, and one that is only a part of another ("Bus 16" in a
+ * longer note) is never taken to be held.
+ */
+const ENTRY_BREAK = '\n\n⁂\n\n';
+const entries = (research = '') =>
+  research
+    .split(/\n[ \t]*⁂[ \t]*\n/)
+    .map((e) => e.trim())
     .filter(Boolean);
-const holds = (research: string, text: string) => {
-  const have = paragraphs(research);
-  const want = paragraphs(text);
-  return have.some((_, i) => want.every((p, j) => have[i + j] === p));
-};
 
 /**
  * What tidying changes, worked out without writing. Each numbered record
  * joins the destinations with its clean city and the same country; a blank
  * country is only renamed, never merged. The oldest of a group survives under
  * the clean name, holding every option with its own id and note — even an
- * exact copy, which a device that has not yet seen the tidy may have chosen —
- * and each distinct research text once, compared whole. Trips follow their
- * option and keep its id. Running it again, or on a record a sync or restore
- * brings back, adds nothing it already holds.
+ * exact copy, which a device that has not yet seen the tidy may have chosen,
+ * and an option whose id it holds with other content (see movedId) — and each
+ * distinct research entry once, compared whole (see ENTRY_BREAK). Trips follow
+ * their option and keep its id where it kept its own. Running it again, or on
+ * a record a sync or restore brings back, adds nothing it already holds.
  */
-export function tidyPlan(opps: Opportunity[], trips: Trip[], now = Date.now()): TidyPlan {
+export function tidyPlan(
+  opps: Opportunity[],
+  trips: Trip[],
+  cities: City[],
+  now = Date.now(),
+): TidyPlan {
   const place = (o: Opportunity) =>
     destinationName(o.country)
       ? `${destinationName(cleanCity(o.city))}|${destinationName(o.country)}`
@@ -296,16 +329,20 @@ export function tidyPlan(opps: Opportunity[], trips: Trip[], now = Date.now()): 
     for (const other of rest) {
       const ids = new Map<string, string>();
       for (const option of other.options) {
-        const held = options.find((o) => o.id === option.id);
-        if (held && same(held, option)) continue;
-        // The same id with other content: kept under its derived id, once.
-        const id = held ? movedId(option.id, other.id) : option.id;
-        if (held) ids.set(option.id, id);
-        if (!options.some((o) => o.id === id)) options.push({ ...option, id });
+        // Its own id, else the next derived one: the first that is free (the
+        // option goes there) or already holds it exactly (nothing to add).
+        let id = option.id;
+        for (let n = 1; ; n += 1) {
+          const held = options.find((o) => o.id === id);
+          if (!held) options.push({ ...option, id });
+          if (!held || same(held, { ...option, id })) break;
+          id = movedId(option.id, other.id, n);
+        }
+        if (id !== option.id) ids.set(option.id, id);
       }
-      const text = other.research?.trim();
-      if (text && !holds(research ?? '', text))
-        research = research?.trim() ? `${research.trim()}\n\n${text}` : text;
+      for (const entry of entries(other.research))
+        if (!entries(research).includes(entry))
+          research = research?.trim() ? `${research.trimEnd()}${ENTRY_BREAK}${entry}` : entry;
       moved.set(other.id, { opportunityId: survivor.id, options: ids });
       plan.remove.push(other.id);
     }
@@ -333,7 +370,7 @@ export function tidyPlan(opps: Opportunity[], trips: Trip[], now = Date.now()): 
     } else {
       // Chosen on a device that had not seen the tidy: relink to where the
       // option now is, keeping its id.
-      const home = homeOf(t, after);
+      const home = homeOf(t, after, cities);
       if (home)
         plan.trips.push({
           id: t.id,
@@ -351,8 +388,12 @@ export async function tidyDestinations(): Promise<{
   renamed: number;
   relinked: number;
 }> {
-  return db.transaction('rw', db.opportunities, db.trips, async () => {
-    const plan = tidyPlan(await db.opportunities.toArray(), await db.trips.toArray());
+  return db.transaction('rw', db.opportunities, db.trips, db.cities, async () => {
+    const plan = tidyPlan(
+      await db.opportunities.toArray(),
+      await db.trips.toArray(),
+      await db.cities.toArray(),
+    );
     await db.opportunities.bulkPut(plan.put);
     await db.opportunities.bulkDelete(plan.remove);
     for (const { id, ...patch } of plan.trips) await db.trips.update(id, patch);
