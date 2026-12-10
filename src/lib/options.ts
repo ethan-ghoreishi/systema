@@ -200,43 +200,70 @@ export function flightLinkFacts(link: string | undefined): LinkFacts | null {
 
 // ---- Reading the finder's CSV ----
 
+const TAB_IN_CELL =
+  'That table has a tab inside a cell, so its columns cannot be told apart. Pick the .csv file the search saved.';
+/** The line a notebook puts under a table it shows: not a row of it. */
+const CAPTION = /^\d+ rows? [×x] \d+ columns?$/;
+
+/**
+ * JupyterLab's Tab view of a saved results file shows each line of the file
+ * whole, so a copy of it is a TAB before the header line and a row number and
+ * a TAB before every other line — each line of a note that runs over several
+ * lines included. Without those it is the saved file, line for line, and is
+ * read as the file is. null when the text is not that shape. A line that has
+ * lost its number, or any other TAB, is refused: never guessed at, never stored.
+ */
+function fromTabView(src: string): string | null {
+  const lines = src.split('\n');
+  const at = lines.findIndex((l) => l.trim());
+  if (at < 0 || !/^\t[^\t]+$/.test(lines[at])) return null;
+  const file = lines.slice(at).map((line, i) => {
+    if (i === 0) return line.slice(1);
+    const number = /^\d+\t/.exec(line);
+    if (!number && line.trim())
+      throw new OptionParseError(
+        `Line ${i + 1} of that copy has no row number in front of it, so it cannot be told which row it belongs to. Pick the .csv file the search saved.`,
+      );
+    return number ? line.slice(number[0].length) : line;
+  });
+  if (file.some((line) => line.includes('\t'))) throw new OptionParseError(TAB_IN_CELL);
+  return file.join('\n');
+}
+
 /**
  * A delimited table as rows of cells. A quote opens a quoted cell only where
  * the cell starts: a copied table isn't quoted at all, and a note that says
  * `a "long" layover` half-way through would otherwise swallow the rest of it.
  *
- * Read with commas, a line may start with a row number and a TAB — JupyterLab's
- * Tab view of the saved file — which is read as a first cell of its own, before
- * any quote, so the rest of the line is the file's line exactly. Any other TAB
- * read with commas is counted in `tabs`, before a cell is trimmed.
+ * Copied from a notebook with its row numbers (JupyterLab's Comma view: a
+ * TAB-led header, then numbered rows), a cell's line breaks come through bare,
+ * so every line up to the next numbered one is still that cell's. Read with
+ * commas, every TAB is counted in `tabs`.
  */
-function tableRows(
-  text: string,
-  delimiter: string,
-): { rows: string[][]; tabs: number; numbered: Set<string[]> } {
-  const src = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+function tableRows(src: string, delimiter: string): { rows: string[][]; tabs: number } {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
   let quoted = false;
   let fresh = true; // nothing of this cell read yet
   let tabs = 0;
-  const numbered = new Set<string[]>();
   const endCell = () => {
     row.push(cell.trim());
     cell = '';
     fresh = true;
   };
-  const prefix = (at: number) => (delimiter === ',' ? /^\d*\t/.exec(src.slice(at, at + 12)) : null);
+  const [first, second] = src.split('\n').filter((l) => l.trim());
+  const numbered = delimiter === '\t' && /^\t/.test(first ?? '') && /^\d+\t/.test(second ?? '');
+  // Whether the next line with anything on it, from `from`, goes on with the cell above.
+  const continues = (from: number): boolean => {
+    const end = src.indexOf('\n', from);
+    const line = src.slice(from, end < 0 ? undefined : end);
+    if (!line.trim()) return end >= 0 && continues(end + 1);
+    return !/^\d+\t/.test(line) && !CAPTION.test(line.trim());
+  };
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
-    const lineStart = !quoted && fresh && !row.length && !cell;
-    const number = lineStart && (i === 0 || src[i - 1] === '\n') ? prefix(i) : null;
-    if (number) {
-      numbered.add(row);
-      row.push(number[0].slice(0, -1));
-      i += number[0].length - 1;
-    } else if (ch === '\t' && delimiter !== '\t') {
+    if (ch === '\t' && delimiter !== '\t') {
       tabs += 1;
       cell += ch;
       fresh = false;
@@ -250,7 +277,10 @@ function tableRows(
       quoted = true;
       fresh = false;
     } else if (ch === delimiter) endCell();
-    else if (ch === '\n') {
+    else if (ch === '\n' && numbered && continues(i + 1)) {
+      cell += ch;
+      fresh = false;
+    } else if (ch === '\n') {
       endCell();
       rows.push(row);
       row = [];
@@ -265,7 +295,7 @@ function tableRows(
     );
   endCell();
   rows.push(row);
-  return { rows: rows.filter((r) => r.some((c) => c)), tabs, numbered };
+  return { rows: rows.filter((r) => r.some((c) => c)), tabs };
 }
 
 /** What a notebook shows for nothing. */
@@ -329,24 +359,18 @@ const isHeader = (r: string[]) => {
  * can't, the table is refused rather than guessed at.
  */
 function finderTable(text: string): { head: string[]; body: string[][] } {
+  const pasted = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+  const src = fromTabView(pasted) ?? pasted;
   let head: string[] | undefined;
   let body: string[][] = [];
   for (const delimiter of ['\t', ',']) {
-    const { rows, tabs, numbered } = tableRows(text, delimiter);
+    const { rows, tabs } = tableRows(src, delimiter);
     const at = rows.findIndex(isHeader);
     if (at < 0) continue;
+    // Read with commas, a TAB is never the file's: refused, never stored.
+    if (tabs) throw new OptionParseError(TAB_IN_CELL);
     head = rows[at];
     body = rows.slice(at + 1);
-    // JupyterLab's Tab view of the saved file: a TAB-led header, and every row
-    // its line whole after a row number and a TAB — read like the Comma view's
-    // numbered cells. Without that header no row is numbered, and a TAB
-    // anywhere else is a table that can't be split.
-    const tabView = numbered.has(head) && head[0] === '';
-    const genuine = (r: string[]) => (tabView ? numbered.has(r) && r[0] !== '' : !numbered.has(r));
-    if (tabs || (numbered.size && !body.every((r) => genuine(r) || r.filter(Boolean).length < 2)))
-      throw new OptionParseError(
-        'That table has a tab inside a cell, so its columns cannot be told apart. Pick the .csv file the search saved.',
-      );
     break;
   }
   if (!head)
@@ -367,8 +391,9 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
       `That table has two columns called “${twice}”${as.length > 1 ? ` (written ${as.map((c) => `“${c}”`).join(' and ')})` : ''}, so it cannot be told which is meant. Pick the .csv file the search saved.`,
     );
   }
-  // A caption under the table ("3 rows × 24 columns") is not a row of it.
-  body = body.filter((r) => r.filter(Boolean).length > 1);
+  // A notebook's caption under the table ("3 rows × 24 columns") is not a
+  // row of it. Anything else is, and has to line up (see parseFinderCsv).
+  body = body.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)));
   const width = head.length;
   const numbered = (r: string[]) => /^\d+$/.test(r[0]);
   if (body.some((r) => r.length === width + 1)) {
@@ -479,10 +504,14 @@ export function parseFinderCsv(text: string): ParsedSearch {
   };
   const out: ParsedRow[] = [];
   let skipped = 0;
-  for (const r of body) {
+  for (const [i, r] of body.entries()) {
     const city = at(r, 'City');
     const outDate = at(r, 'Out date');
-    if (!city || !outDate) continue;
+    // A row cut short, or a stray line, is refused: never dropped unseen.
+    if (!city || !outDate)
+      throw new OptionParseError(
+        `Row ${i + 1} of that table${city ? ` (${city})` : ''} has no ${city ? 'outbound date' : 'city'}, so it is not a whole trip. Pick the .csv file the search saved.`,
+      );
     // A return day the table leaves blank is not known: never the outbound's.
     const backDate = at(r, 'Back date') ?? '';
     for (const d of [outDate, backDate].filter(Boolean))

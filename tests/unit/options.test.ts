@@ -880,6 +880,11 @@ it('reads equivalent Finder file and clipboard rows without shifting columns', (
   expect(fields(copied)).toEqual(
     expected.map((e) => ({ ...e, notes: e.notes?.replace('\n', '\\n') })),
   );
+  // …or keeps it: the caption under a numbered header is still neither a row
+  // nor the end of the last one.
+  expect(fields(`\t${copied.slice(1)}`)).toEqual(
+    expected.map((e) => ({ ...e, notes: e.notes?.replace('\n', '\\n') })),
+  );
   // Copied from a spreadsheet: no row number, trailing blank cells trimmed.
   expect(fields(tsv([head, ...cells.map((r) => (r[23] ? r : r.slice(0, 23)))]))).toEqual(expected);
 
@@ -934,22 +939,29 @@ it('reads equivalent Finder file and clipboard rows without shifting columns', (
 
 // JupyterLab's CSV viewer, where the owner opens a search's results, copies
 // two ways. Its Tab view shows each line of the file whole, so a copy is
-// "<row number>TAB<comma row>" under a TAB-led header; its Comma view shows
-// cells, so a copy is TAB-separated cells with row numbers.
+// "<row number>TAB<comma line>" under a TAB-led header — every line numbered,
+// the second line of a note that runs over two included. Its Comma view shows
+// cells, so a copy is TAB-separated cells with row numbers, and a note's line
+// break comes through bare. Family: both copies read as the saved file, field
+// for field, and anything that is not a whole row of it is refused by name.
 it('reads a finder copy with a row number and tab before each comma line', () => {
   const file = readFileSync('tests/fixtures/reliability/finder-results.csv', 'utf8');
   const copy = readFileSync('tests/fixtures/reliability/finder-copy.txt', 'utf8');
-  // The saved file's first two rows: the third has a line break in a cell.
+  // Every line of the saved file, the third row's two lines included.
   const [header, first, second, third, fourth] = file.split('\n');
-  const saved = [header, first, second].join('\n');
-  expect(copy).toBe(`\t${header}\n1\t${first}\n2\t${second}\n`);
+  expect(copy).toBe(`\t${header}\n1\t${first}\n2\t${second}\n3\t${third}\n4\t${fourth}\n`);
   const fields = (text: string) =>
     parseFinderCsv(text).rows.map(({ option: { id: _id, ...option }, ...row }) => ({
       ...row,
       option,
     }));
-  expect(parseFinderCsv(copy).rows.map((r) => r.city)).toEqual(['Testhaven', 'Examplia']);
-  expect(fields(copy)).toEqual(fields(saved));
+  const saved = fields(file);
+  expect(saved.map((r) => [r.city, r.notes])).toEqual([
+    ['Testhaven', undefined],
+    ['Examplia', 'lands MXP, returns from MXP'],
+    ['Port Sample', '* = stopover city on a "long" layover,\none ticket, connection protected'],
+  ]);
+  expect(fields(copy)).toEqual(saved);
   const cells = (line: string) =>
     [...line.matchAll(/(?:^|,)("(?:[^"]|"")*"|[^,]*)/g)].map((m) =>
       m[1].replace(/^"([\s\S]*)"$/, '$1').replace(/""/g, '"'),
@@ -958,18 +970,29 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
     ['', ...cells(header)],
     ['1', ...cells(first)],
     ['2', ...cells(second)],
+    ['3', ...cells(`${third}\n${fourth}`)],
   ]
     .map((r) => r.join('\t'))
     .join('\n');
-  expect(fields(commaView)).toEqual(fields(saved));
+  expect(commaView).toContain('layover,\none ticket');
+  expect(fields(commaView)).toEqual(saved);
+  // Part of a copy is the same rows.
+  expect(fields(`\t${header}\n2\t${second}\n`)).toEqual(saved.slice(1, 2));
 
-  // A TAB left inside a comma-split cell anywhere else is refused, never stored.
-  const refuse = (text: string) =>
-    expect(() => parseFinderCsv(text)).toThrow(/Pick the \.csv file the search saved/);
-  refuse(copy.replace('Testhaven,Portugal', 'Testhaven\tTown,Portugal'));
-  refuse(copy.replace(',OK,', ',O\tK,'));
-  refuse(`${copy}3\t${third}\n4\t${fourth}\n`);
-  refuse(`${header}\nTesthaven,Portugal\t1,${first.split(',').slice(2).join(',')}`);
+  // A TAB left inside a comma-split cell, a line without its number and a row
+  // cut short are refused, never stored or dropped unseen.
+  const refuse = (text: string, why = /Pick the \.csv file the search saved/) =>
+    expect(() => parseFinderCsv(text)).toThrow(why);
+  refuse(copy.replace('Testhaven,Portugal', 'Testhaven\tTown,Portugal'), /tab inside a cell/);
+  refuse(copy.replace(',OK,', ',O\tK,'), /tab inside a cell/);
+  refuse(
+    `${copy}5\tTruncated city\n`,
+    /Row 4 of that table \(Truncated city\) has no outbound date/,
+  );
+  refuse(`${commaView}\n4\tTruncated city`, /\(Truncated city\) has no outbound date/);
+  refuse(`${file}\tMadrid\n`, /tab inside a cell/);
+  refuse(`${header}\n${first}\n,Portugal,2027-03-12\n`, /Row 2 of that table has no city/);
+  refuse(`${header}\nTesthaven,Portugal\t1,${first.split(',').slice(2).join(',')}`, /tab inside/);
 
   // The row number is the line's, read before any cell: a quoted first cell,
   // a city with a comma in it and a quoted note read alike from the file, the
@@ -996,7 +1019,7 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   refuse(`${header}\n${first.replace(/^Testhaven,/, '"31\tTesthaven",')}`);
   refuse(`${header}\n${second.replace('"lands MXP', '"\tlands MXP')}`);
   refuse(`${header}\n31\t${first}`);
-  refuse(`\t${header}\n1\t${first}\n${second}\n`);
+  refuse(`\t${header}\n1\t${first}\n${second}\n`, /Line 3 of that copy has no row number/);
 });
 
 // The Finder tidy (issue #33). Family: a tidy keeps every distinct research
