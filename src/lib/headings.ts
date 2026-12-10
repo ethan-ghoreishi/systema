@@ -145,48 +145,48 @@ export function splitPlanByCity(markdown: string): PlanSegment[] {
   return segments;
 }
 
-/**
- * Which known city a `# heading` names (longest match, so "Bologna Centrale"
- * isn't taken for "Bologna" when both are legs); undefined if none.
- */
-export function cityOfHeading(heading: string, cityNames: string[]): string | undefined {
-  const t = heading.toLowerCase();
-  let best: string | undefined;
-  for (const c of cityNames) {
-    const name = c.trim();
-    if (name && t.includes(name.toLowerCase()) && (!best || name.length > best.length)) best = name;
-  }
-  return best;
-}
+const nameCharacter = /[\p{L}\p{M}\p{N}]/u;
+const namesByLength = (cities: string[]) =>
+  [...new Set(cities.map((city) => city.trim()).filter(Boolean))].sort(
+    (a, b) => b.length - a.length,
+  );
 
-/**
- * Every trip city a heading names, once each. A name inside a longer one it
- * matched ("Bologna" in "Bologna Centrale") is not a second city.
- */
-export function citiesNamed(heading: string, cityNames: string[]): string[] {
-  let t = heading.toLowerCase();
+/** Find complete city names, without counting a name inside a longer one. */
+export function citiesNamed(heading: string, cityNames: string[], matchCase = false): string[] {
+  let remaining = matchCase ? heading : heading.toLowerCase();
   const out: string[] = [];
-  const names = [...new Set(cityNames.map((c) => c.trim()).filter(Boolean))];
-  for (const name of names.sort((a, b) => b.length - a.length)) {
-    const n = name.toLowerCase();
-    if (!t.includes(n)) continue;
-    if (!out.some((o) => o.toLowerCase() === n)) out.push(name);
-    t = t.split(n).join(' '.repeat(n.length));
+  for (const city of namesByLength(cityNames)) {
+    const word = matchCase ? city : city.toLowerCase();
+    for (let at = remaining.indexOf(word); at >= 0; at = remaining.indexOf(word, at + 1)) {
+      const end = at + word.length;
+      if (nameCharacter.test(remaining.charAt(at - 1)) || nameCharacter.test(remaining.charAt(end)))
+        continue;
+      if (!out.includes(city)) out.push(city);
+      remaining = remaining.slice(0, at) + ' '.repeat(word.length) + remaining.slice(end);
+    }
   }
   return out;
 }
 
 /**
- * The one trip city a `# heading` is for: it names exactly one city and
- * starts with it ("# Verona", "# Verona — day two"). A heading that only
- * mentions a city ("# Getting to Tirana") or names two is no city's.
+ * A city heading starts with its full name. In a qualifier, a second name
+ * in its recorded spelling is a city label ("Venice — Tours"). Ordinary
+ * lower-case prose such as "Venice — tours" is part of the leading city's title.
  */
 export function headingCity(heading: string, cityNames: string[]): string | undefined {
-  const named = citiesNamed(heading, cityNames);
-  if (named.length !== 1) return undefined;
-  const t = heading.replace(/^[^\p{L}]+/u, '').toLowerCase();
-  const n = named[0].toLowerCase();
-  return t.startsWith(n) && !/\p{L}/u.test(t.charAt(n.length)) ? named[0] : undefined;
+  const label = heading.replace(/^[^\p{L}\p{N}]+/u, '');
+  const lower = label.toLowerCase();
+  const names = namesByLength(cityNames);
+  const city = names.find(
+    (name) =>
+      lower.startsWith(name.toLowerCase()) && !nameCharacter.test(label.charAt(name.length)),
+  );
+  if (!city) return;
+  const qualifier = label.slice(city.length);
+  const hasOther = citiesNamed(qualifier, names, label !== label.toUpperCase()).some(
+    (other) => other.toLowerCase() !== city.toLowerCase(),
+  );
+  return hasOther ? undefined : city;
 }
 
 /**
@@ -196,7 +196,7 @@ export function headingCity(heading: string, cityNames: string[]): string | unde
 export function cityBlock(planText: string, city: string, cityNames: string[]): string | undefined {
   const k = city.trim().toLowerCase();
   const blocks = splitByH1(planText).segments.filter(
-    (s) => cityOfHeading(s.city, cityNames)?.toLowerCase() === k,
+    (s) => headingCity(s.city, cityNames)?.toLowerCase() === k,
   );
   return blocks.length ? blocks.map((s) => s.text).join('\n\n') : undefined;
 }

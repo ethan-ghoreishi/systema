@@ -77,24 +77,28 @@ subscription.**
   called the usual allowance) and tick the trips worth
   comparing. The same table pastes from the file, the notebook or a spreadsheet
   without saying which: a notebook's row numbers, which a copy leaves without a
-  heading, are lined up rather than read as a column; a copy from JupyterLab's
-  Tab or Comma view reads exactly as the saved file does, a note running over
-  several lines included. A Tab-view line without its row number, a tab
-  anywhere else in a comma table, or a row with no city or outbound date
-  refuses the copy, naming the line or row: nothing is skipped. An
-  older copy of that kind filed each row as its own destination ("31 Nantes",
-  "33 Nantes"): Home offers **Tidy destinations**, and after you confirm, each
-  city becomes one destination in the same country only. Every option stays,
-  with its own note: an exact copy as it is (another device may have chosen
-  it), and a different option whose id is already taken under that id with the
-  record it came from added. Research is kept entry by entry, each once, with a ⁂
-  line between entries. A trip chosen from an old record moves to the tidied
-  destination only when one destination holds its option, the trip goes to
-  that city, and its outbound date, hub and flight are the option's; otherwise
-  its link stays as it was.
-  An option chosen or edited offline, or research added, on a record the tidy
-  removed comes back with the next sync, as does a backup from before the tidy
-  once restored, and is tidied in the same way; tidying again changes nothing.
+  heading, are lined up rather than read as a column. Both JupyterLab copy
+  views preserve the file's fields, including literal quotes. For a note with
+  a line break, use the saved CSV or JupyterLab's Tab view. The Comma view
+  cannot tell an unnumbered continuation from a damaged row, so the preview
+  names the line and asks for the CSV or Tab view. A stray tab in a comma cell
+  or a row with no city or outbound date is refused before import.
+
+  An older copy filed each row as its own destination ("31 Nantes", "33
+  Nantes"). Home offers **Tidy destinations**. On confirmation, records in the
+  same non-blank country join under the oldest destination. Every distinct
+  option ID and its note stays. If two versions would share an ID, both are
+  kept. Research entries are kept whole, including any ⁂ line someone wrote.
+  The tidy records which destination and option each move came from. A late
+  choice follows that record only when it identifies a single surviving
+  option. If the record is missing or leaves two possible versions, the trip
+  keeps its original link and all of its travel details.
+
+  The record of a tidy syncs with the other changes. Replaying a prior backup
+  or sync on a device that has that record adds no duplicate entries. A ZIP
+  restored into a fresh store brings back the research and options. If there
+  is no record of the tidy in that store, old links stay as saved and restored
+  research is kept whole, even if it overlaps an existing note.
   A table that can't be
   lined up is refused — as is one with two headings for one column (`Out date`
   and `Out Date`) or a time no clock shows. A blank return day stays unknown. The search's price map and its older calendar exports
@@ -163,6 +167,7 @@ subscription.**
   touch — the search's own figures, its links, when the fare was checked — and a
   fare you change yourself replaces the search's total rather than sitting
   under it.
+
 - **Before you go** — a card on the Plan tab: what is still unresolved, worked
   out rather than ticked. Every journey between places has its ticket: out, home
   and each hop in between, bought apart or not. One that rides on another ticket
@@ -205,8 +210,8 @@ subscription.**
   next departure and the reopened expense with no connection. Private: never in
   the journal, a cover, the trip pack or the shared photos. The card is open
   before the trip and folded from its start — leaving home (setting off for a
-  booked ride to the airport or station, where it has a time), or the first day
-  when leaving has no time — also with the app left open, when Next departure
+  booked ride to the airport or station, where its time plausibly meets the
+  departure), or the first day in the zone that supplied it when leaving has no time — also with the app left open, when Next departure
   carries the next ticket; a fold or unfold of your own is kept until the app is
   closed.
 - **Getting ready** — the half of a trip no booking covers: food, charging, the
@@ -223,8 +228,9 @@ subscription.**
   folds away again once the trip is under way (from the same start as **Tickets
   and documents**), and a fold of your own wins. Adding a line shows the list
   until you next come back to the app or the trip starts; a reword under way
-  keeps its line in view. A tick, skip or delete aimed at
-  a line reworded or deleted elsewhere is refused, never kept under old words.
+  keeps its line in view. A tick, skip, restore, delete or reword aimed at a line moved to a different
+  section or removed elsewhere is refused. The wording and section identify
+  your line, so an identical replacement in the same section looks the same.
   Each tick and edit is made to the trip as stored, so two quick ticks, or a
   sync landing between them, never undo each other. A line already on the list
   is refused by name rather than merged, and a save that fails — the trip
@@ -302,23 +308,23 @@ subscription.**
      Stops and says that every other city stays as it is — their text, places,
      order, visits and notes are not touched — exactly as the prompt's
      **Paste Verona plan** does. An answer with no city heading asks which
-     city's plan it replaces, or the whole trip's; **Edit plan** that changes one
-     city's block revises only that city. Each way in keeps its own scope: a
-     city's **Paste** button, in the prompt or on the Plan tab, revises that
-     city even when the answer has no heading, and is refused, writing nothing,
-     if the city is deleted before **Apply**; **Edit plan** revises the cities
-     whose blocks read differently — an indented `### Pyramid` is no longer a
-     place, so it counts, while re-wrapped lines do not; **Review Stops from
-     plan**, on Stops, reads the saved plan as it is and offers no editing. A
-     place from before places had cities, with neither a leg nor a plan city,
-     can be matched by any city's revision. A heading counts as a city's only
-     when it starts with that city's name ("Getting to Tirana" is no city's).
+     city's plan it replaces, or the whole trip's. **Paste revised plan** is on
+     the Plan tab. The Research prompt's **Paste Verona plan** is already
+     scoped to Verona and uses the saved plan from when the paste opened.
+     **Edit plan** reviews only the city blocks that change. An indented
+     `### Pyramid` no longer creates a Stop and counts as a change. Changes to
+     headings that cannot be assigned to one city ask for an explicit
+     whole-trip review. **Review Stops from plan** on Stops reads the saved
+     plan as it is. A place with neither a leg nor a plan city can be matched
+     by any city's revision. A city heading starts with its full name.
+     For example, `# Venice — tours` is Venice's plan and `# Venice — Tours`
+     is ambiguous on a trip that also goes to Tours.
      A city the trip returns to may have a block per visit; its plan is all of
      them — on the Plan tab's city filter and in its prompt too — and its answer
      replaces them with one where the first was.
      **Apply** checks again what was reviewed: text that also changes a city
      outside the revision, a heading that is no trip city's (mend it with
-     **Edit plan**, which reads such a plan as the whole trip's), or a saved
+     **Edit plan** and explicitly choose a whole-trip review), or a saved
      plan that a sync changed after the text was started is refused, saying
      what to do, and nothing is written. A place with no leg
      from one city's plan can be matched only by that city's places. A city whose places went to **Kept off
@@ -337,7 +343,10 @@ subscription.**
      exactly as taken, HEIC included; one this browser can't show offers
      **Save the original**. If storage fills part-way through a batch, the
      photos saved stay and **Retry** offers only the rest.
-     Plan edits save after review; journal text still autosaves.
+     Plan edits save after review; journal text still autosaves. Research
+     prompts derive default companion wording from the current party size
+     without rewriting what you type. Copying a prompt saves only the answers
+     you changed, and untouched answers follow the saved trip.
   3. **Expenses** — capture is an amount and one tap: stable quick picks set the category; city, currency, date, destination and
      payment default from the leg you're in; the rest is under More details.
      What was bought under a heading before is offered as a tap; choosing it

@@ -73,6 +73,8 @@
   let group = $state<PrepGroup>(kept?.group ?? 'other');
   let editing = $state<string | null>(kept?.from != null ? `own:${kept.from}` : null);
   let editText = $state(kept?.reword ?? '');
+  let editGroup = $state(kept?.fromGroup);
+  let replaced = $state(kept?.orphan ?? false);
   let error = $state('');
   $effect(() => {
     const all = { ...drafts() };
@@ -80,14 +82,25 @@
     const name = tripDisplayName(trip, cities);
     const draft: PrepDraft = { trip: cities.length ? name : (all[trip.id]?.trip ?? name) };
     if (adding && text.trim()) Object.assign(draft, { add: text, group });
-    if (editing) Object.assign(draft, { from: editing.slice(4), reword: editText });
+    if (editing)
+      Object.assign(draft, {
+        from: editing.slice(4),
+        fromGroup: editGroup,
+        reword: editText,
+        orphan,
+      });
     if (draft.add != null || draft.from != null) all[trip.id] = draft;
     else delete all[trip.id];
     remember(PREP_DRAFTS, all);
   });
   // The line being reworded was changed, put aside or removed elsewhere (a
   // sync, another tab): the words can't replace it, but they are never dropped.
-  const orphan = $derived(!!editing && !items.some((i) => i.key === editing));
+  const orphan = $derived(
+    !!editing && (replaced || !items.some((i) => i.key === editing && i.group === editGroup)),
+  );
+  $effect(() => {
+    if (orphan) replaced = true;
+  });
 
   const foldKey = $derived(`prep-open:${trip.id}`);
   let choices = $state<Record<string, boolean>>({});
@@ -145,7 +158,7 @@
   }
 
   async function saveRename(from: string) {
-    if (await write(() => renameOwnPrep(trip, from, editText))) editing = null;
+    if (await write(() => renameOwnPrep(trip, from, editText, editGroup))) editing = null;
   }
 
   async function addReworded() {
@@ -164,7 +177,7 @@
       {#each groups as [g, list] (g)}
         <span class="section-title">{GROUP_LABEL[g]}</span>
         {#each list as item (item.key)}
-          {#if editing === item.key}
+          {#if editing === item.key && !orphan}
             <div class="need">
               <input
                 class="field"
@@ -189,7 +202,7 @@
                   onchange={(e) => {
                     // The box as left, not the list as drawn: quick taps end where you did.
                     const value = e.currentTarget.checked;
-                    void write(() => setPrepDone(trip, item.key, value));
+                    void write(() => setPrepDone(trip, item.key, value, item.group));
                   }}
                 />
                 <span class="need-main">
@@ -205,20 +218,22 @@
                   aria-label={`Reword ${item.label}`}
                   onclick={() => {
                     editing = item.key;
+                    editGroup = item.group;
+                    replaced = false;
                     editText = item.label;
                   }}>Edit</button
                 >
                 <button
                   class="btn btn--ghost btn--sm"
                   aria-label={`Delete ${item.label}`}
-                  onclick={() => void write(() => setOwnPrep(trip, item.label, false))}
+                  onclick={() => void write(() => setOwnPrep(trip, item.label, false, item.group))}
                   >Delete</button
                 >
               {:else}
                 <button
                   class="btn btn--ghost btn--sm"
                   aria-label={`Not for this trip: ${item.label}`}
-                  onclick={() => void write(() => setPrepSkipped(trip, item.key, true))}
+                  onclick={() => void write(() => setPrepSkipped(trip, item.key, true, item.group))}
                   >Skip</button
                 >
               {/if}
@@ -239,13 +254,15 @@
               {#if item.own}
                 <button
                   class="btn btn--ghost btn--sm"
-                  onclick={() => void write(() => setPrepSkipped(trip, item.key, false))}
+                  onclick={() =>
+                    void write(() => setPrepSkipped(trip, item.key, false, item.group))}
                   >Restore</button
                 >
               {:else}
                 <button
                   class="btn btn--ghost btn--sm"
-                  onclick={() => void write(() => setPrepSkipped(trip, item.key, false))}
+                  onclick={() =>
+                    void write(() => setPrepSkipped(trip, item.key, false, item.group))}
                   >Bring back</button
                 >
               {/if}

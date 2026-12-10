@@ -91,14 +91,14 @@ const words = (t: string) =>
  * heading is no place, so it changes the city's plan though not its words.
  * null when the plan can't be read city by city (see planProblem).
  */
-function blocksByCity(text: string, cities: City[]): Map<string, string> | null {
+function blocksByCity(text: string, cities: City[], normalise = words): Map<string, string> | null {
   const segments = splitPlanByCity(text);
   if (!segments.length || planProblem(text, cities)) return null;
   const names = cityNames(cities);
   const out = new Map<string, string>();
   const add = (k: string, part: string) =>
     out.set(k, [out.get(k), part].filter(Boolean).join('\n'));
-  for (const s of segments) add(key(headingCity(s.city, names)!), words(s.text));
+  for (const s of segments) add(key(headingCity(s.city, names)!), normalise(s.text));
   // Words above the first heading are read as its city's (see splitPlanByCity).
   const first = key(headingCity(segments[0].city, names)!);
   for (const c of extractStopsFromPlan(
@@ -118,6 +118,35 @@ export function editedScope(before: string, after: string, cities: City[]): Revi
   const now = blocksByCity(after, cities);
   if (!was || !now) return null;
   return cityNames(cities).filter((n) => was.get(key(n)) !== now.get(key(n)));
+}
+
+/** Whitespace-only edits outside the reviewed cities leave their saved blocks intact. */
+export function keepOtherCityBlocks(
+  before: string,
+  text: string,
+  scope: string[],
+  cities: City[],
+): string {
+  const names = cityNames(cities);
+  const changed = new Set(scope.map(key));
+  const saved = new Map<string, string[]>();
+  for (const segment of splitPlanByCity(before)) {
+    const owner = key(headingCity(segment.city, names) ?? '');
+    const blocks = saved.get(owner) ?? [];
+    blocks.push(segment.text);
+    saved.set(owner, blocks);
+  }
+  return (
+    splitPlanByCity(text)
+      .map((segment) => {
+        const owner = key(headingCity(segment.city, names) ?? '');
+        const content = changed.has(owner)
+          ? segment.text
+          : (saved.get(owner)?.shift() ?? segment.text);
+        return content.trimEnd();
+      })
+      .join('\n\n') + '\n'
+  );
 }
 
 /**
@@ -156,12 +185,20 @@ export function scopeProblem(
   const bad = planProblem(text, cities);
   if (bad)
     return `${bad}, so it can't be told which part is whose. Correct the plan's headings with Edit plan first`;
-  const was = blocksByCity(previousText, cities);
-  if (!was) return null;
-  const now = blocksByCity(text, cities)!;
+  const exact = (block: string) => block.trimEnd();
+  const oldProblem = planProblem(previousText, cities);
+  if (oldProblem) return `${oldProblem} in the saved plan. Use Edit plan to review the whole trip`;
+  const was = blocksByCity(previousText, cities, exact);
+  if (!was) {
+    const kept = previousText.trim();
+    return kept && !text.trim().startsWith(`${kept}\n`)
+      ? 'This revision would remove unassigned saved plan text. Review the whole trip to replace it'
+      : null;
+  }
+  const now = blocksByCity(text, cities, exact)!;
   const keys = new Set(scope.map(key));
   const changed = cityNames(cities).filter(
-    (n) => !keys.has(key(n)) && was.get(key(n)) !== now.get(key(n)),
+    (n) => !keys.has(key(n)) && was.get(key(n)) !== now?.get(key(n)),
   );
   return changed.length
     ? `This text also changes ${changed.join(' and ')}'s plan, which this revision leaves as it is`

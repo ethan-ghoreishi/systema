@@ -15,11 +15,13 @@
   import FinderImport from '../components/FinderImport.svelte';
   import { isPast, optionDates, pounds, viewOpportunity } from '../lib/options';
   import {
+    chosenOption,
     createOpportunity,
     measuredFacts,
     NUMBERED,
     tidyDestinations,
     tidyNeeded,
+    tidyReceipts,
   } from '../lib/opportunities';
   import { nasBackup } from '../lib/nas.svelte';
   import {
@@ -142,10 +144,9 @@
   // going back to, and the research is already here.
   const chosenOppIds = $derived(
     new Set(
-      trips
-        .filter((t) => t.status !== 'done')
-        .map((t) => t.opportunityId)
-        .filter(Boolean),
+      ($oppsQ ?? [])
+        .filter((o) => trips.some((t) => t.status !== 'done' && chosenOption(t, o)))
+        .map((o) => o.id),
     ),
   );
   const ideas = $derived.by(() => {
@@ -188,7 +189,8 @@
   let importStatus = $state('');
   // Copies that carried a row number made one destination per row: offered
   // once, confirmed, and done in one write that keeps everything.
-  const tidy = $derived(!!$oppsQ && !!$citiesQ && tidyNeeded($oppsQ, trips, allCities));
+  const tidyQ = liveQuery(tidyReceipts);
+  const tidy = $derived(!!$oppsQ && tidyNeeded($oppsQ, trips, $tidyQ ?? []));
   const numbered = $derived(($oppsQ ?? []).some((o) => NUMBERED.test(o.city)));
   let confirmingTidy = $state(false);
   let tidyError = $state('');

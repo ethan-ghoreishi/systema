@@ -4,7 +4,6 @@
   import TopBar from '../components/TopBar.svelte';
   import { router, inTrip } from '../lib/router.svelte';
   import { scrollMemory } from '../lib/ui-memory';
-  import { updateTrip } from '../lib/trips';
   import {
     buildCityPrompt,
     buildResearchPrompt,
@@ -28,27 +27,13 @@
   const trip = $derived($tripQ);
   const cities = $derived($citiesQ ?? []);
 
-  // Local working copy: saved prefs win, otherwise defaults from the trip.
-  let prefs = $state<PromptPrefs | null>(null);
-  let loadedFor = $state<string | null>(null);
-  $effect(() => {
-    if (trip && loadedFor !== trip.id) {
-      prefs = promptPrefsFor(trip, cities);
-      loadedFor = trip.id;
-    }
-  });
-
-  // What every prompt uses: the answers as given, except a companions line
-  // still in the app's own wording, which follows the trip's party size now.
+  // Only fields touched here are local. Untouched fields follow the stored trip.
+  let edits = $state<Partial<PromptPrefs>>({});
+  const prefs = $derived(trip ? { ...promptPrefsFor(trip, cities), ...edits } : null);
   const answers = $derived(
     prefs && trip ? promptPrefsFor({ ...trip, promptPrefs: prefs }, cities) : null,
   );
   const promptText = $derived(answers && trip ? buildResearchPrompt(answers, trip, cities) : '');
-  // The form says what the prompts say, after a sync changes the party too.
-  $effect(() => {
-    if (prefs && answers && answers.companions !== prefs.companions)
-      prefs.companions = answers.companions;
-  });
 
   // Multi-city: one prompt per city, researched and pasted in order.
   const phaseCities = $derived(researchCities(cities));
@@ -64,41 +49,48 @@
   const nextCity = $derived(phaseCities.find((c) => !hasPlan(c.name))?.id);
 
   let status = $state('');
-  let revisionText = $state<string | null>(null);
-  // A city's answer speaks for that city alone, whatever headings it carries.
-  let revisionScope = $state<string[] | null>(null);
-  // The city an answer is pasted for, by name as it was then: deleted or
-  // renamed before Apply, the review refuses it rather than read it as the trip's.
-  let pasting = $state<{ cityId: string | null; city?: string } | null>(null);
+  let revision = $state<{ text: string; base: string; city?: string } | null>(null);
+  let pasting = $state<{ base: string; city?: string } | null>(null);
 
-  function remember() {
-    if (!prefs) return;
-    void updateTrip(id, { promptPrefs: $state.snapshot(prefs) }).catch(() => {
+  async function remember() {
+    const sent = { ...edits };
+    const keys = Object.keys(sent) as (keyof PromptPrefs)[];
+    if (!keys.length) return;
+    const patch = $state.snapshot(edits);
+    try {
+      await db.transaction('rw', db.trips, async () => {
+        const stored = await db.trips.get(id);
+        if (!stored) throw new Error('The trip was removed');
+        await db.trips.update(id, {
+          promptPrefs: { ...promptPrefsFor(stored, cities), ...stored.promptPrefs, ...patch },
+          updatedAt: Date.now(),
+        });
+      });
+      for (const key of keys) {
+        if (Object.is(edits[key], sent[key])) delete edits[key];
+      }
+    } catch {
       status = 'Copied, but your answers could not be saved for next time.';
-    });
+    }
   }
 
   function copyCity(cityId: string, name: string) {
     if (!answers || !trip) return;
     const copied = copyText(buildCityPrompt(answers, trip, cities, cityId), `${name} prompt`);
-    remember();
+    void remember();
     void copied.then((ok) => {
       if (ok)
         status = `${name} prompt copied — paste it into your AI assistant, then come back and paste ${name}'s plan.`;
     });
   }
 
-  async function savePasted(city: string | undefined, text: string) {
-    if (!trip) return;
-    // Review puts the answer into the plan (replaceCityBlock), so editing it
-    // there can only ever change this city's part.
-    revisionScope = city ? [city] : null;
-    revisionText = text;
+  async function savePasted(text: string) {
+    if (pasting) revision = { ...pasting, text };
   }
 
   function toggleInterest(tag: string) {
     if (!prefs) return;
-    prefs.interests = prefs.interests.includes(tag)
+    edits.interests = prefs.interests.includes(tag)
       ? prefs.interests.filter((t) => t !== tag)
       : [...prefs.interests, tag];
   }
@@ -108,7 +100,7 @@
     // Copy first, inside the tap: iOS refuses the clipboard after an await.
     const copied = copyText(promptText, 'Research prompt');
     // Then remember the answers with the trip, without holding up the copy.
-    remember();
+    void remember();
     void copied.then((ok) => {
       if (ok)
         status =
@@ -148,12 +140,12 @@
             <button
               class="chip"
               class:chip--on={prefs.mode === 'plan'}
-              onclick={() => (prefs!.mode = 'plan')}>Plan a new route</button
+              onclick={() => (edits.mode = 'plan')}>Plan a new route</button
             >
             <button
               class="chip"
               class:chip--on={prefs.mode === 'have-plan'}
-              onclick={() => (prefs!.mode = 'have-plan')}>I already have the plan</button
+              onclick={() => (edits.mode = 'have-plan')}>I already have the plan</button
             >
           </div>
           <p class="hint">
@@ -173,7 +165,7 @@
               <button
                 class="chip"
                 class:chip--on={prefs.pace === p}
-                onclick={() => (prefs!.pace = p)}>{p}</button
+                onclick={() => (edits.pace = p)}>{p}</button
               >
             {/each}
           </div>
@@ -186,7 +178,7 @@
               <button
                 class="chip"
                 class:chip--on={prefs.budget === b}
-                onclick={() => (prefs!.budget = b)}>{b}</button
+                onclick={() => (edits.budget = b)}>{b}</button
               >
             {/each}
           </div>
@@ -210,13 +202,13 @@
           <div class="stepper">
             <button
               class="btn btn--ghost stepper-btn"
-              onclick={() => (prefs!.museumsMax = Math.max(0, prefs!.museumsMax - 1))}
+              onclick={() => (edits.museumsMax = Math.max(0, prefs!.museumsMax - 1))}
               aria-label="Fewer museums">−</button
             >
             <span class="stepper-val">{prefs.museumsMax}</span>
             <button
               class="btn btn--ghost stepper-btn"
-              onclick={() => (prefs!.museumsMax = Math.min(4, prefs!.museumsMax + 1))}
+              onclick={() => (edits.museumsMax = Math.min(4, prefs!.museumsMax + 1))}
               aria-label="More museums">+</button
             >
           </div>
@@ -228,19 +220,29 @@
             id="p-companions"
             class="field"
             placeholder="e.g. partner; mother staying with family nearby"
-            bind:value={prefs.companions}
+            value={prefs.companions}
+            oninput={(e) => (edits.companions = e.currentTarget.value)}
           />
         </div>
 
         <div>
           <label class="label" for="p-hotel">Base / hotel (optional)</label>
-          <textarea id="p-hotel" class="field" rows="2" bind:value={prefs.hotel}></textarea>
+          <textarea
+            id="p-hotel"
+            class="field"
+            rows="2"
+            value={prefs.hotel}
+            oninput={(e) => (edits.hotel = e.currentTarget.value)}></textarea>
         </div>
 
         <div>
           <label class="label" for="p-constraints">Hard constraints (optional)</label>
-          <textarea id="p-constraints" class="field" rows="2" bind:value={prefs.constraints}
-          ></textarea>
+          <textarea
+            id="p-constraints"
+            class="field"
+            rows="2"
+            value={prefs.constraints}
+            oninput={(e) => (edits.constraints = e.currentTarget.value)}></textarea>
         </div>
 
         <div>
@@ -250,12 +252,18 @@
             class="field"
             rows="3"
             placeholder="Places from previous trips — used as context, not repeated as main stops."
-            bind:value={prefs.pastVisits}></textarea>
+            value={prefs.pastVisits}
+            oninput={(e) => (edits.pastVisits = e.currentTarget.value)}></textarea>
         </div>
 
         <div>
           <label class="label" for="p-notes">Anything else (optional)</label>
-          <textarea id="p-notes" class="field" rows="2" bind:value={prefs.notes}></textarea>
+          <textarea
+            id="p-notes"
+            class="field"
+            rows="2"
+            value={prefs.notes}
+            oninput={(e) => (edits.notes = e.currentTarget.value)}></textarea>
         </div>
       </div>
 
@@ -287,7 +295,7 @@
                 >
                 <button
                   class="btn btn--ghost btn--sm"
-                  onclick={() => (pasting = { cityId: c.id, city: c.name })}
+                  onclick={() => (pasting = { base: trip!.planText, city: c.name })}
                   >Paste {c.name} plan</button
                 >
               </div>
@@ -306,7 +314,7 @@
         </details>
       {:else}
         <button class="btn btn--primary" onclick={copyNow}>Copy prompt</button>
-        <button class="btn btn--ghost" onclick={() => (pasting = { cityId: null })}
+        <button class="btn btn--ghost" onclick={() => (pasting = { base: trip!.planText })}
           >Paste the plan you were given</button
         >
         <button class="btn btn--ghost" onclick={downloadNow}>Download prompt (.md)</button>
@@ -330,21 +338,22 @@
         : trip.planText.trim()
           ? 'Paste the plan. It replaces the plan of each city it has a “# City” heading for, and other cities stay as they are; with no such heading, you choose which plan it replaces. Review the new order and match renamed places before applying. Existing records are kept.'
           : 'Paste the plan. Review the new order and match renamed places before applying. Existing records are kept.'}
-      onSave={(text) => savePasted(pasting!.city, text)}
+      onSave={savePasted}
       onClose={() => (pasting = null)}
     />
   {/if}
 {/if}
 
-{#if revisionText != null && trip && $stopsQ && $citiesQ}
+{#if revision && trip && $stopsQ && $citiesQ}
   <PlanRevision
     {trip}
     {cities}
     stops={$stopsQ}
-    initialText={revisionText}
+    initialText={revision.text}
+    previousText={revision.base}
     mode="answer"
-    scope={revisionScope}
+    scope={revision.city ? [revision.city] : null}
     onSaved={() => (status = 'Plan and Stops updated. Personal information and history kept.')}
-    onClose={() => (revisionText = null)}
+    onClose={() => (revision = null)}
   />
 {/if}

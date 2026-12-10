@@ -1,7 +1,7 @@
 import { db, type City, type Trip } from './db';
 import { tripDepartures } from './readiness';
-import { tripHotelNights, tripShape, tripStartIso } from './trip-shape';
-import { HOME_TZ, instantToWall, timedInstant, wallToInstant } from './tz';
+import { setOffAt, tripHotelNights, tripShape, tripStartDayInstant } from './trip-shape';
+import { HOME_TZ, instantToWall, timedInstant } from './tz';
 
 /**
  * Getting yourself ready — the half of a trip no booking covers.
@@ -46,6 +46,10 @@ export const GROUP_LABEL: Record<PrepGroup, string> = {
 
 export function isPrepGroup(v: string | undefined): v is PrepGroup {
   return !!v && (GROUPS as string[]).includes(v);
+}
+
+function ownGroup(value: string | undefined): PrepGroup {
+  return isPrepGroup(value) ? value : 'other';
 }
 
 export interface PrepItem {
@@ -273,14 +277,13 @@ export function prepItems(trip: Trip, cities: City[]): PrepItem[] {
   }
   for (const text of trip.prep?.extra ?? []) {
     const key = `own:${text}`;
-    const group = groups[text];
     items.push({
       key,
       label: text,
       because: 'yours',
       // Where you filed it. Everything of your own used to land under the
       // flat, which is only right for the things about the flat.
-      group: isPrepGroup(group) ? group : 'other',
+      group: ownGroup(groups[text]),
       done: done.has(key),
       ...(skipped.has(key) ? { skipped: true } : {}),
       own: true,
@@ -317,30 +320,29 @@ export const PREP_WINDOW_DAYS = 7;
 export function prepIsDue(trip: Trip, cities: City[], now = Date.now()): boolean {
   if (trip.status === 'done') return false;
   if (trip.status === 'active') return true;
-  const deps = tripDepartures(trip, [...cities]);
-  if (!deps.length) return false;
-  const first = deps[0].at;
+  const departure = tripDepartures(trip, cities)[0];
+  if (!departure) return false;
+  const first = setOffAt(departure.at, departure);
   return first > now - 86_400_000 && first - now < PREP_WINDOW_DAYS * 86_400_000;
 }
 
 /**
  * Under way from leaving home, where its time is known — for a booked ride to
  * the airport or station, when you set off for it, not the flight it meets;
- * otherwise from the trip's first day (or an earlier timed departure). A later
+ * otherwise from the trip's first day in the zone that supplied it. A later
  * leg's timed departure is never taken for the start of a trip already begun.
  */
-export function tripUnderway(trip: Trip, cities: City[], now = Date.now()): boolean {
-  const deps = tripDepartures(trip, [...cities]);
-  const day = wallToInstant(tripStartIso(trip, cities), HOME_TZ);
+function tripStart(trip: Trip, cities: City[]): number | undefined {
+  const deps = tripDepartures(trip, cities);
   const out = deps.find((d) => d.key === 'outbound');
-  const first = out
-    ? out.serviceAt != null
-      ? out.latestLeave
-      : out.at
-    : day != null
-      ? Math.min(day, deps[0]?.at ?? day)
-      : deps[0]?.at;
-  return first != null && first <= now;
+  if (out) return setOffAt(out.at, out);
+  const day = tripStartDayInstant(trip, cities);
+  return day ?? deps[0]?.at;
+}
+
+export function tripUnderway(trip: Trip, cities: City[], now = Date.now()): boolean {
+  const start = tripStart(trip, cities);
+  return start != null && start <= now;
 }
 
 /**
@@ -387,15 +389,13 @@ async function writePrep(trip: Trip, change: (prep: Prep) => void): Promise<void
 
 const sameLine = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-/**
- * A line of your own is named by its words, which a reword or a delete on
- * another screen may have changed since this one was drawn: a tick, skip or
- * delete aimed at words no longer on the list is refused, never stored.
- */
-function current(prep: Prep, key: string): void {
-  const own = key.startsWith('own:') ? key.slice(4) : null;
-  if (own !== null && !prep.extra.includes(own))
-    throw new Error(`“${own}” is no longer on the list`);
+/** Own lines have only their text and section to identify them across devices. */
+function current(prep: Prep, trip: Trip, key: string, group?: PrepGroup): void {
+  if (!key.startsWith('own:')) return;
+  const own = key.slice(4);
+  if (!prep.extra.includes(own)) throw new Error(`“${own}” is no longer on the list`);
+  if (ownGroup(prep.groups[own]) !== (group ?? ownGroup(trip.prep?.groups?.[own])))
+    throw new Error(`“${own}” changed section. Check the current list before making this change`);
 }
 
 const forget = (prep: Prep, key: string) => {
@@ -414,22 +414,34 @@ export interface PrepDraft {
   add?: string;
   group?: PrepGroup;
   from?: string;
+  fromGroup?: PrepGroup;
+  orphan?: boolean;
   reword?: string;
 }
 export const PREP_DRAFTS = 'prep-drafts';
 
 /** Tick or untick one line. */
-export async function setPrepDone(trip: Trip, key: string, value: boolean): Promise<void> {
+export async function setPrepDone(
+  trip: Trip,
+  key: string,
+  value: boolean,
+  group?: PrepGroup,
+): Promise<void> {
   await writePrep(trip, (prep) => {
-    current(prep, key);
+    current(prep, trip, key, group);
     prep.done = value ? [...new Set([...prep.done, key])] : prep.done.filter((k) => k !== key);
   });
 }
 
 /** Put a line aside as not applying to this trip, or bring it back. */
-export async function setPrepSkipped(trip: Trip, key: string, value: boolean): Promise<void> {
+export async function setPrepSkipped(
+  trip: Trip,
+  key: string,
+  value: boolean,
+  group?: PrepGroup,
+): Promise<void> {
   await writePrep(trip, (prep) => {
-    current(prep, key);
+    current(prep, trip, key, group);
     prep.skipped = value
       ? [...new Set([...prep.skipped, key])]
       : prep.skipped.filter((k) => k !== key);
@@ -445,7 +457,7 @@ export async function setOwnPrep(
   trip: Trip,
   text: string,
   keep: boolean,
-  group: PrepGroup = 'other',
+  group?: PrepGroup,
 ): Promise<void> {
   const t = text.trim();
   if (!t) return;
@@ -456,9 +468,9 @@ export async function setOwnPrep(
       // A tick or skip an older version left under these words is not this new line's.
       forget(prep, `own:${t}`);
       prep.extra = [...prep.extra, t];
-      prep.groups[t] = group;
+      prep.groups[t] = group ?? 'other';
     } else {
-      current(prep, `own:${t}`);
+      current(prep, trip, `own:${t}`, group);
       prep.extra = prep.extra.filter((x) => x !== t);
       forget(prep, `own:${t}`);
       delete prep.groups[t];
@@ -467,12 +479,19 @@ export async function setOwnPrep(
 }
 
 /** Reword a line of your own, keeping its section and its tick. Never onto another line. */
-export async function renameOwnPrep(trip: Trip, from: string, to: string): Promise<void> {
+export async function renameOwnPrep(
+  trip: Trip,
+  from: string,
+  to: string,
+  fromGroup?: PrepGroup,
+): Promise<void> {
   const next = to.trim();
   const old = from.trim();
   if (!next || next === old) return;
   await writePrep(trip, (prep) => {
-    if (!prep.extra.includes(old)) throw new Error(`“${old}” is no longer on the list`);
+    current(prep, trip, `own:${old}`, fromGroup);
+    if (prep.skipped.includes(`own:${old}`))
+      throw new Error(`“${old}” was put aside while you were editing it`);
     const there = prep.extra.find((x) => x !== old && sameLine(x, next));
     if (there) throw new Error(`“${there}” is already on the list`);
     forget(prep, `own:${next}`);

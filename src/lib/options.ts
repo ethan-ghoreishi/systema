@@ -231,14 +231,8 @@ function fromTabView(src: string): string | null {
 }
 
 /**
- * A delimited table as rows of cells. A quote opens a quoted cell only where
- * the cell starts: a copied table isn't quoted at all, and a note that says
- * `a "long" layover` half-way through would otherwise swallow the rest of it.
- *
- * Copied from a notebook with its row numbers (JupyterLab's Comma view: a
- * TAB-led header, then numbered rows), a cell's line breaks come through bare,
- * so every line up to the next numbered one is still that cell's. Read with
- * commas, every TAB is counted in `tabs`.
+ * Read a saved delimited table, including cells framed by quotes. The raw
+ * numbered clipboard view has its own row boundary and bypasses quoting.
  */
 function tableRows(src: string, delimiter: string): { rows: string[][]; tabs: number } {
   const rows: string[][] = [];
@@ -251,15 +245,6 @@ function tableRows(src: string, delimiter: string): { rows: string[][]; tabs: nu
     row.push(cell.trim());
     cell = '';
     fresh = true;
-  };
-  const [first, second] = src.split('\n').filter((l) => l.trim());
-  const numbered = delimiter === '\t' && /^\t/.test(first ?? '') && /^\d+\t/.test(second ?? '');
-  // Whether the next line with anything on it, from `from`, goes on with the cell above.
-  const continues = (from: number): boolean => {
-    const end = src.indexOf('\n', from);
-    const line = src.slice(from, end < 0 ? undefined : end);
-    if (!line.trim()) return end >= 0 && continues(end + 1);
-    return !/^\d+\t/.test(line) && !CAPTION.test(line.trim());
   };
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
@@ -277,10 +262,7 @@ function tableRows(src: string, delimiter: string): { rows: string[][]; tabs: nu
       quoted = true;
       fresh = false;
     } else if (ch === delimiter) endCell();
-    else if (ch === '\n' && numbered && continues(i + 1)) {
-      cell += ch;
-      fresh = false;
-    } else if (ch === '\n') {
+    else if (ch === '\n') {
       endCell();
       rows.push(row);
       row = [];
@@ -347,6 +329,36 @@ const isHeader = (r: string[]) => {
   return names.includes('City') && names.includes('Out date');
 };
 
+/** The Comma view copies the cell's literal text and one row number per line. */
+function numberedTsv(src: string): string[][] | undefined {
+  const lines = src.split('\n');
+  const at = lines.findIndex((line) => line.includes('\t') && isHeader(line.split('\t')));
+  if (at < 0) return;
+  const head = lines[at].split('\t').map((cell) => cell.trim());
+  const rows = lines.slice(at + 1, lines.findLastIndex((line) => !!line.trim()) + 1);
+  if (head[0] && !rows.some((line) => /^\d+\t/.test(line))) return;
+  if (!head[0]) head.shift();
+  const body: string[][] = [];
+  for (const [i, line] of rows.entries()) {
+    const caption = /^(\d+) rows? [×x] (\d+) columns?$/.exec(line.trim());
+    if (i === rows.length - 1 && caption && +caption[1] === i && +caption[2] === head.length)
+      continue;
+    const number = /^\d+\t/.exec(line);
+    if (!number) {
+      throw new OptionParseError(
+        `Line ${at + i + 2} of that copy has no row number. Pick the .csv file the search saved, or copy it from JupyterLab’s Tab view.`,
+      );
+    }
+    body.push(
+      line
+        .slice(number[0].length)
+        .split('\t')
+        .map((cell) => cell.trim()),
+    );
+  }
+  return [head, ...body];
+}
+
 /**
  * The table and its header, as cells under the columns they belong to.
  *
@@ -360,11 +372,12 @@ const isHeader = (r: string[]) => {
  */
 function finderTable(text: string): { head: string[]; body: string[][] } {
   const pasted = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
-  const src = fromTabView(pasted) ?? pasted;
-  let head: string[] | undefined;
-  let body: string[][] = [];
-  for (const delimiter of ['\t', ',']) {
-    const { rows, tabs } = tableRows(src, delimiter);
+  const file = fromTabView(pasted);
+  const numbered = file == null ? numberedTsv(pasted) : undefined;
+  let [head, ...body]: [string[]?, ...string[][]] = numbered ?? [];
+  for (const delimiter of file == null ? ['\t', ','] : [',']) {
+    if (head) break;
+    const { rows, tabs } = tableRows(file ?? pasted, delimiter);
     const at = rows.findIndex(isHeader);
     if (at < 0) continue;
     // Read with commas, a TAB is never the file's: refused, never stored.
@@ -395,9 +408,9 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   // row of it. Anything else is, and has to line up (see parseFinderCsv).
   body = body.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)));
   const width = head.length;
-  const numbered = (r: string[]) => /^\d+$/.test(r[0]);
-  if (body.some((r) => r.length === width + 1)) {
-    if (!body.every((r) => numbered(r) && r.length <= width + 1))
+  const startsWithNumber = (r: string[]) => /^\d+$/.test(r[0]);
+  if (!numbered && body.some((r) => r.length === width + 1)) {
+    if (!body.every((r) => startsWithNumber(r) && r.length <= width + 1))
       throw new OptionParseError(
         'The rows of that table are not all as wide as its header, so its columns cannot be lined up. Pick the .csv file the search saved.',
       );
@@ -405,7 +418,7 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   }
   const city = head.indexOf('City');
   for (const [i, r] of body.entries())
-    if (r.length > width || (city === 0 && numbered(r)))
+    if (r.length > width || (!numbered && city === 0 && startsWithNumber(r)))
       throw new OptionParseError(
         `Row ${i + 1} of that table does not line up with its header. Pick the .csv file the search saved.`,
       );

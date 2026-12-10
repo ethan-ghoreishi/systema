@@ -25,6 +25,7 @@
     type PricedOption,
   } from '../lib/options';
   import {
+    chosenOption,
     chooseOption,
     deleteOpportunity,
     measuredFacts,
@@ -77,14 +78,15 @@
   // Chosen is per option, not per destination: a place you have been is a
   // place worth going back to, and the trip that was taken says nothing about
   // whether this week's fares are worth a look.
-  const tripFor = (optionId: string) => trips.find((t) => t.optionId === optionId);
-  const openTrip = $derived(trips.find((t) => t.opportunityId === id && t.status !== 'done'));
+  const tripFor = (optionId: string) =>
+    trips.find((t) => opp && chosenOption(t, opp)?.id === optionId);
+  const openTrip = $derived(trips.find((t) => opp && chosenOption(t, opp) && t.status !== 'done'));
   const visited = $derived(
     !!opp &&
       trips.some(
         (t) =>
           t.status === 'done' &&
-          (!opp.country || t.opportunityId === opp.id) &&
+          (!opp.country || chosenOption(t, opp)) &&
           ($citiesQ ?? []).some(
             (c) =>
               c.tripId === t.id && c.name.trim().toLowerCase() === opp.city.trim().toLowerCase(),

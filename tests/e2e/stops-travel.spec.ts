@@ -806,5 +806,35 @@ test('a fold follows the trip start and the time now, and only your choice overr
     'open',
     true,
   );
+  // The date belongs to New York. The 07:00 ride against a 06:30
+  // departure looks like yesterday in the readiness calculation, but cannot
+  // close any disclosure early.
+  const zoneTrip = await page.evaluate(async () => {
+    const { createTrip, addCity } = await import('/src/lib/trips.ts');
+    const { addStop } = await import('/src/lib/stops.ts');
+    const id = await createTrip('custom');
+    const ny = await addCity(id, 'New York', 'USD', {
+      tz: 'America/New_York',
+      arrival: '2027-03-12',
+      departure: '2027-03-12T06:30',
+      exit: { mode: 'flight', transferAt: '07:00' },
+    });
+    const boston = await addCity(id, 'Boston', 'USD', { tz: 'America/New_York' });
+    await addStop(id, 'Park', ny);
+    await addStop(id, 'Market', boston);
+    return id;
+  });
+  await wake('2027-03-12T04:59:00Z');
+  await page.goto(`/#/trip/${zoneTrip}/plan`);
+  await expect(docs).toHaveJSProperty('open', true);
+  await expect(ready).toHaveJSProperty('open', true);
+  await wake('2027-03-12T05:00:00Z');
+  await expect(docs).toHaveJSProperty('open', false);
+  await expect(ready).toHaveJSProperty('open', false);
+  await page.goto(`/#/trip/${zoneTrip}/stops`);
+  const ny = page.locator('details.stop-group', { hasText: 'New York' });
+  await expect(ny).toHaveJSProperty('open', true);
+  await wake('2027-03-12T11:30:00Z');
+  await expect(ny).toHaveJSProperty('open', false);
   await context.close();
 });

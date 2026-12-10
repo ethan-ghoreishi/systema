@@ -1,16 +1,11 @@
 ---
 id: research-and-revise-trip-plan
 proposalType: update
-reason: "Every way into a plan revision has one explicit scope: a city's Paste
-  keeps its city even when the answer has no heading, and is refused if that
-  city is deleted first; Edit plan revises the cities whose blocks read
-  differently, an indented heading included; Review Stops from plan reads the
-  saved plan with no editing. A place with neither a leg nor a plan city can be
-  matched by any city's revision, and a city the trip returns to is read whole
-  by the Plan tab filter and its prompt (change
-  20261209-revise-one-city-safely-tidy-finder-dupli-1aca)."
+reason: Plan readers share city ownership, drafts keep their original saved
+  base, scope must be clear before Apply, and copying saves the prompt fields
+  edited here.
 proposedBy: agent
-createdAt: 2026-12-10T19:14:26.462Z
+createdAt: 2026-12-10T20:09:10.468Z
 status: works
 presentation:
   title: Research and revise a plan
@@ -24,51 +19,44 @@ truth:
   steps:
     - actor: Traveller
       action: Choose research preferences and copy a trip or city prompt.
-      shows: A prompt is copied or offered through the copy fallback; a companions
-        answer still in the app's own default wording describes the current
-        party size.
-      changes: Preferences are remembered; the app makes no AI request.
+      shows: The default companions wording describes the current party in the
+        preview, city prompt, whole-trip prompt and download. Untouched answers
+        follow the saved trip and the app leaves typed input in place.
+      changes: Copy saves only the answers changed on this screen over the currently
+        stored trip. The app makes no AI request.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-12-10T00:00:00.000Z
+        method: test
+        at: 2026-12-10T20:08:34.152Z
+        note: every prompt on an open screen describes the party from the trip size now
     - actor: Traveller
-      action: Run the prompt outside Systema and paste the answer — through a city's
-        Paste plan, in the prompt or on the Plan tab, or the Plan tab's Paste
-        revised plan — edit the existing plan, or review Stops from the saved
-        plan on the Stops tab.
-      shows: Review Stops says which cities' plans it replaces and that every other
-        city stays as it is. A city's Paste revises that city even when the
-        answer has no heading; an answer naming no single city asks whether it
-        replaces one city's plan or the whole trip's; Edit plan reviews the
-        cities whose blocks read differently — an indented heading that is no
-        longer a place included, re-wrapped lines not — and the review follows
-        the text as it is edited again; Review Stops from plan reads the saved
-        plan as it is, with no editing. It shows extracted places, proposed
-        matches and retained places; a place two or more existing records could
-        be is marked and offers only those in-scope records (with leg and visit)
-        or a new place. A heading counts as a city's only when it starts with
-        that city's name; a place with no leg from one city's plan is offered
-        only to that city's rows, and one with neither a leg nor a plan city to
-        any city's. A city the trip returns to may have a block per visit; its
-        plan — on the Plan tab's city filter and in its prompt too — is all of
-        them, and its answer replaces them with one where the first was.
+      action: Run the prompt outside Systema. Paste the answer through the Research
+        prompt’s city action or the Plan tab’s Paste revised plan. You can also
+        use Edit plan on the Plan tab or Review Stops from plan on the Stops
+        tab.
+      shows: Review Stops names the scope and shows how the places match. A city paste
+        keeps the city and saved plan from when the paste opened. A paste
+        without clear city headings asks which plan it replaces. Edit plan keeps
+        the other blocks. If an unknown heading makes a mixed edit ambiguous,
+        choose a whole-trip review or correct the heading. Review Stops from
+        plan reads the saved text. The Plan filter, city prompt, Stop extractor
+        and revision share the leading city heading rule, so qualified and
+        repeated blocks for a city appear together.
       changes: The plan remains a draft until review is applied; a one-city answer is
         placed under that city's single heading, with any chatter kept under it.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-12-10T19:10:00.000Z
+        method: test
+        at: 2026-12-10T20:08:34.152Z
+        note: every way into a plan revision keeps its city scope, read as Stops are
+          read
     - actor: Traveller
       action: Decide each ambiguous place, review the other matches and apply the plan.
-      shows: Apply stays unavailable until every ambiguous place is decided, and while
-        the text changes a city outside the revision, carries a heading that is
-        no trip city's (Edit plan, which reads such a plan as the whole trip's,
-        mends it), is for a city no longer in the trip, or was started from a
-        saved plan that has since changed — each said with what to do; Apply
-        checks all of this again, with the places reviewed and which city may
-        keep each, and writes nothing if any fails. The plan and Stops update
-        together; a failed save retains the draft.
+      shows: Apply checks the saved base, city scope, reviewed places and matches. It
+        stops if the saved base changed, a city was removed, a scoped plan
+        touches another city or has an unowned heading, or a match is
+        unresolved. The plan and Stops save together and a refusal keeps the
+        draft.
       changes: "Only the cities in scope are revised: every other city's plan text and
         Stops (fields, on- or off-route state and relative order) are left as
         they were. Within scope, personal edits, visits, photos, bookings and
@@ -82,8 +70,10 @@ truth:
         plan's places off the route, as for the whole trip."
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-12-10T19:10:00.000Z
+        method: test
+        at: 2026-12-10T20:08:34.152Z
+        note: a scoped revision applies only text, matches and a saved plan that agree
+          with its scope
   endsWith: The revised plan and Stops are saved together with personal records retained.
   variations: []
   rules:
@@ -139,7 +129,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Every way into a plan revision has one explicit scope: a city's Paste keeps its city even when the answer has no heading, and is refused if that city is deleted first; Edit plan revises the cities whose blocks read differently, an indented heading included; Review Stops from plan reads the saved plan with no editing. A place with neither a leg nor a plan city can be matched by any city's revision, and a city the trip returns to is read whole by the Plan tab filter and its prompt (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+**Reason:** Plan readers share city ownership, drafts keep their original saved base, scope must be clear before Apply, and copying saves the prompt fields edited here.
 
 ## Goal
 
@@ -156,15 +146,15 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Choose research preferences and copy a trip or city prompt.
-   - Shows: A prompt is copied or offered through the copy fallback; a companions answer still in the app's own default wording describes the current party size.
-   - Changes: Preferences are remembered; the app makes no AI request.
+   - Shows: The default companions wording describes the current party in the preview, city prompt, whole-trip prompt and download. Untouched answers follow the saved trip and the app leaves typed input in place.
+   - Changes: Copy saves only the answers changed on this screen over the currently stored trip. The app makes no AI request.
 
-2. **Traveller** Run the prompt outside Systema and paste the answer — through a city's Paste plan, in the prompt or on the Plan tab, or the Plan tab's Paste revised plan — edit the existing plan, or review Stops from the saved plan on the Stops tab.
-   - Shows: Review Stops says which cities' plans it replaces and that every other city stays as it is. A city's Paste revises that city even when the answer has no heading; an answer naming no single city asks whether it replaces one city's plan or the whole trip's; Edit plan reviews the cities whose blocks read differently — an indented heading that is no longer a place included, re-wrapped lines not — and the review follows the text as it is edited again; Review Stops from plan reads the saved plan as it is, with no editing. It shows extracted places, proposed matches and retained places; a place two or more existing records could be is marked and offers only those in-scope records (with leg and visit) or a new place. A heading counts as a city's only when it starts with that city's name; a place with no leg from one city's plan is offered only to that city's rows, and one with neither a leg nor a plan city to any city's. A city the trip returns to may have a block per visit; its plan — on the Plan tab's city filter and in its prompt too — is all of them, and its answer replaces them with one where the first was.
+2. **Traveller** Run the prompt outside Systema. Paste the answer through the Research prompt’s city action or the Plan tab’s Paste revised plan. You can also use Edit plan on the Plan tab or Review Stops from plan on the Stops tab.
+   - Shows: Review Stops names the scope and shows how the places match. A city paste keeps the city and saved plan from when the paste opened. A paste without clear city headings asks which plan it replaces. Edit plan keeps the other blocks. If an unknown heading makes a mixed edit ambiguous, choose a whole-trip review or correct the heading. Review Stops from plan reads the saved text. The Plan filter, city prompt, Stop extractor and revision share the leading city heading rule, so qualified and repeated blocks for a city appear together.
    - Changes: The plan remains a draft until review is applied; a one-city answer is placed under that city's single heading, with any chatter kept under it.
 
 3. **Traveller** Decide each ambiguous place, review the other matches and apply the plan.
-   - Shows: Apply stays unavailable until every ambiguous place is decided, and while the text changes a city outside the revision, carries a heading that is no trip city's (Edit plan, which reads such a plan as the whole trip's, mends it), is for a city no longer in the trip, or was started from a saved plan that has since changed — each said with what to do; Apply checks all of this again, with the places reviewed and which city may keep each, and writes nothing if any fails. The plan and Stops update together; a failed save retains the draft.
+   - Shows: Apply checks the saved base, city scope, reviewed places and matches. It stops if the saved base changed, a city was removed, a scoped plan touches another city or has an unowned heading, or a match is unresolved. The plan and Stops save together and a refusal keeps the draft.
    - Changes: Only the cities in scope are revised: every other city's plan text and Stops (fields, on- or off-route state and relative order) are left as they were. Within scope, personal edits, visits, photos, bookings and linked Moments are retained; visited places removed from the route stay off it; a new place under a city the trip visits more than once stays unassigned; unticked checklist items the plan wrote and no longer lists are retired, while ticked, hand-added and older items stay; re-pasting a city brings its kept-off-route places back with their history. Each revised leg's new places go where that leg sits in the whole route; removing a city's whole block from a plan read city by city takes its plan's places off the route, as for the whole trip.
 
 ## Ends with

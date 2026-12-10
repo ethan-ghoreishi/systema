@@ -1,11 +1,10 @@
 ---
 id: follow-stops-and-record-visits
 proposalType: update
-reason: A leg folds once you have set off from it — for its booked ride to the
-  airport or station, when you leave for that — also while the page stays open
-  (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+reason: Leg headings fold at the actual departure or a plausible booked ride,
+  preserving explicit choices.
 proposedBy: agent
-createdAt: 2026-12-10T19:14:26.462Z
+createdAt: 2026-12-10T20:09:10.468Z
 status: works
 presentation:
   title: Follow Stops and record visits
@@ -18,18 +17,19 @@ truth:
   steps:
     - actor: Traveller
       action: Open the list or map, choose a city and open a Stop.
-      shows: Planned order, notes, visit guidance, checklists and available pins
-        appear; with two or more legs each leg's places sit under a heading with
-        their stop and visited counts, a leg you have set off from — its
-        departure, or the time you leave for its booked ride to the airport or
-        station — while a later leg follows starts folded, also while the page
-        stays open, an untimed leg never folds, and reordering shows every leg.
+      shows: On a multi-leg route, each leg has a heading with stop and visited
+        counts. A leg with a later leg to follow folds at its own departure or
+        when you set off for a plausible booked ride. Suspect timings do not
+        advance the fold. Untimed legs stay open by default. Reordering opens
+        every group.
       changes: The chosen view, and any fold or unfold the traveller makes, are
         remembered locally for the session, across opening a Stop and returning.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-12-10T19:10:00.000Z
+        method: test
+        at: 2026-12-10T20:08:34.152Z
+        note: a fold follows the trip start and the time now, and only your choice
+          overrides it
     - actor: Traveller
       action: Open directions for a Stop with a pin.
       shows: Google Maps opens for the destination.
@@ -104,7 +104,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** A leg folds once you have set off from it — for its booked ride to the airport or station, when you leave for that — also while the page stays open (change 20261209-revise-one-city-safely-tidy-finder-dupli-1aca).
+**Reason:** Leg headings fold at the actual departure or a plausible booked ride, preserving explicit choices.
 
 ## Goal
 
@@ -121,7 +121,7 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Open the list or map, choose a city and open a Stop.
-   - Shows: Planned order, notes, visit guidance, checklists and available pins appear; with two or more legs each leg's places sit under a heading with their stop and visited counts, a leg you have set off from — its departure, or the time you leave for its booked ride to the airport or station — while a later leg follows starts folded, also while the page stays open, an untimed leg never folds, and reordering shows every leg.
+   - Shows: On a multi-leg route, each leg has a heading with stop and visited counts. A leg with a later leg to follow folds at its own departure or when you set off for a plausible booked ride. Suspect timings do not advance the fold. Untimed legs stay open by default. Reordering opens every group.
    - Changes: The chosen view, and any fold or unfold the traveller makes, are remembered locally for the session, across opening a Stop and returning.
 
 2. **Traveller** Open directions for a Stop with a pin.

@@ -9,7 +9,7 @@ import {
   type StopGuide,
 } from './db';
 import { newId } from './ids';
-import { cityOfHeading, extractSections, type Section } from './headings';
+import { headingCity, extractSections, type Section } from './headings';
 import { alignToStop, keepMomentDate, zoneOf } from './moments';
 import { deletePhotosWhere, placeMomentPhotos } from './photos';
 
@@ -437,9 +437,9 @@ function toCandidate(name: string, body: string): StopCandidate {
   };
 }
 
-/** Resolve a `# <heading>` to a known city name (longest match), else the raw text. */
+/** Keep unknown labels for whole-plan and legacy imports. */
 function resolveCity(headingText: string, knownCities: string[]): string | undefined {
-  return cityOfHeading(headingText, knownCities) ?? (headingText.trim() || undefined);
+  return headingCity(headingText, knownCities) ?? (headingText.trim() || undefined);
 }
 
 /**

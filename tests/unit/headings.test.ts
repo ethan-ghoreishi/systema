@@ -157,6 +157,23 @@ describe('replaceCityBlock — paste one city at a time', () => {
     ]);
   });
 
+  it('uses the leading whole city name for qualified and repeated blocks', () => {
+    const names = ['Venice', 'Nice', 'Tours', 'York', 'New York'];
+    const plan =
+      '# Venice — tours\n### Arsenal\n# Nice\n### Port\n# Venice day two\n### Rialto\n# New York 2\n### Park';
+    expect(plansByCity(plan, names).map((s) => s.city)).toEqual(['Venice', 'Nice', 'New York']);
+    expect(cityBlock(plan, 'Venice', names)).toBe(
+      '# Venice — tours\n### Arsenal\n\n# Venice day two\n### Rialto',
+    );
+    expect(cityBlock(plan, 'Nice', names)).toBe('# Nice\n### Port');
+    expect(cityBlock(plan, 'York', names)).toBeUndefined();
+    expect(cityBlock('# Venice — Tours\n### Arsenal', 'Venice', names)).toBeUndefined();
+    expect(cityBlock('# Yorktown\n### Museum', 'York', names)).toBeUndefined();
+    const edited = replaceCityBlock(plan, 'Venice', '### Basilica', names);
+    expect(edited.match(/^# Venice/gm)).toEqual(['# Venice']);
+    expect(cityBlock(edited, 'New York', names)?.trim()).toBe('# New York 2\n### Park');
+  });
+
   it('counts a city inside a longer one it names once', () => {
     expect(citiesNamed('Bologna Centrale at dawn', ['Bologna', 'Bologna Centrale'])).toEqual([
       'Bologna Centrale',

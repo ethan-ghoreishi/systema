@@ -12,7 +12,7 @@ import {
 import { destTransferByCity, hotelNightCost, ukTransferByAirport } from './insights';
 import { currencyForCountry } from './currencies';
 import { scenarioPattern, type StopoverScenario } from './trip-shape';
-import { same } from './sync';
+import { canonical, same } from './sync';
 import { isIsoDay, suggestTz, HOME_TZ } from './tz';
 import {
   accommodationUndecided,
@@ -231,125 +231,159 @@ const cleanCity = (city: string) => city.replace(NUMBERED, '').trim();
 const movedId = (optionId: string, recordId: string, n = 1) =>
   `${optionId}~${recordId}${n > 1 ? `~${n}` : ''}`;
 
-/** Whether a trip still records the outbound it was chosen with from this option (see chooseOption). */
-const chosenFrom = (t: Trip, o: TripOption) =>
-  (t.outbound?.at ?? t.outbound?.day ?? '').slice(0, 10) === o.outDate &&
-  (t.outbound?.hub ?? '') === (o.outRoute[0] ?? '') &&
-  (t.outbound?.number ?? '') === (firstFlight(o.outFlights) ?? '');
-
-/**
- * Where a trip whose destination is gone now finds its option, where that can
- * be told: one destination holds it (its record's copy first), that
- * destination is the city the trip was chosen for — a leg of the trip carries
- * its name — and the trip still records that option's outbound. A trip keeps
- * no country, so a city of the same name elsewhere holding the same option,
- * unchanged, can't be told apart; anything less certain is left as it is.
- */
-function homeOf(
-  trip: Trip,
-  opps: Opportunity[],
-  cities: City[],
-): { opportunityId: string; optionId: string } | undefined {
-  if (!trip.optionId || !trip.opportunityId) return undefined;
-  if (opps.some((o) => o.id === trip.opportunityId)) return undefined;
-  const legs = cities
-    .filter((c) => c.tripId === trip.id)
-    .map((c) => destinationName(cleanCity(c.name)));
-  for (const optionId of [movedId(trip.optionId, trip.opportunityId), trip.optionId]) {
-    const holders = opps.filter((o) => o.options.some((x) => x.id === optionId));
-    if (!holders.length) continue;
-    const [home] = holders;
-    const option = home.options.find((x) => x.id === optionId)!;
-    return holders.length === 1 &&
-      legs.includes(destinationName(cleanCity(home.city))) &&
-      chosenFrom(trip, option)
-      ? { opportunityId: home.id, optionId }
-      : undefined;
-  }
-  return undefined;
+export function chosenOption(trip: Trip, destination: Opportunity): TripOption | undefined {
+  return trip.opportunityId === destination.id
+    ? destination.options.find((option) => option.id === trip.optionId)
+    : undefined;
 }
 
-/** The tidy's signature: a numbered destination, or a trip whose destination is gone but whose option is still held. */
-export function tidyNeeded(opps: Opportunity[], trips: Trip[], cities: City[]): boolean {
-  return opps.some((o) => NUMBERED.test(o.city)) || trips.some((t) => homeOf(t, opps, cities));
+const ENTRY_BREAK = '\n\n⁂\n\n';
+const TIDY_RECEIPT = 'finder-tidy:';
+
+interface TidyReceipt {
+  destination: string;
+  city: string;
+  country: string;
+  research: string[];
+  sources: { id: string; options: [original: string, kept: string, content: string][] }[];
+}
+
+/** Record evidence separately from user text and preserve the existing record shapes. */
+export async function tidyReceipts(): Promise<TidyReceipt[]> {
+  const rows = await db.kv.where('key').startsWith(TIDY_RECEIPT).toArray();
+  return rows.flatMap(({ value }) => {
+    const r = value as Partial<TidyReceipt> | null;
+    return r &&
+      typeof r.destination === 'string' &&
+      typeof r.city === 'string' &&
+      typeof r.country === 'string' &&
+      Array.isArray(r.research) &&
+      r.research.every((entry) => typeof entry === 'string') &&
+      Array.isArray(r.sources) &&
+      r.sources.every(
+        (source) =>
+          source &&
+          typeof source.id === 'string' &&
+          Array.isArray(source.options) &&
+          source.options.every(
+            (pair) =>
+              Array.isArray(pair) &&
+              pair.length === 3 &&
+              pair.every((id) => typeof id === 'string'),
+          ),
+      )
+      ? [r as TidyReceipt]
+      : [];
+  });
+}
+
+function researchEntries(o: Opportunity, history: TidyReceipt[]): string[] {
+  if (!o.research?.trim()) return [];
+  const matches = history.filter(
+    (r) => r.destination === o.id && r.research.join(ENTRY_BREAK) === o.research,
+  );
+  const proved = matches[0]?.research;
+  return proved && matches.every((r) => same(r.research, proved)) ? proved : [o.research];
+}
+
+const place = (o: Opportunity) => ({
+  city: destinationName(cleanCity(o.city)),
+  country: destinationName(o.country),
+});
+
+function homeOf(
+  sourceId: string,
+  optionId: string,
+  opps: Opportunity[],
+  history: TidyReceipt[],
+  seen = new Set<string>(),
+): { opportunityId: string; optionId: string } | undefined {
+  if (seen.has(sourceId)) return;
+  const sightings = history.flatMap(({ destination, city, country, sources }) =>
+    sources
+      .filter((source) => source.id === sourceId)
+      .map((source) => ({ destination, city, country, source })),
+  );
+  if (sightings.some(({ source }) => !source.options.some(([from]) => from === optionId))) return;
+  const moves = sightings.flatMap(({ destination, city, country, source }) =>
+    source.options
+      .filter(([from]) => from === optionId)
+      .map(([, kept, content]) => ({ destination, city, country, kept, content })),
+  );
+  if (!moves.length || !moves.every((m) => same(m, moves[0]))) return;
+  const { destination, city, country, kept } = moves[0];
+  const current = opps.find((o) => o.id === destination);
+  if (!current) return homeOf(destination, kept, opps, history, new Set([...seen, sourceId]));
+  if (same(place(current), { city, country }) && current.options.some((o) => o.id === kept))
+    return { opportunityId: destination, optionId: kept };
+}
+
+function lateChoice(trip: Trip, opps: Opportunity[], history: TidyReceipt[]) {
+  if (!trip.opportunityId || !trip.optionId || opps.some((o) => o.id === trip.opportunityId))
+    return;
+  return homeOf(trip.opportunityId, trip.optionId, opps, history);
+}
+
+export function tidyNeeded(opps: Opportunity[], trips: Trip[], history: TidyReceipt[]): boolean {
+  return opps.some((o) => NUMBERED.test(o.city)) || trips.some((t) => lateChoice(t, opps, history));
 }
 
 export interface TidyPlan {
   put: Opportunity[];
   remove: string[];
-  trips: { id: string; opportunityId: string; optionId?: string }[];
+  trips: { id: string; opportunityId: string; optionId: string }[];
+  receipts: TidyReceipt[];
 }
 
-/**
- * The line a tidy sets between the research of the records it joins, so each
- * record's research — an entry — can be told whole again: one that comes back
- * is found exactly, and one that is only a part of another ("Bus 16" in a
- * longer note) is never taken to be held.
- */
-const ENTRY_BREAK = '\n\n⁂\n\n';
-const entries = (research = '') =>
-  research
-    .split(/\n[ \t]*⁂[ \t]*\n/)
-    .map((e) => e.trim())
-    .filter(Boolean);
-
-/**
- * What tidying changes, worked out without writing. Each numbered record
- * joins the destinations with its clean city and the same country; a blank
- * country is only renamed, never merged. The oldest of a group survives under
- * the clean name, holding every option with its own id and note — even an
- * exact copy, which a device that has not yet seen the tidy may have chosen,
- * and an option whose id it holds with other content (see movedId) — and each
- * distinct research entry once, compared whole (see ENTRY_BREAK). Trips follow
- * their option and keep its id where it kept its own. Running it again, or on
- * a record a sync or restore brings back, adds nothing it already holds.
- */
+/** Build the tidy and its evidence from the same opportunity and trip records. */
 export function tidyPlan(
   opps: Opportunity[],
   trips: Trip[],
-  cities: City[],
+  history: TidyReceipt[],
   now = Date.now(),
 ): TidyPlan {
-  const place = (o: Opportunity) =>
-    destinationName(o.country)
-      ? `${destinationName(cleanCity(o.city))}|${destinationName(o.country)}`
-      : `#${o.id}`;
-  const plan: TidyPlan = { put: [], remove: [], trips: [] };
-  const moved = new Map<string, { opportunityId: string; options: Map<string, string> }>();
-  const done = new Set<string>();
+  const plan: TidyPlan = { put: [], remove: [], trips: [], receipts: [] };
+  const processed = new Set<string>();
   for (const numbered of opps.filter((o) => NUMBERED.test(o.city))) {
-    const k = place(numbered);
-    if (done.has(k)) continue;
-    done.add(k);
-    const [survivor, ...rest] = opps
-      .filter((o) => place(o) === k)
-      .sort((a, b) => a.createdAt - b.createdAt);
+    if (processed.has(numbered.id)) continue;
+    const destination = place(numbered);
+    const [survivor, ...rest] = (
+      destination.country ? opps.filter((o) => same(place(o), destination)) : [numbered]
+    ).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    for (const o of [survivor, ...rest]) processed.add(o.id);
     const options = [...survivor.options];
-    let research = survivor.research;
+    const research = new Set(researchEntries(survivor, history));
+    const sources: TidyReceipt['sources'] = [];
+    const reserved = new Set(
+      history
+        .filter((r) => r.destination === survivor.id)
+        .flatMap((r) => r.sources.flatMap((s) => s.options.map(([, kept]) => kept))),
+    );
     for (const other of rest) {
-      const ids = new Map<string, string>();
+      const ids: TidyReceipt['sources'][number]['options'] = [];
       for (const option of other.options) {
-        // Its own id, else the next derived one: the first that is free (the
-        // option goes there) or already holds it exactly (nothing to add).
         let id = option.id;
         for (let n = 1; ; n += 1) {
           const held = options.find((o) => o.id === id);
-          if (!held) options.push({ ...option, id });
-          if (!held || same(held, { ...option, id })) break;
+          if (held && same(held, { ...option, id })) break;
+          if (!held && !reserved.has(id)) {
+            options.push({ ...option, id });
+            break;
+          }
           id = movedId(option.id, other.id, n);
         }
-        if (id !== option.id) ids.set(option.id, id);
+        ids.push([option.id, id, canonical(option)]);
       }
-      for (const entry of entries(other.research))
-        if (!entries(research).includes(entry))
-          research = research?.trim() ? `${research.trimEnd()}${ENTRY_BREAK}${entry}` : entry;
-      moved.set(other.id, { opportunityId: survivor.id, options: ids });
+      for (const entry of researchEntries(other, history)) research.add(entry);
+      sources.push({ id: other.id, options: ids });
       plan.remove.push(other.id);
     }
+    const receipt = { destination: survivor.id, ...destination, research: [...research], sources };
+    if (sources.length && !history.some((r) => same(r, receipt))) plan.receipts.push(receipt);
     plan.put.push({
       ...survivor,
       city: cleanCity(survivor.city),
-      ...(research !== undefined ? { research } : {}),
+      ...(research.size ? { research: [...research].join(ENTRY_BREAK) } : {}),
       options,
       updatedAt: now,
     });
@@ -358,45 +392,33 @@ export function tidyPlan(
     ...opps.filter((o) => !plan.remove.includes(o.id) && !plan.put.some((p) => p.id === o.id)),
     ...plan.put,
   ];
-  for (const t of trips) {
-    const to = t.opportunityId ? moved.get(t.opportunityId) : undefined;
-    if (to) {
-      const optionId = t.optionId && to.options.get(t.optionId);
-      plan.trips.push({
-        id: t.id,
-        opportunityId: to.opportunityId,
-        ...(optionId ? { optionId } : {}),
-      });
-    } else {
-      // Chosen on a device that had not seen the tidy: relink to where the
-      // option now is, keeping its id.
-      const home = homeOf(t, after, cities);
-      if (home)
-        plan.trips.push({
-          id: t.id,
-          opportunityId: home.opportunityId,
-          ...(home.optionId !== t.optionId ? { optionId: home.optionId } : {}),
-        });
-    }
+  const evidence = [...history, ...plan.receipts];
+  for (const trip of trips) {
+    const before = opps.find((o) => o.id === trip.opportunityId);
+    // A destination that still existed must actually have held the chosen option.
+    if (before && !chosenOption(trip, before)) continue;
+    const home = lateChoice(trip, after, evidence);
+    if (home) plan.trips.push({ id: trip.id, ...home });
   }
   return plan;
 }
 
-/** Tidy numbered duplicates in one write over destinations and trips. */
+/** Tidy numbered duplicates and save the basis for late repairs in one transaction. */
 export async function tidyDestinations(): Promise<{
   merged: number;
   renamed: number;
   relinked: number;
 }> {
-  return db.transaction('rw', db.opportunities, db.trips, db.cities, async () => {
+  return db.transaction('rw', db.opportunities, db.trips, db.kv, async () => {
     const plan = tidyPlan(
       await db.opportunities.toArray(),
       await db.trips.toArray(),
-      await db.cities.toArray(),
+      await tidyReceipts(),
     );
     await db.opportunities.bulkPut(plan.put);
     await db.opportunities.bulkDelete(plan.remove);
     for (const { id, ...patch } of plan.trips) await db.trips.update(id, patch);
+    await db.kv.bulkAdd(plan.receipts.map((value) => ({ key: TIDY_RECEIPT + newId(), value })));
     return { merged: plan.remove.length, renamed: plan.put.length, relinked: plan.trips.length };
   });
 }

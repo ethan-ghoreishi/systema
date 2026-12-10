@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { chosenOption } from '../../lib/opportunities';
   import { untrack } from 'svelte';
   import { liveQuery } from 'dexie';
   import { db, type Trip } from '../../lib/db';
@@ -29,7 +30,7 @@
   const researchQ = liveQuery(async () =>
     trip.opportunityId ? ((await db.opportunities.get(trip.opportunityId)) ?? null) : null,
   );
-  const research = $derived($researchQ ?? null);
+  const research = $derived($researchQ && chosenOption(trip, $researchQ) ? $researchQ : null);
 
   // A trip with no time on it yet: what is known so far, and the way to add more.
   const isDraft = $derived(

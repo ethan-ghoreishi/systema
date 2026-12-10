@@ -1469,6 +1469,44 @@ test('every way into a plan revision keeps its city scope, read as Stops are rea
   await sheet.getByRole('button', { name: 'Cancel' }).click();
   expect(await unchanged()).toEqual(before);
 
+  // A concurrent plan write while the Prompt paste is still open doesn't
+  // become the draft's base. The newer saved plan and route must survive.
+  const stale = await seedVeronaTirana(page);
+  await page.goto(`/#/trip/${stale.trip}/prompt`);
+  await page.getByRole('button', { name: 'Paste Verona plan' }).click();
+  await sheet.getByLabel('Plan text').fill('# Verona\n## Route\n### Arena\nAn earlier draft');
+  const updated = stale.planText.replace('Roman arena', 'New on the other device');
+  await page.evaluate(
+    async ([trip, planText]) => {
+      const { db } = await import('/src/lib/db.ts');
+      await db.trips.update(trip, { planText });
+    },
+    [stale.trip, updated] as const,
+  );
+  await sheet.getByRole('button', { name: 'Review Stops' }).click();
+  await expect(sheet.getByRole('alert')).toContainText(
+    'The saved plan changed after this text was started',
+  );
+  await expect(sheet.getByRole('button', { name: 'Apply plan' })).toBeDisabled();
+  expect((await tripState(page, stale.trip)).planText).toBe(updated);
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+
+  // A new unknown heading inside a named city may not silently expand an
+  // edit to the whole trip, including a different city's existing route.
+  const mixed = await seedVeronaTirana(page);
+  const mixedBefore = await tripState(page, mixed.trip);
+  await page.goto(`/#/trip/${mixed.trip}/plan`);
+  await page.getByRole('button', { name: 'Edit plan' }).click();
+  await page
+    .getByLabel('Itinerary (Markdown)')
+    .fill(mixed.planText.replace('# Tirana', '# Transport notes\nTake the bus\n# Tirana'));
+  await page.getByRole('button', { name: 'Review Stops' }).click();
+  await expect(sheet.getByLabel('Which plan does this edit replace?')).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Review Stops' })).toBeDisabled();
+  await expect(sheet.getByRole('button', { name: 'Apply plan' })).toHaveCount(0);
+  expect(await tripState(page, mixed.trip)).toEqual(mixedBefore);
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+
   // Edit plan: blank lines and trailing spaces in Tirana's block are layout,
   // but an indented heading is no place, so it changes Tirana's plan — the
   // review says so, and only then does Pyramid leave the route.
@@ -1581,15 +1619,15 @@ test('a city the trip returns to reads whole on the Plan tab and in its prompt, 
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
-  const viennaA = '# Vienna\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket';
-  const viennaB = '# Vienna\n## Route\n### Prater\nWheel\n### Hofburg\nPalace';
+  const viennaA = '# Vienna — tours\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket';
+  const viennaB = '# Vienna, day two\n## Route\n### Prater\nWheel\n### Hofburg\nPalace';
   const { trip, legs } = await page.evaluate(async (planText) => {
     const load = (p: string) => import(/* @vite-ignore */ p);
     const { db } = await load('/src/lib/db.ts');
     const { createTrip, addCity } = await load('/src/lib/trips.ts');
     const st = await load('/src/lib/stops.ts');
     const trip = await createTrip('custom');
-    for (const name of ['Vienna', 'Salzburg', 'Vienna']) await addCity(trip, name, 'EUR');
+    for (const name of ['Vienna', 'Salzburg', 'Vienna', 'Tours']) await addCity(trip, name, 'EUR');
     await db.trips.update(trip, { planText });
     const cities = await db.cities.where('tripId').equals(trip).sortBy('order');
     await st.importStopsFromPlan(trip, planText, [], cities);
@@ -1600,14 +1638,14 @@ test('a city the trip returns to reads whole on the Plan tab and in its prompt, 
           cityId: cities[['Prater', 'Hofburg'].includes(s.name) ? 2 : 0].id,
         });
     return { trip, legs: cities.map((c: any) => c.id) };
-  }, `${viennaA}\n# Salzburg\n## Route\n### Fortress\nAbove the river\n${viennaB}\n`);
+  }, `${viennaA}\n# Salzburg\n## Route\n### Fortress\nAbove the river\n${viennaB}\n# Tours\n## Route\n### Cathedral\n`);
   const sheet = page.locator('dialog[open]');
   const chips = page.locator('.city-filter .chip');
   const prose = page.locator('article.prose');
   // The Plan tab: one chip per city, and Vienna's shows both its visits.
   const planTab = async (vienna: string[], not: string[]) => {
     await page.goto(`/#/trip/${trip}/plan`);
-    await expect(chips).toHaveText(['All cities', 'Vienna', 'Salzburg']);
+    await expect(chips).toHaveText(['All cities', 'Vienna', 'Salzburg', 'Tours']);
     await chips.filter({ hasText: 'Vienna' }).click();
     for (const place of vienna) await expect(prose).toContainText(place);
     for (const place of not) await expect(prose).not.toContainText(place);
@@ -1662,6 +1700,7 @@ test('a city the trip returns to reads whole on the Plan tab and in its prompt, 
     ['Fortress', legs[1]],
     ['Mirabell', legs[1]],
     ['Prater', legs[2]],
+    ['Cathedral', legs[3]],
   ]);
   expect(errors).toEqual([]);
 });
@@ -1760,14 +1799,17 @@ test('a repeated city keeps a block per visit, and a stray heading is mended wit
   await expect(sheet.getByRole('button', { name: 'Apply plan' })).toBeDisabled();
   await sheet.getByRole('button', { name: 'Cancel' }).click();
   expect(await tripState(page, vt)).toEqual(before);
-  // Edit plan is never stopped by it: an edit that leaves the heading in place
-  // applies as the whole trip's...
+  // Edit plan can explicitly review the whole trip when it has an unowned heading.
   await page.goto(`/#/trip/${vt}/plan`);
   const editor = page.getByLabel('Itinerary (Markdown)');
   await page.getByRole('button', { name: 'Edit plan' }).click();
   await editor.fill(before.planText.replace('Concrete', 'Concrete steps'));
   await page.getByRole('button', { name: 'Review Stops' }).click();
-  await expect(sheet.locator('.revision-problem')).toHaveCount(0);
+  await sheet
+    .getByLabel('Which plan does this edit replace?')
+    .selectOption({ label: "The whole trip's plan" });
+  await sheet.getByRole('button', { name: 'Review Stops' }).click();
+  await expect(sheet.locator('.revision-scope')).toHaveText("Replaces the whole trip's plan.");
   await applied();
   // ...and so does mending the heading, with every place, visit and note kept.
   await page.getByRole('button', { name: 'Edit plan' }).click();
@@ -1775,7 +1817,11 @@ test('a repeated city keeps a block per visit, and a stray heading is mended wit
     (await tripState(page, vt)).planText.replace('# Trip overview', '**Trip overview**'),
   );
   await page.getByRole('button', { name: 'Review Stops' }).click();
-  await expect(sheet.locator('.revision-problem')).toHaveCount(0);
+  await sheet
+    .getByLabel('Which plan does this edit replace?')
+    .selectOption({ label: "The whole trip's plan" });
+  await sheet.getByRole('button', { name: 'Review Stops' }).click();
+  await expect(sheet.locator('.revision-scope')).toHaveText("Replaces the whole trip's plan.");
   await applied();
   const mended = await tripState(page, vt);
   expect(mended.planText).not.toMatch(/^# Trip overview/m);

@@ -863,12 +863,12 @@ it('reads equivalent Finder file and clipboard rows without shifting columns', (
     expected,
   );
 
-  // Copied out of a notebook with pandas (to_clipboard): tabs, quoted where it
-  // has to be, a row number under a blank heading.
+  // A spreadsheet can explicitly frame multiline cells with quotes in an unnumbered table.
   const q = (c: string) => (/["\t\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
   const tsv = (rows: string[][]) => rows.map((r) => r.map(q).join('\t')).join('\n');
   const numbered = cells.map((r, i) => [String(i + 1), ...r]);
-  expect(fields(tsv([['', ...head], ...numbered]))).toEqual(expected);
+  expect(fields(tsv([head, ...cells]))).toEqual(expected);
+  expect(() => fields(tsv([['', ...head], ...numbered]))).toThrow(/no row number.*Tab view/);
   // Selected and copied on screen: the browser drops the blank heading and
   // quotes nothing, so every row is one cell wider than the header, a note may
   // start with or contain a quotation mark, and nothing shows as NaN.
@@ -907,10 +907,10 @@ it('reads equivalent Finder file and clipboard rows without shifting columns', (
     /two columns called “Out £pp”/,
   );
   refuse(tsv([head, cells[0], [...cells[1], 'extra']]), /not all as wide/);
-  refuse(tsv([head, numbered[0], cells[1]]), /not all as wide/);
+  refuse(tsv([head, numbered[0], cells[1]]), /no row number/);
   refuse(tsv([head, [...cells[0], 'x', 'y']]), /not line up|not all as wide/);
-  // A row number, with the tail of the row cut off: as wide as the header, but shifted.
-  refuse(tsv([head, numbered[0].slice(0, 24)]), /does not line up/);
+  // A numbered clipboard row with its optional final blank cell removed.
+  expect(fields(tsv([head, numbered[0].slice(0, 24)]))).toEqual(expected.slice(0, 1));
   refuse(`${head.join(',')}\n"${cells[0][0]},${cells[0].slice(1).join(',')}`, /never closed/);
   // The other tables a search saves, pasted the same way.
   refuse(
@@ -975,7 +975,9 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
     .map((r) => r.join('\t'))
     .join('\n');
   expect(commaView).toContain('layover,\none ticket');
-  expect(fields(commaView)).toEqual(saved);
+  expect(() => fields(commaView)).toThrow(/Line 5.*no row number.*Tab view/);
+  const singleLineCommaView = commaView.split('\n').slice(0, 3).join('\n');
+  expect(fields(singleLineCommaView)).toEqual(saved.slice(0, 2));
   // Part of a copy is the same rows.
   expect(fields(`\t${header}\n2\t${second}\n`)).toEqual(saved.slice(1, 2));
 
@@ -989,7 +991,7 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
     `${copy}5\tTruncated city\n`,
     /Row 4 of that table \(Truncated city\) has no outbound date/,
   );
-  refuse(`${commaView}\n4\tTruncated city`, /\(Truncated city\) has no outbound date/);
+  refuse(`${singleLineCommaView}\n4\tTruncated city`, /\(Truncated city\) has no outbound date/);
   refuse(`${file}\tMadrid\n`, /tab inside a cell/);
   refuse(`${header}\n${first}\n,Portugal,2027-03-12\n`, /Row 2 of that table has no city/);
   refuse(`${header}\nTesthaven,Portugal\t1,${first.split(',').slice(2).join(',')}`, /tab inside/);
@@ -998,7 +1000,9 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   // a city with a comma in it and a quoted note read alike from the file, the
   // Tab view and the Comma view.
   const quotedFirst = first.replace(/^Testhaven,/, '"Testhaven",');
-  const commaCity = second.replace(/^Examplia,/, '"Examplia, Lombardy",');
+  const commaCity = second
+    .replace(/^Examplia,/, '"Examplia, Lombardy",')
+    .replace('"lands MXP, returns from MXP"', '"""Check"""');
   const quotedFile = [header, quotedFirst, commaCity].join('\n');
   const quotedTabView = `\t${header}\n1\t${quotedFirst}\n2\t${commaCity}\n`;
   const quotedCommaView = [
@@ -1014,6 +1018,9 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   ]);
   expect(fields(quotedTabView)).toEqual(fields(quotedFile));
   expect(fields(quotedCommaView)).toEqual(fields(quotedFile));
+  expect(fields(quotedCommaView)[1].notes).toBe('"Check"');
+  refuse(`${quotedCommaView}\nTruncated city`, /Line 4.*no row number.*Tab view/);
+  refuse(`${quotedCommaView}\n3 rows × 24 columns`, /Line 4.*no row number/);
   // A TAB is refused before a cell is trimmed, quoted or not, and a row number
   // only counts under the Tab view's TAB-led header, on every row.
   refuse(`${header}\n${first.replace(/^Testhaven,/, '"31\tTesthaven",')}`);
@@ -1040,20 +1047,13 @@ it('a tidy keeps every research entry and option id, and a replay adds nothing',
     ({ id, city, country: 'France', createdAt: at, options: [], ...extra }) as Opportunity;
   // As chooseOption leaves a trip: a leg named after the destination, and the
   // option's outbound.
-  const cities: City[] = [];
-  const trip = (id: string, opportunityId: string, o: TripOption, leg = '33\tNantes') => {
-    cities.push({ id: `leg-${id}`, tripId: id, name: leg, currency: 'EUR', order: 0 });
-    return {
+  const trip = (id: string, opportunityId: string, o: TripOption) =>
+    ({
       id,
       opportunityId,
       optionId: o.id,
-      outbound: {
-        at: `${o.outDate}T${o.outDep}`,
-        hub: o.outRoute[0],
-        number: o.outFlights?.split('+')[0].trim(),
-      },
-    } as Trip;
-  };
+      outbound: { at: `${o.outDate}T${o.outDep}`, hub: o.outRoute[0], number: o.outFlights },
+    }) as Trip;
   const apply = (opps: Opportunity[], trips: Trip[], plan: TidyPlan) => ({
     opps: [
       ...opps.filter((o) => !plan.remove.includes(o.id) && !plan.put.some((p) => p.id === o.id)),
@@ -1062,7 +1062,7 @@ it('a tidy keeps every research entry and option id, and a replay adds nothing',
     trips: trips.map((t) => ({ ...t, ...plan.trips.find((x) => x.id === t.id) })),
   });
   const stable = (o: Opportunity[]) => o.map(({ updatedAt: _u, ...rest }) => rest);
-  const nothing = { put: [], remove: [], trips: [] };
+  const nothing = { put: [], remove: [], trips: [], receipts: [] };
   const a = { ...base, id: 'X', note: 'A' };
   const b = { ...a, outFarePP: 99, note: 'B' }; // the same id, other content
   // Nantes's own research holds "Bus 16" only as a part of a longer entry.
@@ -1074,8 +1074,10 @@ it('a tidy keeps every research entry and option id, and a replay adds nothing',
     research: 'Bus 16',
     options: [b, { ...a, id: 'copy' }], // and an exact copy under its own id
   });
-  const trips = [trip('t1', 'n31', a, '31\tNantes'), trip('t2', 'n33', b)];
-  const once = apply([n31, n33], trips, tidyPlan([n31, n33], trips, cities, 5));
+  const trips = [trip('t1', 'n31', a), trip('t2', 'n33', b)];
+  const first = tidyPlan([n31, n33], trips, [], 5);
+  const history = first.receipts;
+  const once = apply([n31, n33], trips, first);
   const nantes = () => once.opps.find((o) => o.id === 'n31')!;
   expect(once.opps.map((o) => [o.id, o.city])).toEqual([['n31', 'Nantes']]);
   // Entries compared whole: n33's whole research is not taken to be held.
@@ -1090,37 +1092,35 @@ it('a tidy keeps every research entry and option id, and a replay adds nothing',
     ['n31', 'X'],
     ['n31', 'X~n33'],
   ]);
-  expect(tidyNeeded(once.opps, once.trips, cities)).toBe(false);
-  expect(tidyPlan(once.opps, once.trips, cities, 6)).toEqual(nothing);
+  expect(tidyNeeded(once.opps, once.trips, history)).toBe(false);
+  expect(tidyPlan(once.opps, once.trips, history, 6)).toEqual(nothing);
 
   // A phone that had not seen the tidy chose from n33: the exact copy, and
   // n33's X. Once the tidy reaches it, the repair relinks both, the copy
   // under its own id.
   const late = [...once.trips, trip('t3', 'n33', { ...a, id: 'copy' }), trip('t4', 'n33', b)];
-  expect(tidyNeeded(once.opps, late, cities)).toBe(true);
-  const repaired = apply(once.opps, late, tidyPlan(once.opps, late, cities, 7));
+  expect(tidyNeeded(once.opps, late, history)).toBe(true);
+  const repaired = apply(once.opps, late, tidyPlan(once.opps, late, history, 7));
   expect(repaired.opps).toEqual(once.opps);
   expect(repaired.trips.slice(2).map((t) => [t.opportunityId, t.optionId])).toEqual([
     ['n31', 'copy'],
     ['n31', 'X~n33'],
   ]);
-  expect(tidyPlan(repaired.opps, repaired.trips, cities, 8)).toEqual(nothing);
+  expect(tidyPlan(repaired.opps, repaired.trips, history, 8)).toEqual(nothing);
 
   // An add-only restore brings n33 back as it was: merged again, nothing added.
   const restored = [...repaired.opps, n33];
-  expect(tidyNeeded(restored, repaired.trips, cities)).toBe(true);
-  const replay = tidyPlan(restored, repaired.trips, cities, 9);
+  expect(tidyNeeded(restored, repaired.trips, history)).toBe(true);
+  const replay = tidyPlan(restored, repaired.trips, history, 9);
   expect(replay.trips).toEqual([]);
   expect(stable(apply(restored, repaired.trips, replay).opps)).toEqual(stable(repaired.opps));
 
   // A sync brings it back edited offline (X's note, and its research): the
   // edit is kept beside what is held, once, and a replay adds nothing more.
   const edited = { ...n33, research: 'Bus 16\n\nMarket on Sunday', options: [{ ...b, note: 'C' }] };
-  const kept = apply(
-    [...repaired.opps, edited],
-    repaired.trips,
-    tidyPlan([...repaired.opps, edited], repaired.trips, cities, 10),
-  );
+  const second = tidyPlan([...repaired.opps, edited], repaired.trips, history, 10);
+  const bothReceipts = [...history, ...second.receipts];
+  const kept = apply([...repaired.opps, edited], repaired.trips, second);
   const merged = kept.opps.find((o) => o.id === 'n31')!;
   expect(merged.options.map((o) => [o.id, o.note])).toEqual([
     ['X', 'A'],
@@ -1134,26 +1134,30 @@ it('a tidy keeps every research entry and option id, and a replay adds nothing',
     'Bus 16\n\nMarket on Sunday',
   ]);
   const twice = [...kept.opps, edited];
-  expect(stable(apply(twice, kept.trips, tidyPlan(twice, kept.trips, cities, 11)).opps)).toEqual(
-    stable(kept.opps),
-  );
-
-  // A trip whose destination is gone is relinked only to the place and option
-  // it was chosen from: never another city's, a second holder's, or an option
-  // its outbound no longer matches.
-  const gone = (id: string, o: TripOption, leg: string) => trip(id, 'gone', o, leg);
-  const lyon = opp('lyon', 'Lyon', 3, { options: [{ ...a, id: 'L' }] });
-  const sole = [...kept.opps, lyon];
-  const relinked = (t: Trip) => tidyPlan(sole, [t], cities, 12).trips;
-  expect(relinked(gone('g1', { ...a, id: 'L' }, 'Nantes'))).toEqual([]);
-  expect(relinked(gone('g2', { ...a, id: 'L' }, 'Lyon'))).toEqual([
-    { id: 'g2', opportunityId: 'lyon' },
-  ]);
-  expect(relinked(gone('g3', { ...a, id: 'L', outFlights: 'Other Air 1' }, 'Lyon'))).toEqual([]);
-  const brussels = opp('brussels', 'Lyon', 3, { country: 'Belgium', options: [{ ...a, id: 'L' }] });
   expect(
-    tidyPlan([...sole, brussels], [gone('g4', { ...a, id: 'L' }, 'Lyon')], cities, 13).trips,
-  ).toEqual([]);
+    stable(apply(twice, kept.trips, tidyPlan(twice, kept.trips, bothReceipts, 11)).opps),
+  ).toEqual(stable(kept.opps));
+
+  // A trip arriving after both tidies has no way to say which version of X it chose.
+  expect(tidyPlan(kept.opps, [trip('ambiguous', 'n33', b)], bothReceipts).trips).toEqual([]);
+  expect(tidyNeeded(kept.opps, [trip('ambiguous', 'n33', b)], bothReceipts)).toBe(false);
+  // Even a sole same-name holder with the same option and flight proves nothing
+  // about a source that never moved there.
+  const belgian = opp('n31', 'Nantes', 1, { country: 'Belgium', options: nantes().options });
+  expect(tidyPlan([belgian], [trip('other-country', 'n33', b)], history).trips).toEqual([]);
+  expect(tidyPlan(once.opps, [trip('no-receipt', 'n33', b)], []).trips).toEqual([]);
+  const empty = { ...n33, options: [] };
+  const dangling = [trip('removed-option', empty.id, a)];
+  expect(tidyPlan([n31, empty], dangling, []).trips).toEqual([]);
+
+  // A literal separator is part of the source's own entry, including on replay.
+  const marker = { ...n33, research: `A\n\n⁂\n\nA` };
+  const plain = { ...n31, research: 'A' };
+  const marked = tidyPlan([plain, marker], [], []);
+  expect(marked.put[0].research).toBe(`A\n\n⁂\n\n${marker.research}`);
+  expect(tidyPlan([...marked.put, marker], [], marked.receipts).put[0].research).toBe(
+    marked.put[0].research,
+  );
 });
 
 // ---- A fare is a quote; an estimate is arithmetic on top of one ----

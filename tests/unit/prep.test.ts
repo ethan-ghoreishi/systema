@@ -176,6 +176,33 @@ describe('getting yourself ready', () => {
     );
   });
 
+  it('uses the start evidence zone and refuses implausible rides for travel folding', () => {
+    const utc = (value: string) => Date.parse(value);
+    const ny = leg({ arrival: '2027-03-12', tz: 'America/New_York' });
+    expect(tripUnderway(trip({ outbound: undefined }), [ny], utc('2027-03-12T04:59Z'))).toBe(false);
+    expect(tripUnderway(trip({ outbound: undefined }), [ny], utc('2027-03-12T05:00Z'))).toBe(true);
+    const outboundDay = trip({ outbound: { day: '2027-03-12', tz: 'Asia/Tokyo' } });
+    expect(tripUnderway(outboundDay, [ny], utc('2027-03-11T14:59Z'))).toBe(false);
+    expect(tripUnderway(outboundDay, [ny], utc('2027-03-11T15:00Z'))).toBe(true);
+
+    const transfer = {
+      tz: 'Europe/London',
+      at: '2026-12-11T06:30',
+      transferAt: '07:00',
+      mode: 'flight' as const,
+    };
+    const at = utc('2026-12-11T00:00Z');
+    const first = leg({ departure: transfer.at, tz: transfer.tz, exit: transfer });
+    const next = leg({ id: 'c2', name: 'Lisbon', order: 1 });
+    expect(tripUnderway(trip({ outbound: transfer }), [], at)).toBe(false);
+    expect(legLeft(first, [first, next], at)).toBe(false);
+    const overnight = { ...transfer, transferAt: '23:10', transferArr: '00:40' };
+    expect(tripUnderway(trip({ outbound: overnight }), [], at)).toBe(true);
+    expect(legLeft({ ...first, exit: overnight }, [first, next], at)).toBe(true);
+    const tooLate = { ...transfer, transferAt: '06:00', transferArr: '06:45' };
+    expect(tripUnderway(trip({ outbound: tooLate }), [], utc('2026-12-11T06:20Z'))).toBe(false);
+  });
+
   // Family: a disclosure that folds once you have left reads leaving as when
   // you set off — for a booked ride to the airport or station, when you leave
   // for that ride, not the flight it meets — for the trip and for each city.

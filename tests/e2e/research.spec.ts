@@ -161,8 +161,53 @@ test('every prompt on an open screen describes the party from the trip size now'
   expect(readFileSync(file, 'utf8')).toContain('Companion context: party of 3');
 
   // A line you typed is yours: the party changing again leaves it.
-  await companions.fill('with my sister, both slow walkers');
+  await companions.fill('');
+  await companions.pressSequentially('party of 2, with a child');
+  await expect(companions).toHaveValue('party of 2, with a child');
   await party(4);
+  await expect(preview).toContainText('Companion context: party of 2, with a child');
+
+  // Start a clean form, then edit only the hotel while another device updates
+  // the saved companions. Both copy routes and the download read the saved
+  // value, and copying merges only the field edited here.
+  await page.reload();
+  await page.getByText('Or the whole trip in one prompt').click();
+  await page.getByLabel('Base / hotel (optional)').fill('Local hotel draft');
+  const setWho = (who: string) =>
+    page.evaluate(
+      async ([id, who]) => {
+        const { db } = await import('/src/lib/db.ts');
+        const current = (await db.trips.get(id))!;
+        await db.trips.update(id, { promptPrefs: { ...current.promptPrefs!, companions: who } });
+      },
+      [id, who] as const,
+    );
+  const saved = () =>
+    page.evaluate(async (id) => {
+      const { db } = await import('/src/lib/db.ts');
+      return (await db.trips.get(id))!.promptPrefs;
+    }, id);
+  await setWho('with my sister, both slow walkers');
   await expect(preview).toContainText('Companion context: with my sister, both slow walkers');
   await expect(companions).toHaveValue('with my sister, both slow walkers');
+  await page.getByRole('button', { name: 'Research Bologna' }).click();
+  await expect
+    .poll(saved)
+    .toMatchObject({ hotel: 'Local hotel draft', companions: 'with my sister, both slow walkers' });
+  expect((await copies()).at(-1)).toContain('Companion context: with my sister, both slow walkers');
+  await setWho('travelling with friends');
+  await expect(preview).toContainText('Companion context: travelling with friends');
+  await page.getByRole('button', { name: 'Copy whole-trip prompt' }).click();
+  await expect
+    .poll(async () => (await copies()).at(-1))
+    .toContain('Companion context: travelling with friends');
+  expect(await saved()).toMatchObject({
+    hotel: 'Local hotel draft',
+    companions: 'travelling with friends',
+  });
+  const freshDownload = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download (.md)' }).click();
+  expect(readFileSync(await (await freshDownload).path(), 'utf8')).toContain(
+    'Companion context: travelling with friends',
+  );
 });
