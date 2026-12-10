@@ -83,8 +83,10 @@ subscription.**
   older copy of that kind filed each row as its own destination ("31 Nantes",
   "33 Nantes"): Home offers **Tidy destinations** once, and after you confirm,
   each city becomes one destination in the same country only, keeping every
-  option with its note, each research text and every chosen trip's link; an
-  option is dropped only when it is an exact copy no trip uses. A table that can't be
+  option with its own id and note — an exact copy too, which another device may
+  have chosen — each distinct research text once, and each trip's chosen option.
+  A device that chose from an old record before the tidy reached it is offered
+  the same repair once it syncs; tidying again changes nothing. A table that can't be
   lined up is refused — as is one with two headings for one column (`Out date`
   and `Out Date`) or a time no clock shows. A blank return day stays unknown. The search's price map and its older calendar exports
   share their first four columns with the results, so they are refused by name
@@ -193,7 +195,8 @@ subscription.**
   deleting it (or the trip) removes it. They open from the trip, the booking, the
   next departure and the reopened expense with no connection. Private: never in
   the journal, a cover, the trip pack or the shared photos. The card is open
-  before the trip and folded from its start, when Next departure carries the
+  before the trip and folded from its start (leaving home, or the first day
+  when that has no time), also with the app left open, when Next departure carries the
   next ticket; a fold or unfold of your own is kept until the app is closed.
 - **Getting ready** — the half of a trip no booking covers: food, charging, the
   bag, the flat. Not a list copied from the last trip — ten rules, each shown
@@ -206,7 +209,9 @@ subscription.**
   line of your own can be reworded or deleted; a step that waits on another says
   which one, in words. It is the second half of **Before you go**: **Add your
   own** is always there, the list opens itself a week before you leave and
-  folds away again once the trip is under way, and a fold of your own wins.
+  folds away again once the trip is under way, and a fold of your own wins —
+  adding a line shows it without changing that. A tick, skip or delete aimed at
+  a line reworded or deleted elsewhere is refused, never kept under old words.
   Each tick and edit is made to the trip as stored, so two quick ticks, or a
   sync landing between them, never undo each other. A line already on the list
   is refused by name rather than merged, and a save that fails — the trip
@@ -280,7 +285,13 @@ subscription.**
      order, visits and notes are not touched — exactly as the prompt's
      **Paste Verona plan** does. An answer with no city heading asks which
      city's plan it replaces, or the whole trip's; **Edit plan** that changes one
-     city's block revises only that city. A city whose places went to **Kept off
+     city's block revises only that city. A heading counts as a city's only
+     when it starts with that city's name ("Getting to Tirana" is no city's).
+     **Apply** checks again what was reviewed: text that also changes a city
+     outside the revision, a heading that is no trip city's, a city's second
+     heading, or a saved plan that a sync changed after the text was started
+     is refused, saying what to do, and nothing is written. A place with no leg
+     from one city's plan can be matched only by that city's places. A city whose places went to **Kept off
      the route** comes back, visits and all, by pasting its plan again.
      When two of your places could be the same plan entry (a city the trip
      returns to, or a renamed place), the review asks which one it is, or

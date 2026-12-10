@@ -110,11 +110,12 @@ describe('replaceCityBlock — paste one city at a time', () => {
     // Words before the heading go under it, not into the city before.
     const chatter = replaceCityBlock(plan, 'Barcelona', 'Sure!\n# Barcelona\n\nnew', order);
     expect(chatter).toBe('# Bologna\n\nold\n\n# Barcelona\n\nSure!\n\nnew\n');
-    // The other city's heading, or two cities', becomes a section of this one.
+    // The other city's heading, or two cities', becomes a bold line of this one:
+    // kept to read, never a heading that a place could be read from.
     for (const wrong of ['# Barcelona: day two', '# Bologna and Barcelona']) {
       const next = replaceCityBlock(plan, 'Bologna', `${wrong}\n\nnew`, order);
       expect(heads(next)).toEqual(['# Bologna', '# Barcelona']);
-      expect(next).toContain(`#${wrong}`);
+      expect(next).toContain(`**${wrong.slice(2)}**`);
       expect(cityBlock(next, 'Barcelona', order)).toBe('# Barcelona\n\nkeep\n');
     }
     const inner = replaceCityBlock(
@@ -124,7 +125,7 @@ describe('replaceCityBlock — paste one city at a time', () => {
       order,
     );
     expect(heads(inner)).toEqual(['# Bologna', '# Barcelona']);
-    expect(inner).toContain('## Bologna again\n\ntwo');
+    expect(inner).toContain('**Bologna again**\n\ntwo');
   });
 
   it('counts a city inside a longer one it names once', () => {

@@ -32,6 +32,7 @@
   } from '../../lib/moments';
   import { hasPin, mapsLink } from '../../lib/maps';
   import { legLeft, tripEndIso } from '../../lib/trip-shape';
+  import { watchClock } from '../../lib/prep';
   import PhotoGallery from '../PhotoGallery.svelte';
   import PhotoPicker from '../PhotoPicker.svelte';
   import MomentCapture from '../MomentCapture.svelte';
@@ -110,9 +111,11 @@
   type StopRow = { kind: 'stop'; stop: Stop; index: number } | { kind: 'moment'; moment: Moment };
   const rowKey = (row: StopRow) => (row.kind === 'stop' ? row.stop.id : `m-${row.moment.id}`);
   /** The list, as `stopGroups` orders it, with the move buttons' own indices. */
+  // Each minute and on coming back to the app: a leg left while the phone slept folds then.
+  let now = $state(Date.now());
+  $effect(() => watchClock((t) => (now = t)));
   const stopList = $derived.by(() => {
     const indexOf = new Map(plannedStops.map((s, i) => [s.id, i]));
-    const now = Date.now();
     return stopGroups(plannedStops, moments, cities).map((group) => {
       const rows: StopRow[] = group.items.map((it) =>
         it.kind === 'stop'

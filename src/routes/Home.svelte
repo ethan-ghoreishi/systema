@@ -15,6 +15,7 @@
   import {
     createOpportunity,
     measuredFacts,
+    NUMBERED,
     tidyDestinations,
     tidyNeeded,
   } from '../lib/opportunities';
@@ -168,6 +169,7 @@
   // Copies that carried a row number made one destination per row: offered
   // once, confirmed, and done in one write that keeps everything.
   const tidy = $derived(!!$oppsQ && tidyNeeded($oppsQ, trips));
+  const numbered = $derived(($oppsQ ?? []).some((o) => NUMBERED.test(o.city)));
   let confirmingTidy = $state(false);
   let tidyError = $state('');
   async function tidyNow() {
@@ -297,15 +299,17 @@
     {#if tidy}
       <section class="card" aria-label="Numbered destinations">
         <p class="hint hint--warn">
-          Some destinations came in from a copied finder table with its row number in front, such as
-          “31 Nantes” and “33 Nantes”.
+          {#if numbered}Some destinations came in from a copied finder table with its row number in
+            front, such as “31 Nantes” and “33 Nantes”.{:else}A trip chosen on another device still
+            points at a destination tidied away since; its option is kept, in the destination it
+            joined.{/if}
         </p>
         {#if tidyError}<p class="hint hint--warn" role="alert">{tidyError}</p>{/if}
         {#if confirmingTidy}
           <p class="hint">
             Each city becomes one destination, in the same country only. Every option, note and
-            piece of research is kept, and each chosen trip keeps its link. An exact copy of an
-            option no trip uses is dropped.
+            piece of research is kept, and each trip keeps the option it chose and links to where it
+            now is.
           </p>
           <div class="cluster">
             <button class="btn btn--primary btn--sm" onclick={tidyNow}>Tidy now</button>

@@ -659,3 +659,90 @@ test('while travelling, finished cities and documents start folded and a choice 
   await expect(group('Verona')).toHaveJSProperty('open', true);
   await context.close();
 });
+
+// Family: what folds by itself folds from the trip's own start — leaving home
+// where its time is known, else the first day — and from the time now, on
+// every screen that folds (documents, a city's Stops, Getting ready), also
+// after the phone has slept with the page open. Only your own choice
+// overrides that, and adding a line never replaces it.
+test('a fold follows the trip start and the time now, and only your choice overrides it', async ({
+  makeContext,
+}) => {
+  const context = await makeContext({ timezoneId: 'UTC' });
+  const page = context.pages()[0] ?? (await context.newPage());
+  await page.clock.setFixedTime(new Date('2027-03-11T12:00:00Z'));
+  await page.route('https://tile.openstreetmap.org/**', (r) => r.abort());
+  await page.goto('/');
+  const trip = await page.evaluate(async () => {
+    const { createTrip, addCity, updateTrip } = await import('/src/lib/trips.ts');
+    const { addStop } = await import('/src/lib/stops.ts');
+    const id = await createTrip('custom');
+    // Leaving home has no time; the first timed departure is days in.
+    await updateTrip(id, { outbound: { hub: 'STN', tz: 'Europe/London' } });
+    const verona = await addCity(id, 'Verona', 'EUR', {
+      tz: 'Europe/Rome',
+      arrival: '2027-03-12T09:35',
+      departure: '2027-03-15T10:00',
+    });
+    const tirana = await addCity(id, 'Tirana', 'ALL', {
+      tz: 'Europe/Tirane',
+      arrival: '2027-03-15T11:30',
+      departure: '2027-03-16T18:00',
+    });
+    await addStop(id, 'Arena', verona);
+    await addStop(id, 'Pyramid', tirana);
+    return id;
+  });
+  const docs = page
+    .getByRole('region', { name: 'Tickets and documents' })
+    .locator('details.docs-fold');
+  const ready = page.getByRole('region', { name: 'Before you go' }).locator('.prep > details');
+  // Back to the app after the phone slept with the page open.
+  const wake = async (at: string) => {
+    await page.clock.setFixedTime(new Date(at));
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+
+  // The day before: documents open. The first day comes while the page is
+  // open: the trip is under way, though nothing timed has left yet.
+  await page.goto(`/#/trip/${trip}/plan`);
+  await expect(docs).toHaveJSProperty('open', true);
+  await wake('2027-03-13T12:00:00Z');
+  await expect(docs).toHaveJSProperty('open', false);
+
+  // Verona is left while the Stops tab is open: it folds then.
+  await page.goto(`/#/trip/${trip}/stops`);
+  const verona = page.locator('details.stop-group', { hasText: 'Verona' });
+  await expect(verona).toHaveJSProperty('open', true);
+  await wake('2027-03-15T12:00:00Z');
+  await expect(verona).toHaveJSProperty('open', false);
+  await expect(page.locator('details.stop-group', { hasText: 'Tirana' })).toHaveJSProperty(
+    'open',
+    true,
+  );
+
+  // Getting ready, folded while travelling: a line added shows, and is not a
+  // choice to keep it open.
+  await page.goto(`/#/trip/${trip}/plan`);
+  const before = page.getByRole('region', { name: 'Before you go' });
+  await expect(ready).toHaveJSProperty('open', false);
+  const add = async (line: string) => {
+    await before.getByRole('button', { name: 'Add your own' }).click();
+    await before.getByLabel('Something else to do').fill(line);
+    await before.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(before.locator('.prep').getByText(line)).toBeAttached();
+  };
+  await add('Buy a SIM');
+  await expect(ready).toHaveJSProperty('open', true);
+  await page.reload();
+  await expect(ready).toHaveJSProperty('open', false);
+  // Folded by your own hand, it stays folded through an Add and a reload.
+  await ready.locator('summary').click();
+  await ready.locator('summary').click();
+  await expect(ready).toHaveJSProperty('open', false);
+  await add('Print the bus times');
+  await expect(ready).toHaveJSProperty('open', false);
+  await page.reload();
+  await expect(ready).toHaveJSProperty('open', false);
+  await context.close();
+});

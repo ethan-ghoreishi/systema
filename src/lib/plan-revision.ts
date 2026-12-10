@@ -3,7 +3,7 @@ import { cityIds, extractStopsFromPlan, planItem, stopChoices, type StopCandidat
 import { same } from './sync';
 import { newId } from './ids';
 import { updateTrip } from './trips';
-import { citiesNamed, replaceCityBlock, splitPlanByCity } from './headings';
+import { headingCity, replaceCityBlock, splitPlanByCity } from './headings';
 import { researchCities } from './prompt';
 
 const key = (name: string) => name.trim().toLocaleLowerCase();
@@ -52,32 +52,48 @@ export function scopedCandidates(
 }
 
 /**
- * The cities a pasted answer names: one per `#` heading that names exactly
- * one trip city. `null` — the traveller must choose — when there is no such
- * heading, or any `#` heading names no trip city or several.
+ * The cities a pasted answer names: one per `#` heading that is one trip
+ * city's (headingCity). `null` — the traveller must choose — when there is no
+ * such heading, or any `#` heading is no single city's.
  */
 export function pastedScope(text: string, cities: City[]): string[] | null {
   const names = cityNames(cities);
-  const headings = splitPlanByCity(text).map((s) => s.city);
-  if (!headings.length) return null;
-  const named = headings.map((h) => citiesNamed(h, names));
-  if (named.some((n) => n.length !== 1)) return null;
-  const keys = new Set(named.map((n) => key(n[0])));
+  const headings = splitPlanByCity(text).map((s) => headingCity(s.city, names));
+  if (!headings.length || headings.some((h) => !h)) return null;
+  const keys = new Set(headings.map((h) => key(h!)));
   return names.filter((n) => keys.has(key(n)));
 }
 
-/** Each city's text in a plan with one city per `#` heading; null when a heading is not one city's. */
-function blocksByCity(text: string, names: string[]): Map<string, string> | null {
-  const segments = splitPlanByCity(text);
-  if (!segments.length) return null;
-  const out = new Map<string, string>();
-  for (const s of segments) {
-    const named = citiesNamed(s.city, names);
-    if (named.length !== 1) return null;
-    const k = key(named[0]);
-    out.set(k, [out.get(k), s.text.trim()].filter(Boolean).join('\n\n'));
+/**
+ * What stops a plan being read city by city: a `#` heading that is no single
+ * trip city's, or a city with two blocks. null when every block is one city's.
+ */
+export function planProblem(text: string, cities: City[]): string | null {
+  const names = cityNames(cities);
+  const seen = new Set<string>();
+  for (const s of splitPlanByCity(text)) {
+    const city = headingCity(s.city, names);
+    if (!city) return `The heading “# ${s.city}” is not one of this trip's cities`;
+    if (seen.has(key(city))) return `${city} has two “# ${city}” sections`;
+    seen.add(key(city));
   }
-  return out;
+  return null;
+}
+
+/** Blank lines and indentation are layout, not a change to a city's plan. */
+const words = (t: string) =>
+  t
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join('\n');
+
+/** Each city's text, in a plan read city by city; null when it can't be (see planProblem). */
+function blocksByCity(text: string, cities: City[]): Map<string, string> | null {
+  const segments = splitPlanByCity(text);
+  if (!segments.length || planProblem(text, cities)) return null;
+  const names = cityNames(cities);
+  return new Map(segments.map((s) => [key(headingCity(s.city, names)!), words(s.text)]));
 }
 
 /**
@@ -85,11 +101,54 @@ function blocksByCity(text: string, names: string[]): Map<string, string> | null
  * headings, or with a heading that is not one city's, are the whole trip.
  */
 export function editedScope(before: string, after: string, cities: City[]): RevisionScope {
-  const names = cityNames(cities);
-  const was = blocksByCity(before, names);
-  const now = blocksByCity(after, names);
+  const was = blocksByCity(before, cities);
+  const now = blocksByCity(after, cities);
   if (!was || !now) return null;
-  return names.filter((n) => was.get(key(n)) !== now.get(key(n)));
+  return cityNames(cities).filter((n) => was.get(key(n)) !== now.get(key(n)));
+}
+
+/**
+ * Whether a scoped revision takes a city's whole block out of a plan read city
+ * by city. That is an instruction, as a whole-trip plan without the city is:
+ * its plan's places leave the route. A block with no places read from it is
+ * not — like an unstructured plan, it leaves the route as it is.
+ */
+export function blockRemoved(
+  previousText: string,
+  text: string,
+  scope: RevisionScope,
+  cities: City[],
+): boolean {
+  const was = scope && blocksByCity(previousText, cities);
+  const now = scope && blocksByCity(text, cities);
+  return !!was && !!now && scope!.some((n) => was.has(key(n)) && !now.has(key(n)));
+}
+
+/**
+ * Why a scoped revision may not be applied as it stands, checked again at
+ * Apply: the text it saves must still be read city by city, and every city
+ * outside the scope must keep its text exactly. null when it may.
+ */
+export function scopeProblem(
+  previousText: string,
+  text: string,
+  scope: RevisionScope,
+  cities: City[],
+): string | null {
+  if (!scope) return null;
+  const bad = planProblem(text, cities);
+  if (bad)
+    return `${bad}, so it can't be told which part is whose. Correct the plan's headings with Edit plan first`;
+  const was = blocksByCity(previousText, cities);
+  if (!was) return null;
+  const now = blocksByCity(text, cities)!;
+  const keys = new Set(scope.map(key));
+  const changed = cityNames(cities).filter(
+    (n) => !keys.has(key(n)) && was.get(key(n)) !== now.get(key(n)),
+  );
+  return changed.length
+    ? `This text also changes ${changed.join(' and ')}'s plan, which this revision leaves as it is`
+    : null;
 }
 
 /**
@@ -108,7 +167,7 @@ export function composePlan(
   if (scope.length === 1) return replaceCityBlock(planText, scope[0], pasted, names);
   const parts = new Map<string, string>();
   for (const s of splitPlanByCity(pasted)) {
-    const [city] = citiesNamed(s.city, names);
+    const city = headingCity(s.city, names);
     if (!city) continue;
     parts.set(key(city), [parts.get(key(city)), s.text.trim()].filter(Boolean).join('\n\n'));
   }
@@ -139,6 +198,18 @@ export function planCityId(candidate: StopCandidate, cities: City[]): string | n
 }
 
 /**
+ * Whether a revision may take an existing place as this candidate. In a
+ * scoped revision a place with no leg belongs to the city its plan source
+ * names, and only that city's candidates may take it; one added by hand, with
+ * no source, may be taken by any.
+ */
+export function mayMatch(c: StopCandidate, s: Stop, scope: RevisionScope): boolean {
+  return (
+    !scope || !!s.cityId || !s.planSource || key(s.planSource.city ?? '') === key(c.city ?? '')
+  );
+}
+
+/**
  * The existing places each candidate could be, by the same rule legacy import
  * uses (stopChoices). An existing place keeps its own leg, even in a city the
  * trip returns to. A place that is the only choice for an earlier candidate is
@@ -154,12 +225,7 @@ export function planChoices(
   const legs = cityIds(cities);
   const pool = scopePool(stops, cities, scope);
   return candidates.map((c) => {
-    // In a scoped revision, a place with no leg is only its own city's to match.
-    const own = scope
-      ? pool.filter(
-          (s) => s.cityId || !s.planSource || key(s.planSource.city ?? '') === key(c.city ?? ''),
-        )
-      : pool;
+    const own = pool.filter((s) => mayMatch(c, s, scope));
     const ids = stopChoices(c, own, legs, used).map((s) => s.id);
     if (ids.length === 1) used.add(ids[0]);
     return ids;
@@ -306,12 +372,31 @@ export async function savePlanRevision(
   if (matches.some((id) => id && !stops.some((s) => s.id === id)))
     throw new Error('A matched stop no longer exists');
   const pool = scopePool(stops, cities, scope);
-  if (scopedCandidates(candidates, scope).length !== candidates.length)
-    throw new Error('A place outside the cities this plan replaces was included. Review again');
+  const problem = scopeProblem(previousText, text, scope, cities);
+  if (problem) throw new Error(problem);
+  // What was reviewed is what is saved: the places this text lists, for its scope.
+  const listed = scopedCandidates(
+    extractStopsFromPlan(
+      text,
+      cities.map((c) => c.name),
+    ),
+    scope,
+  );
+  if (!same(listed, candidates))
+    throw new Error('The places reviewed are not the ones this plan lists. Review again');
   if (matches.some((id) => id && !pool.some((s) => s.id === id)))
     throw new Error(
       'A matched place belongs to a city this plan leaves as it is. Review the matches',
     );
+  const stray = candidates.findIndex((c, i) => {
+    const s = stops.find((x) => x.id === matches[i]);
+    return s && !mayMatch(c, s, scope);
+  });
+  if (stray >= 0)
+    throw new Error(
+      `“${candidates[stray].name}” can't keep a place from ${stops.find((s) => s.id === matches[stray])?.planSource?.city}'s plan. Review the matches`,
+    );
+  const removed = blockRemoved(previousText, text, scope, cities);
   const previous = scopedCandidates(
     extractStopsFromPlan(
       previousText,
@@ -331,6 +416,10 @@ export async function savePlanRevision(
     )
       throw new Error(
         'The plan or places changed elsewhere. Close this review and reopen it to see the saved changes',
+      );
+    if (currentTrip.planText !== previousText)
+      throw new Error(
+        'The saved plan changed after this text was started from it. Copy your text, then start again from the saved plan',
       );
     const rows = candidates.map((c, order): Stop => {
       const stop = stops.find((s) => s.id === matches[order]);
@@ -354,7 +443,7 @@ export async function savePlanRevision(
       };
     });
     // No extraction means an unstructured plan, never an instruction to empty the route.
-    if (candidates.length) {
+    if (candidates.length || removed) {
       const { personal, offRoute } = planRetained(stops, matches, previousText, cities, scope);
       // A personal place stays with its own leg, never after a later city's
       // stops, where the list would read it as part of a leg it is not on.
@@ -399,12 +488,24 @@ function scopedRoute(revised: Stop[], retired: Stop[], stops: Stop[], cities: Ci
     (s.cityId ? g.own : g.loose).push({ ...s, offPlan: false });
     groups.set(leg, g);
   }
-  const anchor = (leg: string | null) => {
+  // A leg that had places on the route goes where they were...
+  const placed = new Map<string, number>();
+  for (const leg of groups.keys()) {
     const first = before.findIndex((s) => s.cityId === leg);
-    if (leg && first >= 0) return before.slice(0, first).filter((s) => !touched.has(s.id)).length;
+    if (leg && first >= 0)
+      placed.set(leg, before.slice(0, first).filter((s) => !touched.has(s.id)).length);
+  }
+  // ...and one that had none, before every later leg's places: those staying,
+  // and those of a later leg revised with it.
+  const anchor = (leg: string | null) => {
+    if (leg && placed.has(leg)) return placed.get(leg)!;
     const mine = legOrder(leg);
-    const later = mine == null ? -1 : route.findIndex((s) => (legOrder(s.cityId) ?? -1) > mine);
-    return later < 0 ? route.length : later;
+    if (mine == null) return route.length;
+    const later = [
+      ...route.flatMap((s, i) => ((legOrder(s.cityId) ?? -1) > mine ? [i] : [])),
+      ...[...placed].filter(([l]) => (legOrder(l) ?? -1) > mine).map(([, at]) => at),
+    ];
+    return later.length ? Math.min(...later) : route.length;
   };
   const inserts = [...groups]
     .map(([leg, g]) => ({

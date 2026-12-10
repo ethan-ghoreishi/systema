@@ -323,12 +323,32 @@ export function prepIsDue(trip: Trip, cities: City[], now = Date.now()): boolean
   return first > now - 86_400_000 && first - now < PREP_WINDOW_DAYS * 86_400_000;
 }
 
-/** From the first departure (or, untimed, the first day) the trip is under way. */
+/**
+ * Under way from leaving home, where its time is known; otherwise from the
+ * trip's first day (or an earlier timed departure). A later leg's timed
+ * departure is never taken for the start of a trip already begun.
+ */
 export function tripUnderway(trip: Trip, cities: City[], now = Date.now()): boolean {
+  const deps = tripDepartures(trip, [...cities]);
+  const day = wallToInstant(tripStartIso(trip, cities), HOME_TZ);
   const first =
-    tripDepartures(trip, [...cities])[0]?.at ??
-    wallToInstant(tripStartIso(trip, cities), HOME_TZ);
+    deps.find((d) => d.key === 'outbound')?.at ??
+    (day != null ? Math.min(day, deps[0]?.at ?? day) : deps[0]?.at);
   return first != null && first <= now;
+}
+
+/**
+ * Keep a screen's clock current — each minute, and on coming back to the app,
+ * where a phone may have slept for hours — so what folds by time folds then.
+ */
+export function watchClock(set: (now: number) => void, every = 60_000): () => void {
+  const tick = () => set(Date.now());
+  const timer = setInterval(tick, every);
+  document.addEventListener('visibilitychange', tick);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', tick);
+  };
 }
 
 // ---- Ticking one ----
@@ -361,9 +381,26 @@ async function writePrep(trip: Trip, change: (prep: Prep) => void): Promise<void
 
 const sameLine = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+/**
+ * A line of your own is named by its words, which a reword or a delete on
+ * another screen may have changed since this one was drawn: a tick, skip or
+ * delete aimed at words no longer on the list is refused, never stored.
+ */
+function current(prep: Prep, key: string): void {
+  const own = key.startsWith('own:') ? key.slice(4) : null;
+  if (own !== null && !prep.extra.includes(own))
+    throw new Error(`“${own}” is no longer on the list`);
+}
+
+const forget = (prep: Prep, key: string) => {
+  prep.done = prep.done.filter((k) => k !== key);
+  prep.skipped = prep.skipped.filter((k) => k !== key);
+};
+
 /** Tick or untick one line. */
 export async function setPrepDone(trip: Trip, key: string, value: boolean): Promise<void> {
   await writePrep(trip, (prep) => {
+    current(prep, key);
     prep.done = value ? [...new Set([...prep.done, key])] : prep.done.filter((k) => k !== key);
   });
 }
@@ -371,6 +408,7 @@ export async function setPrepDone(trip: Trip, key: string, value: boolean): Prom
 /** Put a line aside as not applying to this trip, or bring it back. */
 export async function setPrepSkipped(trip: Trip, key: string, value: boolean): Promise<void> {
   await writePrep(trip, (prep) => {
+    current(prep, key);
     prep.skipped = value
       ? [...new Set([...prep.skipped, key])]
       : prep.skipped.filter((k) => k !== key);
@@ -394,12 +432,14 @@ export async function setOwnPrep(
     if (keep) {
       const there = prep.extra.find((x) => sameLine(x, t));
       if (there) throw new Error(`“${there}” is already on the list`);
+      // A tick or skip an older version left under these words is not this new line's.
+      forget(prep, `own:${t}`);
       prep.extra = [...prep.extra, t];
       prep.groups[t] = group;
     } else {
+      current(prep, `own:${t}`);
       prep.extra = prep.extra.filter((x) => x !== t);
-      prep.done = prep.done.filter((k) => k !== `own:${t}`);
-      prep.skipped = prep.skipped.filter((k) => k !== `own:${t}`);
+      forget(prep, `own:${t}`);
       delete prep.groups[t];
     }
   });
@@ -414,6 +454,7 @@ export async function renameOwnPrep(trip: Trip, from: string, to: string): Promi
     if (!prep.extra.includes(old)) throw new Error(`“${old}” is no longer on the list`);
     const there = prep.extra.find((x) => x !== old && sameLine(x, next));
     if (there) throw new Error(`“${there}” is already on the list`);
+    forget(prep, `own:${next}`);
     prep.extra = prep.extra.map((x) => (x === old ? next : x));
     const group = prep.groups[old];
     if (group) {

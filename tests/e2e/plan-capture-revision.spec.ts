@@ -736,17 +736,24 @@ test('a scoped revision changes only the cities it names', async ({ page }) => {
     );
     const momentAfter = (await db.moments.get(moment)).stopId;
 
-    // Vienna, Salzburg, Vienna: Vienna places on both legs, and one with no
-    // leg, as a new place on a city the trip returns to starts.
+    // Vienna, Salzburg, Vienna: one Vienna block, as the prompts write a city
+    // the trip returns to, with places on both legs and one with no leg, as a
+    // new place on such a city starts.
     const vsvPlan =
       '# Vienna\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket\n' +
-      '# Salzburg\n## Route\n### Fortress\nAbove the river\n' +
-      '# Vienna\n## Route\n### Prater\nWheel\n### Hofburg\nPalace';
+      '### Prater\nWheel\n### Hofburg\nPalace\n' +
+      '# Salzburg\n## Route\n### Fortress\nAbove the river';
     const vsv = await seed(vsvPlan, ['Vienna', 'Salzburg', 'Vienna']);
     const [v1, sb, v2] = (await legsOf(vsv)).map((c: any) => c.id);
     for (const name of ['Belvedere', 'Naschmarkt'])
       await st.updateStop((await find(vsv, name)).id, { cityId: v1 });
     await st.updateStop((await find(vsv, 'Prater')).id, { cityId: v2 });
+    const vsvRoute = await stopsOf(vsv);
+    await st.reorderStops(
+      ['Belvedere', 'Naschmarkt', 'Fortress', 'Prater', 'Hofburg'].map((n) =>
+        vsvRoute.find((s: any) => s.name === n),
+      ),
+    );
     await st.addStop(vsv, 'Café Central', v2);
     const viennaHofburg = (await find(vsv, 'Hofburg', null)).id;
     const namesVsv = ['Vienna', 'Salzburg'];
@@ -770,6 +777,41 @@ test('a scoped revision changes only the cities it names', async ({ page }) => {
       ),
       ['Vienna'],
     );
+
+    // Each revised leg goes where that leg belongs in the whole route: Verona,
+    // with no places yet, before Tirana's, revised with it, and before the
+    // place of nobody's leg that follows Tirana's.
+    const vtb = await seed(
+      '# Tirana\n## Route\n### Museum\nHistory\n# Bari\n## Route\n### Basilica\nSaint Nicholas',
+      ['Verona', 'Tirana', 'Bari'],
+    );
+    await st.addStop(vtb, 'Own picnic', null);
+    const vtbRoute = await stopsOf(vtb);
+    await st.reorderStops(
+      ['Museum', 'Own picnic', 'Basilica'].map((n) => vtbRoute.find((s: any) => s.name === n)),
+    );
+    const vtbPaste =
+      '# Verona\n## Route\n### Arena\nRoman arena\n# Tirana\n## Route\n### Museum\nHistory';
+    const vtbScope = rev.pastedScope(vtbPaste, await legsOf(vtb));
+    const legOrder = await revise(
+      vtb,
+      rev.composePlan((await db.trips.get(vtb)).planText, vtbPaste, vtbScope, await legsOf(vtb)),
+      vtbScope,
+    );
+
+    // Edit plan taking Verona's whole block out of a plan read city by city:
+    // its plan's places leave the route, as with the whole trip; the place
+    // added by hand stays, and Tirana is not touched.
+    const cut = await seed(
+      '# Verona\n## Route\n### Arena\nRoman arena\n### Castelvecchio\nBridge\n# Tirana\n## Route\n### Pyramid\nConcrete',
+      ['Verona', 'Tirana'],
+    );
+    const [cutVerona] = (await legsOf(cut)).map((c: any) => c.id);
+    await st.addStop(cut, 'Gelato', cutVerona);
+    const cutBefore = (await db.trips.get(cut)).planText;
+    const cutAfter = cityBlock(cutBefore, 'Tirana', ['Verona', 'Tirana']);
+    const cutScope = rev.editedScope(cutBefore, cutAfter, await legsOf(cut));
+    const removed = await revise(cut, cutAfter, cutScope);
 
     // Where the scope comes from.
     const vt = await seed(
@@ -798,6 +840,14 @@ test('a scoped revision changes only the cities it names', async ({ page }) => {
       viennaHofburg,
       salzburg,
       vienna,
+      vtbScope,
+      legOrder: legOrder.after.map((s: any) => [s.name, !!s.offPlan]),
+      cutScope,
+      removed: {
+        flags: removed.after.map((s: any) => [s.name, !!s.offPlan]),
+        tirana: removed.after.find((s: any) => s.name === 'Pyramid'),
+        tiranaBefore: removed.before.find((s: any) => s.name === 'Pyramid'),
+      },
       scopes: {
         none: rev.pastedScope('# Verona\n## Route\n### Arena\n# Overview\nAll of it', vtLegs),
         two: rev.pastedScope('# Verona and Tirana\n## Route\n### Arena', vtLegs),
@@ -886,6 +936,24 @@ test('a scoped revision changes only the cities it names', async ({ page }) => {
     ['Hofburg', null, true],
   ]);
   expect(out.vienna.after.find((s: any) => s.id === out.viennaHofburg).offPlan).toBe(true);
+
+  // Verona first, then Tirana's revised place, then what stays where it was.
+  expect(out.vtbScope).toEqual(['Verona', 'Tirana']);
+  expect(out.legOrder).toEqual([
+    ['Arena', false],
+    ['Museum', false],
+    ['Own picnic', false],
+    ['Basilica', false],
+  ]);
+  // Taking a city's block out is an instruction; Tirana's place keeps every field but its number.
+  expect(out.cutScope).toEqual(['Verona']);
+  expect(Object.fromEntries(out.removed.flags)).toEqual({
+    Arena: true,
+    Castelvecchio: true,
+    Gelato: false,
+    Pyramid: false,
+  });
+  expect(body(out.removed.tirana)).toEqual(body(out.removed.tiranaBefore));
 
   // A heading that names no trip city, or two, decides nothing on its own.
   expect(out.scopes).toEqual({
@@ -1155,4 +1223,204 @@ test('re-pasting a lost city brings its kept-off-route places back with their vi
     }, ids.moment),
   ).toBe(ids.pyramid);
   expect(back.planText).toContain('# Tirana');
+});
+
+// Family: what Apply saves is what was reviewed — the plan text, its scope,
+// its headings, the saved plan it was started from, and which city's places
+// each row may keep. Checked at savePlanRevision, the one boundary every way
+// in (Plan tab paste, Edit plan, the prompt screen's city action) goes
+// through, and on the Plan tab, where the scope follows the text as edited.
+test('a scoped revision applies only text, matches and a saved plan that agree with its scope', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const ids = await seedVeronaTirana(page);
+  const out = await page.evaluate(async (trip) => {
+    const load = (p: string) => import(/* @vite-ignore */ p);
+    const { db } = await load('/src/lib/db.ts');
+    const st = await load('/src/lib/stops.ts');
+    const rev = await load('/src/lib/plan-revision.ts');
+    const { replaceCityBlock } = await load('/src/lib/headings.ts');
+    const names = ['Verona', 'Tirana'];
+    const legs = await db.cities.where('tripId').equals(trip).sortBy('order');
+    const snapshot = async () => ({
+      trip: await db.trips.get(trip),
+      stops: await db.stops.where('tripId').equals(trip).sortBy('order'),
+    });
+    const before = await snapshot();
+    const plan = before.trip.planText as string;
+    const candidatesOf = (text: string, scope: string[]) =>
+      rev.scopedCandidates(
+        st.extractStopsFromPlan(
+          text,
+          legs.map((c: any) => c.name),
+        ),
+        scope,
+      );
+    const attempt = async (
+      text: string,
+      scope: string[],
+      opts: { previous?: string; candidates?: any[]; matches?: string[] } = {},
+    ) => {
+      const candidates = opts.candidates ?? candidatesOf(text, scope);
+      try {
+        await rev.savePlanRevision(
+          before.trip,
+          text,
+          candidates,
+          opts.matches ?? rev.reviewMatches(candidates, before.stops, legs, scope),
+          before.stops,
+          legs,
+          opts.previous ?? plan,
+          scope,
+        );
+        return 'saved';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    };
+    const verona = replaceCityBlock(
+      plan,
+      'Verona',
+      '# Verona\n## Route\n### Arena\nAt dusk',
+      names,
+    );
+    const refusals = {
+      // Edit pasted text changed Tirana too, under a review scoped to Verona.
+      otherCity: await attempt(verona.replace('Concrete', 'Concrete, repainted'), ['Verona']),
+      // The editor's draft was started before a sync changed the saved plan.
+      staleBase: await attempt(verona, ['Verona'], { previous: plan.replace('Bridge', 'Old') }),
+      // Places reviewed for another text.
+      otherPlaces: await attempt(verona, ['Verona'], {
+        candidates: candidatesOf(plan, ['Verona']),
+      }),
+      // A block that is no city's would stay beside the revised one.
+      unknownHeading: await attempt(`${verona}\n# Overview\nAll of it\n`, ['Verona'], {
+        previous: plan,
+      }),
+      duplicate: await attempt(`${verona}\n# Tirana\nAgain\n`, ['Verona']),
+    };
+    const untouched = JSON.stringify(await snapshot()) === JSON.stringify(before);
+
+    // A heading that only mentions a city is no city's, and an answer of
+    // notes headed with the other city, through Verona's action, reads no place.
+    const mentions = rev.pastedScope(
+      '# Verona\n## Route\n### Arena\n# Getting to Tirana\nBus 7 from the coach station',
+      legs,
+    );
+    const notesOnly = replaceCityBlock(plan, 'Verona', '# Tirana\nNotes on the food only.', names);
+
+    // A place with no leg, from Tirana's plan, and visited: only Tirana's rows may keep it.
+    const pyramid = before.stops.find((s: any) => s.name === 'Pyramid');
+    await db.stops.update(pyramid.id, { cityId: null, name: 'Arena' });
+    const loose = await snapshot();
+    const both = replaceCityBlock(
+      verona,
+      'Tirana',
+      '# Tirana\n## Route\n### Arena\nConcrete',
+      names,
+    );
+    const bothCandidates = candidatesOf(both, names);
+    const choices = rev.planChoices(bothCandidates, loose.stops, legs, names);
+    const veronaArena = bothCandidates.findIndex((c: any) => c.city === 'Verona');
+    const stolen = bothCandidates.map((_: any, i: number) => (i === veronaArena ? pyramid.id : ''));
+    let ownership = 'saved';
+    try {
+      await rev.savePlanRevision(
+        loose.trip,
+        both,
+        bothCandidates,
+        stolen,
+        loose.stops,
+        legs,
+        undefined,
+        names,
+      );
+    } catch (err) {
+      ownership = (err as Error).message;
+    }
+    const afterOwnership = await db.stops.get(pyramid.id);
+    return {
+      refusals,
+      untouched,
+      mentions,
+      notesOnly: {
+        headings: notesOnly.split('\n').filter((l: string) => /^#\s/.test(l)),
+        places: candidatesOf(notesOnly, ['Verona']).map((c: any) => c.name),
+        kept: notesOnly.includes('**Tirana**') && notesOnly.includes('Notes on the food only.'),
+      },
+      choices: choices.map((ids: string[], i: number) => [
+        bothCandidates[i].city,
+        ids.includes(pyramid.id),
+      ]),
+      ownership,
+      source: afterOwnership.planSource.city,
+    };
+  }, ids.trip);
+
+  expect(out.refusals).toEqual({
+    otherCity: expect.stringMatching(/also changes Tirana's plan/),
+    staleBase: expect.stringMatching(/saved plan changed after this text was started/),
+    otherPlaces: expect.stringMatching(/places reviewed are not the ones this plan lists/),
+    unknownHeading: expect.stringMatching(/“# Overview” is not one of this trip's cities/),
+    duplicate: expect.stringMatching(/Tirana has two “# Tirana” sections/),
+  });
+  expect(out.untouched).toBe(true);
+  expect(out.mentions).toBeNull();
+  expect(out.notesOnly).toEqual({ headings: ['# Verona', '# Tirana'], places: [], kept: true });
+  expect(out.choices).toEqual([
+    ['Verona', false],
+    ['Tirana', true],
+  ]);
+  expect(out.ownership).toMatch(/can't keep a place from Tirana's plan/);
+  expect(out.source).toBe('Tirana');
+
+  // On the Plan tab: Edit plan changes Verona, review says so; editing the
+  // text again to change Tirana too makes the review say both, and Apply
+  // revises both.
+  const sheet = page.locator('dialog[open]');
+  await page.goto(`/#/trip/${ids.trip}/plan`);
+  await page.getByRole('button', { name: 'Edit plan' }).click();
+  const editor = page.getByLabel('Itinerary (Markdown)');
+  await editor.fill(ids.planText.replace('Roman arena', 'Roman arena at dusk'));
+  await page.getByRole('button', { name: 'Review Stops' }).click();
+  await expect(sheet.locator('.revision-scope')).toHaveText(
+    "Replaces Verona's plan; Tirana stays as it is.",
+  );
+  await sheet.getByRole('button', { name: 'Edit pasted text' }).click();
+  const text = sheet.getByLabel('Plan text', { exact: true });
+  await text.fill(
+    ids.planText.replace('Roman arena', 'Roman arena at dusk').replace('Centre', 'Centre at night'),
+  );
+  await sheet.getByRole('button', { name: 'Review Stops', exact: true }).click();
+  await expect(sheet.locator('.revision-scope')).toHaveText(
+    "Replaces Verona's and Tirana's plans.",
+  );
+  await sheet.getByRole('button', { name: 'Apply plan' }).click();
+  await expect(sheet).toHaveCount(0);
+  const applied = await tripState(page, ids.trip);
+  // Tirana's unedited plan text follows the plan now; its personal note stays.
+  expect(applied.stops.find((s) => s.name === 'Skanderbeg Square')?.notes).toBe('Centre at night');
+  expect(applied.stops.find((s) => s.name === "Bunk'Art")?.notes).toBe(
+    'Ask about the second bunker',
+  );
+
+  // A sync lands while the editor is open: review says the saved plan moved
+  // on, Apply stays off, and the synced plan is kept.
+  await page.getByRole('button', { name: 'Edit plan' }).click();
+  await editor.fill(applied.planText.replace('at dusk', 'at night'));
+  const synced = applied.planText.replace('Concrete', 'Concrete, from the sync');
+  await page.evaluate(
+    async ([trip, synced]) => {
+      const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+      await db.trips.update(trip, { planText: synced });
+    },
+    [ids.trip, synced] as const,
+  );
+  await page.getByRole('button', { name: 'Review Stops' }).click();
+  await expect(sheet.locator('.revision-problem')).toContainText(
+    'The saved plan changed after this text was started from it',
+  );
+  await expect(sheet.getByRole('button', { name: 'Apply plan' })).toBeDisabled();
+  expect((await tripState(page, ids.trip)).planText).toBe(synced);
 });

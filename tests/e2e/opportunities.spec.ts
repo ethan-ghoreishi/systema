@@ -645,6 +645,128 @@ test('a personal line in Before you go can be edited and never settles a booking
   ).toBeUndefined();
 });
 
+// Family: a tick, skip, reword or delete reaches the personal line it was
+// aimed at — named by its words — or is refused; never a line those words no
+// longer name, nor one added under them later. Checked at the prep.ts writes
+// every screen uses, and on the card, where quick taps end as the box was left.
+// With the trip over, a kept personal list never brings the derived lines back.
+test('a personal line is changed only while its words are on the list', async ({ page }) => {
+  await page.goto('/');
+  const out = await page.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    const prep = await import(/* @vite-ignore */ '/src/lib/prep.ts');
+    await db.open();
+    const day = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10);
+    const trip = {
+      id: 'mine',
+      name: '',
+      type: 'weekend',
+      startDate: day,
+      endDate: day,
+      partySize: 2,
+      returnFlightAt: '',
+      accommodation: true,
+      status: 'planning',
+      planText: '',
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      // A tick an older version left under words no line has now.
+      prep: { done: ['own:Charger'], skipped: [], extra: ['Pack'], groups: { Pack: 'other' } },
+    };
+    await db.trips.put(trip);
+    const read = async () => (await db.trips.get('mine'))!.prep!;
+    const refused = async (run: () => Promise<void>) => {
+      try {
+        await run();
+        return 'saved';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    };
+    // This screen drew "Pack"; another reworded it to "Pack camera".
+    const stale = (await db.trips.get('mine'))!;
+    await prep.renameOwnPrep(stale, 'Pack', 'Pack camera');
+    const tick = await refused(() => prep.setPrepDone(stale, 'own:Pack', true));
+    const skip = await refused(() => prep.setPrepSkipped(stale, 'own:Pack', true));
+    const del = await refused(() => prep.setOwnPrep(stale, 'Pack', false));
+    const afterStale = await read();
+    // A line added under words an old tick still names starts unticked.
+    await prep.setOwnPrep(stale, 'Pack', true);
+    await prep.setOwnPrep(stale, 'Charger', true);
+    return { tick, skip, del, afterStale, added: await read() };
+  });
+  expect(out.tick).toBe('“Pack” is no longer on the list');
+  expect(out.skip).toBe('“Pack” is no longer on the list');
+  expect(out.del).toBe('“Pack” is no longer on the list');
+  expect(out.afterStale).toEqual({
+    done: ['own:Charger'],
+    skipped: [],
+    extra: ['Pack camera'],
+    groups: { 'Pack camera': 'other' },
+  });
+  expect(out.added).toEqual({
+    done: [],
+    skipped: [],
+    extra: ['Pack camera', 'Pack', 'Charger'],
+    groups: { 'Pack camera': 'other', Pack: 'other', Charger: 'other' },
+  });
+
+  // Quick taps on the card end where the box was left.
+  await page.goto('/#/trip/mine/plan');
+  const before = page.getByRole('region', { name: 'Before you go' });
+  await before.locator('summary', { hasText: 'Getting ready' }).click();
+  const box = before.getByRole('checkbox', { name: /^Pack camera/ });
+  await box.click();
+  await box.click();
+  await box.click();
+  await expect(box).toBeChecked();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+        return (await db.trips.get('mine'))!.prep!.done;
+      }),
+    )
+    .toEqual(['own:Pack camera']);
+  await box.click();
+  await box.click();
+  await expect(box).toBeChecked();
+  await box.click();
+  await expect(box).not.toBeChecked();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+        return (await db.trips.get('mine'))!.prep!.done;
+      }),
+    )
+    .toEqual([]);
+
+  // The trip is over: the personal list keeps the card, the derived lines stay gone.
+  await page.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    const day = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
+    await db.trips.update('mine', { startDate: day, endDate: day });
+    await db.cities.put({
+      id: 'mine-city',
+      tripId: 'mine',
+      name: 'Faro',
+      currency: 'EUR',
+      order: 0,
+      sleep: 'hotel',
+      arrival: `${day}T09:25`,
+      departure: `${day}T20:00`,
+      tz: 'Europe/Lisbon',
+    });
+  });
+  await page.reload();
+  await expect(before.getByText('Pack camera')).toBeVisible();
+  await expect(before.locator(':scope > .need, :scope > .before-done .need')).toHaveCount(0);
+  await expect(before.locator('.before-count')).toHaveCount(0);
+  await expect(before.getByRole('button', { name: /^Book/ })).toHaveCount(0);
+});
+
 /**
  * The money path, end to end, in the browser — the one that was broken.
  *
@@ -1603,11 +1725,14 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
   expect((await sync(mac)).ok).toBe(true);
   const phone = await device(makeContext, nas);
   expect((await sync(phone)).ok).toBe(true);
-  // Before it hears of the tidy, the phone chooses from a numbered record too.
-  await phone.evaluate(async () => {
+  // Offline, before it hears of the tidy, the phone chooses the exact copy:
+  // an option no trip on the Mac points to.
+  await phone.context().setOffline(true);
+  const offline = await phone.evaluate(async () => {
     const { createTrip, updateTrip } = (window as any).m;
     const id = await createTrip('custom');
-    await updateTrip(id, { opportunityId: 'n33', optionId: 'opt-33' });
+    await updateTrip(id, { opportunityId: 'n33', optionId: 'opt-copy' });
+    return id;
   });
 
   const state = (page: import('@playwright/test').Page) =>
@@ -1631,7 +1756,8 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
   await expect(notice).toHaveCount(0);
   const after = await state(mac);
   const byId = (id: string) => after.opps.find((o: any) => o.id === id);
-  // One Nantes, France: the oldest record, both research texts, both trips' options.
+  // One Nantes, France: the oldest record, both research texts, every option
+  // with its id and note — the exact copy too, which the phone has chosen.
   expect(after.opps.map((o: any) => [o.id, o.city, o.country])).toEqual([
     ['control', 'Testhaven', 'Portugal'],
     ['n31', 'Nantes', 'France'],
@@ -1641,6 +1767,7 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
   expect(byId('n31').options.map((o: any) => [o.id, o.note])).toEqual([
     ['opt-31', 'The early one, bag in the hold'],
     ['opt-33', 'Same flights, a week later price'],
+    ['opt-copy', 'The early one, bag in the hold'],
   ]);
   expect(byId('n32').options).toEqual(before.opps.find((o: any) => o.id === 'n32').options);
   expect(byId('control')).toEqual(before.opps.find((o: any) => o.id === 'control'));
@@ -1683,14 +1810,16 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
   }
   const final = await state(mac);
 
-  // After a sync, the other device shows the same destinations. Its own trip
-  // now names a destination that is gone, so it is offered the tidy, which
-  // finds the option where it moved and relinks it; the Mac then has it too.
+  // The Mac syncs the tidy before the phone is back. Once it is, the phone's
+  // trip names a destination that is gone, so it is offered the repair, which
+  // relinks it to where its option now is, keeping its id; the Mac then has it.
   expect((await sync(mac)).ok).toBe(true);
+  await phone.context().setOffline(false);
   expect((await sync(phone)).ok).toBe(true);
-  expect((await state(phone)).trips).toContainEqual(['n33', 'opt-33']);
+  expect((await state(phone)).trips).toContainEqual(['n33', 'opt-copy']);
   await phone.goto('/#/');
   const phoneNotice = phone.getByRole('region', { name: 'Numbered destinations' });
+  await expect(phoneNotice).toContainText('A trip chosen on another device');
   await phoneNotice.getByRole('button', { name: 'Tidy destinations' }).click();
   await phoneNotice.getByRole('button', { name: 'Tidy now' }).click();
   await expect(phone.getByRole('status')).toContainText('1 trip relinked');
@@ -1701,8 +1830,26 @@ test('tidying numbered duplicates keeps research, options and the chosen trip in
     expect((await state(page)).trips).toEqual([
       ['n31', 'opt-31'],
       ['n31', 'opt-33'],
-      ['n31', 'opt-33'],
+      ['n31', 'opt-copy'],
     ]);
+  // All three trips open the survivor's research, on the phone as on the Mac.
+  for (const trip of [ids.planning, ids.other, offline]) {
+    await phone.goto(`/#/trip/${trip}/plan`);
+    await phone.getByRole('link', { name: /What you know about Nantes/ }).click();
+    await expect(phone).toHaveURL(/#\/opp\/n31$/);
+    await expect(phone.locator('.opp-research')).toContainText('Market at Talensac on Sunday');
+  }
+  // Repeating the tidy, on either device, changes nothing.
+  for (const page of [phone, mac]) {
+    const was = await state(page);
+    expect(
+      await page.evaluate(async () => {
+        const { tidyDestinations } = await import(/* @vite-ignore */ '/src/lib/opportunities.ts');
+        return tidyDestinations();
+      }),
+    ).toEqual({ merged: 0, renamed: 0, relinked: 0 });
+    expect(await state(page)).toEqual(was);
+  }
   const synced = await state(phone);
   expect(synced.opps.map((o: any) => [o.id, o.city, o.country, o.research ?? ''])).toEqual(
     final.opps.map((o: any) => [o.id, o.city, o.country, o.research ?? '']),

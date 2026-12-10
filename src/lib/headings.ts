@@ -176,6 +176,19 @@ export function citiesNamed(heading: string, cityNames: string[]): string[] {
   return out;
 }
 
+/**
+ * The one trip city a `# heading` is for: it names exactly one city and
+ * starts with it ("# Verona", "# Verona — day two"). A heading that only
+ * mentions a city ("# Getting to Tirana") or names two is no city's.
+ */
+export function headingCity(heading: string, cityNames: string[]): string | undefined {
+  const named = citiesNamed(heading, cityNames);
+  if (named.length !== 1) return undefined;
+  const t = heading.replace(/^[^\p{L}]+/u, '').toLowerCase();
+  const n = named[0].toLowerCase();
+  return t.startsWith(n) && !/\p{L}/u.test(t.charAt(n.length)) ? named[0] : undefined;
+}
+
 /** The `# City` block for `city` in a plan, if there is one. */
 export function cityBlock(planText: string, city: string, cityNames: string[]): string | undefined {
   return splitByH1(planText).segments.find(
@@ -185,13 +198,14 @@ export function cityBlock(planText: string, city: string, cityNames: string[]): 
 
 /**
  * Put one city's plan into the trip plan: replacing that city's `# City`
- * block if there is one, else inserting it in itinerary order (`order`: the
- * legs' city names). The pasted text is made to start with a `# City`
- * heading naming that city and no other, so the city filter and stop
- * extraction always find it. Everything pasted is this city's: words before
- * its heading go under it, and any other `#` heading in it becomes a `##`
- * section, so the plan keeps one block per city and loses nothing pasted.
- * Anything else in the plan — other cities, an overview above them — is kept.
+ * block if there is one (see headingCity), else inserting it in itinerary
+ * order (`order`: the legs' city names). The pasted text is made to start
+ * with a `# City` heading for that city and no other, so the city filter and
+ * stop extraction always find it. Everything pasted is this city's: words
+ * before its heading go under it, and any other `#` heading in it stays as a
+ * bold line — never a heading a Stop could be read from — so the plan keeps
+ * one block per city and loses nothing pasted. Anything else in the plan —
+ * other cities, an overview above them, a block that is no city's — is kept.
  */
 export function replaceCityBlock(
   planText: string,
@@ -202,7 +216,13 @@ export function replaceCityBlock(
   const name = city.trim();
   const { pre, segments } = splitByH1(pasted.trim());
   const [first, ...rest] = segments;
-  const demote = (s: PlanSegment) => `#${s.text.trim()}`;
+  // A heading that is not this city's own stays as words, not as a section.
+  const bold = (line: string) => `**${line.replace(/^#\s+/, '').replace(/\s*#*\s*$/, '')}**`;
+  const demote = (s: PlanSegment) => {
+    const text = s.text.trim();
+    const nl = text.indexOf('\n');
+    return nl < 0 ? bold(text) : `${bold(text.slice(0, nl))}${text.slice(nl)}`;
+  };
   let block = `# ${name}\n\n${pre.trim()}`;
   if (first) {
     const text = first.text.trim();
@@ -210,10 +230,10 @@ export function replaceCityBlock(
     const line = nl < 0 ? text : text.slice(0, nl);
     const body = nl < 0 ? '' : text.slice(nl + 1);
     const named = citiesNamed(first.city, order);
-    const own = named.length === 1 && named[0].toLowerCase() === name.toLowerCase();
+    const own = headingCity(first.city, order)?.toLowerCase() === name.toLowerCase();
     const head = own ? line : named.length ? `# ${name}` : `# ${name} — ${first.city}`;
-    // A heading naming another city stays, as a section of this one.
-    const moved = !own && named.length ? `#${line}` : '';
+    // A heading naming a city, but not as this one's, stays as a line of it.
+    const moved = !own && named.length ? bold(line) : '';
     const lead = pre.trim();
     block =
       lead || moved
@@ -223,7 +243,7 @@ export function replaceCityBlock(
   block = [block, ...rest.map(demote)].join('\n\n').trim();
 
   const plan = splitByH1(planText);
-  const key = (heading: string) => cityOfHeading(heading, order)?.toLowerCase();
+  const key = (heading: string) => headingCity(heading, order)?.toLowerCase();
   const target = name.toLowerCase();
   const rank = (heading: string) => {
     const k = key(heading);

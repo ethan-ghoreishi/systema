@@ -15,7 +15,7 @@
     researchCities,
   } from '../lib/prompt';
   import { tripDisplayName, tripMetaLabel } from '../lib/trip-shape';
-  import { cityBlock, replaceCityBlock } from '../lib/headings';
+  import { cityBlock } from '../lib/headings';
   import { downloadText } from '../lib/download';
   import { copyText } from '../lib/copy.svelte';
   import PastePlanDialog from '../components/PastePlanDialog.svelte';
@@ -38,7 +38,17 @@
     }
   });
 
-  const promptText = $derived(prefs && trip ? buildResearchPrompt(prefs, trip, cities) : '');
+  // What every prompt uses: the answers as given, except a companions line
+  // still in the app's own wording, which follows the trip's party size now.
+  const answers = $derived(
+    prefs && trip ? promptPrefsFor({ ...trip, promptPrefs: prefs }, cities) : null,
+  );
+  const promptText = $derived(answers && trip ? buildResearchPrompt(answers, trip, cities) : '');
+  // The form says what the prompts say, after a sync changes the party too.
+  $effect(() => {
+    if (prefs && answers && answers.companions !== prefs.companions)
+      prefs.companions = answers.companions;
+  });
 
   // Multi-city: one prompt per city, researched and pasted in order.
   const phaseCities = $derived(researchCities(cities));
@@ -67,8 +77,8 @@
   }
 
   function copyCity(cityId: string, name: string) {
-    if (!prefs || !trip) return;
-    const copied = copyText(buildCityPrompt(prefs, trip, cities, cityId), `${name} prompt`);
+    if (!answers || !trip) return;
+    const copied = copyText(buildCityPrompt(answers, trip, cities, cityId), `${name} prompt`);
     remember();
     void copied.then((ok) => {
       if (ok)
@@ -79,9 +89,10 @@
   async function savePasted(cityId: string | null, text: string) {
     if (!trip) return;
     const city = cities.find((c) => c.id === cityId);
-    const planText = city ? replaceCityBlock(trip.planText, city.name, text, names) : text;
+    // Review puts the answer into the plan (replaceCityBlock), so editing it
+    // there can only ever change this city's part.
     revisionScope = city ? [city.name] : null;
-    revisionText = planText;
+    revisionText = text;
   }
 
   function toggleInterest(tag: string) {
@@ -328,6 +339,7 @@
     {cities}
     stops={$stopsQ}
     initialText={revisionText}
+    compose={!!revisionScope}
     scope={revisionScope}
     onSaved={() => (status = 'Plan and Stops updated. Personal information and history kept.')}
     onClose={() => (revisionText = null)}

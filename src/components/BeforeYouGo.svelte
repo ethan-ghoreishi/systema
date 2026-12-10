@@ -16,7 +16,7 @@
   import BookNeed from './BookNeed.svelte';
   import Icon from './Icon.svelte';
   import PersonalPrep from './PersonalPrep.svelte';
-  import { prepItems } from '../lib/prep';
+  import { prepItems, watchClock } from '../lib/prep';
 
   /**
    * What is still unresolved before this trip — worked out, not ticked.
@@ -37,10 +37,7 @@
 
   // Once a minute: only check-in appears on a clock, and it appears calmly.
   let now = $state(Date.now());
-  $effect(() => {
-    const t = setInterval(() => (now = Date.now()), 60_000);
-    return () => clearInterval(t);
-  });
+  $effect(() => watchClock((t) => (now = t)));
 
   const over = $derived(tripIsOver(trip, cities, now));
   const needs = $derived(tripNeeds(trip, cities, $expensesQ ?? [], $stopsQ ?? [], now));
@@ -99,84 +96,88 @@
 
     {#if status}<p class="hint hint--ok" role="status">{status}</p>{/if}
 
-    {#each todo as need (need.key)}
-      <div class="need">
-        <span class="need-main">
-          <span class="need-label">{need.label}</span>
-          <span class="need-detail">{need.detail}</span>
-        </span>
-        {@render originals(need)}
-        {#if need.kind === 'checkin'}
-          <button
-            class="btn btn--ghost btn--sm"
-            onclick={() => void setCheckedIn(trip, need.departureKey!, true)}>Checked in</button
-          >
-        {:else if need.href}
-          <a class="btn btn--ghost btn--sm" href={need.href}>Research</a>
-        {:else if need.book}
+    <!-- Once the trip is over the derived lines are gone, as they always were;
+         only the personal list can keep the card. -->
+    {#if !over}
+      {#each todo as need (need.key)}
+        <div class="need">
+          <span class="need-main">
+            <span class="need-label">{need.label}</span>
+            <span class="need-detail">{need.detail}</span>
+          </span>
+          {@render originals(need)}
+          {#if need.kind === 'checkin'}
+            <button
+              class="btn btn--ghost btn--sm"
+              onclick={() => void setCheckedIn(trip, need.departureKey!, true)}>Checked in</button
+            >
+          {:else if need.href}
+            <a class="btn btn--ghost btn--sm" href={need.href}>Research</a>
+          {:else if need.book}
+            <button
+              class="btn btn--ghost btn--sm"
+              aria-label={`${need.label}: ${action(need)}`}
+              onclick={() => openBooking(need)}>{action(need)}</button
+            >
+          {/if}
+        </div>
+      {/each}
+
+      {#each riding as need (need.key)}
+        <div class="need need--done">
+          <span class="need-main">
+            <span class="need-label">{need.label}</span>
+            <span class="need-detail">{need.detail}</span>
+          </span>
+          {@render originals(need)}
           <button
             class="btn btn--ghost btn--sm"
             aria-label={`${need.label}: ${action(need)}`}
             onclick={() => openBooking(need)}>{action(need)}</button
           >
-        {/if}
-      </div>
-    {/each}
+        </div>
+      {/each}
 
-    {#each riding as need (need.key)}
-      <div class="need need--done">
-        <span class="need-main">
-          <span class="need-label">{need.label}</span>
-          <span class="need-detail">{need.detail}</span>
-        </span>
-        {@render originals(need)}
-        <button
-          class="btn btn--ghost btn--sm"
-          aria-label={`${need.label}: ${action(need)}`}
-          onclick={() => openBooking(need)}>{action(need)}</button
-        >
-      </div>
-    {/each}
-
-    {#if done.length}
-      <details class="before-done">
-        <summary class="section-title">{done.length} already sorted</summary>
-        {#each done as need (need.key)}
-          <div class="need need--done">
-            <span class="need-main">
-              <span class="need-label">{need.label}</span>
-              <span class="need-detail"
-                >{need.evidence ?? need.detail}{#if need.state === 'planned'}<small>
-                    · {STATE_WORD[need.state]}</small
-                  >{/if}</span
-              >
-            </span>
-            {@render originals(need)}
-            {#if need.kind === 'checkin'}
-              <button
-                class="btn btn--ghost btn--sm"
-                onclick={() => void setCheckedIn(trip, need.departureKey!, false)}>Undo</button
-              >
-            {:else if need.book}
-              <!-- Sorted is not paid. The coach you bought last week belongs in
+      {#if done.length}
+        <details class="before-done">
+          <summary class="section-title">{done.length} already sorted</summary>
+          {#each done as need (need.key)}
+            <div class="need need--done">
+              <span class="need-main">
+                <span class="need-label">{need.label}</span>
+                <span class="need-detail"
+                  >{need.evidence ?? need.detail}{#if need.state === 'planned'}<small>
+                      · {STATE_WORD[need.state]}</small
+                    >{/if}</span
+                >
+              </span>
+              {@render originals(need)}
+              {#if need.kind === 'checkin'}
+                <button
+                  class="btn btn--ghost btn--sm"
+                  onclick={() => void setCheckedIn(trip, need.departureKey!, false)}>Undo</button
+                >
+              {:else if need.book}
+                <!-- Sorted is not paid. The coach you bought last week belongs in
                    the ledger, and hunting for it in Expenses is the friction
                    this card exists to remove. -->
-              <button
-                class="btn btn--ghost btn--sm"
-                aria-label={`${need.label}: ${action(need)}`}
-                onclick={() => openBooking(need)}>{action(need)}</button
-              >
-            {/if}
-          </div>
-        {/each}
-      </details>
-    {/if}
+                <button
+                  class="btn btn--ghost btn--sm"
+                  aria-label={`${need.label}: ${action(need)}`}
+                  onclick={() => openBooking(need)}>{action(need)}</button
+                >
+              {/if}
+            </div>
+          {/each}
+        </details>
+      {/if}
 
-    {#if !over && !todo.length && needs.length}
-      <p class="hint">
-        Everything this trip needs is in place. Nothing here is a reminder to tick — each line
-        watches the trip's own details.
-      </p>
+      {#if !todo.length && needs.length}
+        <p class="hint">
+          Everything this trip needs is in place. Nothing here is a reminder to tick — each line
+          watches the trip's own details.
+        </p>
+      {/if}
     {/if}
 
     <PersonalPrep {trip} {cities} />

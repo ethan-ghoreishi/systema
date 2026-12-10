@@ -3,7 +3,10 @@
   import type { City, Stop, Trip } from '../lib/db';
   import { extractStopsFromPlan, legLabel } from '../lib/stops';
   import {
+    blockRemoved,
     composePlan,
+    editedScope,
+    mayMatch,
     pastedScope,
     planChoices,
     planCityId,
@@ -12,6 +15,7 @@
     savePlanRevision,
     scopedCandidates,
     scopePool,
+    scopeProblem,
     scopeSummary,
     UNDECIDED,
     type RevisionScope,
@@ -26,6 +30,7 @@
     previousText = trip.planText,
     scope: givenScope = null,
     compose = false,
+    edit = false,
     onSaved,
     onClose,
   }: {
@@ -36,8 +41,10 @@
     previousText?: string;
     /** The cities this revision speaks for; null is the whole trip. */
     scope?: RevisionScope;
-    /** The text is an answer to put into the plan for the cities it names. */
+    /** The text is an answer to put into the plan: for `scope`, or the cities it names. */
     compose?: boolean;
+    /** The text is the whole plan, edited: it speaks for the cities whose blocks changed. */
+    edit?: boolean;
     onSaved: () => void;
     onClose: () => void;
   } = $props();
@@ -53,30 +60,27 @@
   const WHOLE = '\u0000whole';
   let chosen = $state('');
   const legNames = $derived(researchCities(snapshot.cities).map((c) => c.name.trim()));
-  const named = $derived(compose ? pastedScope(text, snapshot.cities) : null);
-  const mustChoose = $derived(compose && !named && legNames.length > 1);
+  // Worked out from the text as it is now, so editing it again can't leave
+  // the scope, the plan saved and the places reviewed disagreeing.
+  const named = $derived(compose && !givenScope ? pastedScope(text, snapshot.cities) : null);
+  const mustChoose = $derived(compose && !givenScope && !named && legNames.length > 1);
   const scope = $derived<RevisionScope>(
-    !compose ? givenScope : (named ?? (mustChoose && chosen && chosen !== WHOLE ? [chosen] : null)),
+    edit
+      ? editedScope(previousText, text, snapshot.cities)
+      : !compose
+        ? givenScope
+        : (givenScope ?? named ?? (mustChoose && chosen && chosen !== WHOLE ? [chosen] : null)),
   );
   const planText = $derived(
     compose && scope ? composePlan(previousText, text, scope, snapshot.cities) : text,
   );
-  let matches = $state<string[]>(
-    untrack(() =>
-      reviewMatches(
-        scopedCandidates(
-          extractStopsFromPlan(
-            initialText,
-            snapshot.cities.map((c) => c.name),
-          ),
-          givenScope,
-        ),
-        snapshot.stops,
-        snapshot.cities,
-        givenScope,
-      ),
-    ),
+  // Checked again by savePlanRevision at Apply.
+  const problem = $derived(
+    snapshot.trip.planText !== previousText
+      ? 'The saved plan changed after this text was started from it. Copy your text, then start again from the saved plan'
+      : scopeProblem(previousText, planText, scope, snapshot.cities),
   );
+  const removed = $derived(blockRemoved(previousText, planText, scope, snapshot.cities));
   let saving = $state(false);
   let error = $state('');
   let dialog: HTMLDialogElement;
@@ -99,6 +103,9 @@
       ),
       scope,
     ),
+  );
+  let matches = $state<string[]>(
+    untrack(() => reviewMatches(candidates, snapshot.stops, snapshot.cities, scope)),
   );
   const retained = $derived(
     planRetained(snapshot.stops, matches, previousText, snapshot.cities, scope),
@@ -158,19 +165,22 @@
       {#if reviewing}
         <button
           class="btn btn--primary btn--sm"
-          disabled={saving || !valid || !!undecided}
+          disabled={saving || !valid || !!undecided || !!problem}
           onclick={save}>Apply plan</button
         >
       {:else}
         <button
           class="btn btn--primary btn--sm"
-          disabled={!text.trim() || (mustChoose && !chosen)}
+          disabled={!text.trim() || (mustChoose && !chosen) || !!problem}
           onclick={review}>Review Stops</button
         >
       {/if}
     </header>
     <div class="modal-body">
       {#if error}<p class="hint hint--warn" role="alert">{error}</p>{/if}
+      {#if problem && text.trim() && !(mustChoose && !chosen)}
+        <p class="hint hint--warn revision-problem" role="alert">{problem}.</p>
+      {/if}
       {#if reviewing}
         {#if scope}<p class="hint revision-scope">{scopeSummary(scope, snapshot.cities)}</p>{/if}
         <p class="hint">
@@ -221,7 +231,7 @@
                   <option value={UNDECIDED} disabled>Choose…</option>
                 {/if}
                 <option value="">Add as a new place</option>
-                {#each deciding ? pool.filter((s) => choices[i].includes(s.id)) : pool as s (s.id)}
+                {#each (deciding ? pool.filter( (s) => choices[i].includes(s.id), ) : pool).filter( (s) => mayMatch(c, s, scope), ) as s (s.id)}
                   <option value={s.id}>{recordLabel(s)} · keep this record</option>
                 {/each}
               </select>
@@ -243,7 +253,7 @@
         {#if !valid}<p class="hint hint--warn" role="alert">
             Choose each existing place only once.
           </p>{/if}
-        {#if candidates.length && retained.offRoute.length}
+        {#if (candidates.length || removed) && retained.offRoute.length}
           <section aria-label="Kept off the route">
             <h3 class="section-title">Kept off the route</h3>
             <p class="hint">
@@ -257,7 +267,7 @@
             </ul>
           </section>
         {/if}
-        {#if candidates.length && retained.personal.length}
+        {#if (candidates.length || removed) && retained.personal.length}
           <section aria-label="Kept on the route">
             <h3 class="section-title">Kept on the route</h3>
             <p class="hint">
@@ -273,7 +283,7 @@
         {/if}
         {#if scope && !scope.length}
           <p class="hint">Applying saves the text. No city's Stops change.</p>
-        {:else if !candidates.length}
+        {:else if !candidates.length && !removed}
           <p class="hint hint--warn" role="alert">
             No places recognised. Applying saves the text and keeps your existing route. Use a “##
             Route” section with one “### Place name” heading per stop.

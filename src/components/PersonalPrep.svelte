@@ -13,6 +13,7 @@
     setPrepDone,
     setPrepSkipped,
     tripUnderway,
+    watchClock,
     type PrepGroup,
     type PrepItem,
   } from '../lib/prep';
@@ -37,10 +38,7 @@
   let { trip, cities }: { trip: Trip; cities: City[] } = $props();
 
   let now = $state(Date.now());
-  $effect(() => {
-    const t = setInterval(() => (now = Date.now()), 60_000);
-    return () => clearInterval(t);
-  });
+  $effect(() => watchClock((t) => (now = t)));
 
   const tripsQ = liveQuery(() => db.trips.toArray());
   const suggestions = $derived(ownPrepSuggestions($tripsQ ?? [], trip.id));
@@ -63,10 +61,13 @@
 
   const foldKey = $derived(`prep-open:${trip.id}`);
   let choices = $state<Record<string, boolean>>({});
+  // A line just added is shown, unless you folded the list yourself: that
+  // choice stands, and is not replaced by one you didn't make.
+  let added = $state(false);
   const open = $derived(
     choices[foldKey] ??
       recall<boolean | null>(foldKey, null) ??
-      (due && !tripUnderway(trip, cities, now)),
+      (added || (due && !tripUnderway(trip, cities, now))),
   );
   function choose(o: boolean) {
     choices[foldKey] = o;
@@ -102,7 +103,7 @@
     if (!(await write(() => setOwnPrep(trip, line, true, into)))) return;
     text = '';
     adding = false;
-    if (!open) choose(true);
+    added = true;
   }
 
   async function saveRename(from: string) {
@@ -143,7 +144,11 @@
                 <input
                   type="checkbox"
                   checked={item.done}
-                  onchange={() => void write(() => setPrepDone(trip, item.key, !item.done))}
+                  onchange={(e) => {
+                    // The box as left, not the list as drawn: quick taps end where you did.
+                    const value = e.currentTarget.checked;
+                    void write(() => setPrepDone(trip, item.key, value));
+                  }}
                 />
                 <span class="need-main">
                   <span class="need-label">{item.label}</span>

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect } from './fixtures';
 
 // City-by-city research and visit anchors. Synthetic plans only.
@@ -89,4 +90,79 @@ test('research one city at a time, paste each answer, and see its anchors', asyn
   await expect(page.getByLabel('Notes', { exact: true })).toHaveValue(
     "- The old university's seat.",
   );
+});
+
+// Family: every prompt the screen makes — the preview, the whole-trip copy and
+// download, and each city's copy — and the form itself describe the party from
+// the trip's size now, while the companions line is the app's own wording. A
+// sync that changes the party reaches an open screen; typed answers stay.
+test('every prompt on an open screen describes the party from the trip size now', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as any).copies = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: (t: string) => ((window as any).copies.push(t), Promise.resolve()),
+      },
+    });
+  });
+  await page.goto('/');
+  const id = await page.evaluate(async () => {
+    const { createTrip, applyStopoverScenario, updateTrip } = await import(
+      /* @vite-ignore */ '/src/lib/trips.ts'
+    );
+    const id = await createTrip('two-city');
+    await applyStopoverScenario(
+      id,
+      1,
+      { name: 'Bologna', currency: 'EUR' },
+      { name: 'Barcelona', currency: 'EUR' },
+    );
+    await updateTrip(id, { partySize: 2 });
+    return id;
+  });
+  const party = (size: number) =>
+    page.evaluate(
+      async ([id, size]) => {
+        const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+        await db.trips.update(id, { partySize: size });
+      },
+      [id, size] as const,
+    );
+  const copies = () => page.evaluate(() => (window as any).copies as string[]);
+
+  await page.goto(`/#/trip/${id}/prompt`);
+  const companions = page.getByLabel('Companions');
+  await expect(companions).toHaveValue('travelling as a party of 2');
+  await page.getByLabel('Base / hotel (optional)').fill('Hotel Touring');
+  await page.getByText('Or the whole trip in one prompt').click();
+  await page.getByRole('button', { name: 'Copy whole-trip prompt' }).click();
+  await expect.poll(async () => (await copies()).length).toBe(1);
+  expect((await copies())[0]).toContain('Companion context: travelling as a party of 2');
+
+  // Another device makes it three, with the screen open and the answers saved.
+  await party(3);
+  const preview = page.locator('.pack-preview');
+  await expect(preview).toContainText('Companion context: party of 3');
+  await expect(companions).toHaveValue('party of 3');
+  await expect(page.getByLabel('Base / hotel (optional)')).toHaveValue('Hotel Touring');
+  await page.getByRole('button', { name: 'Research Bologna' }).click();
+  await page.getByRole('button', { name: 'Copy whole-trip prompt' }).click();
+  await expect.poll(async () => (await copies()).length).toBe(3);
+  for (const copy of (await copies()).slice(1)) {
+    expect(copy).toContain('Companion context: party of 3');
+    expect(copy).toContain('Hotel Touring');
+  }
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download (.md)' }).click();
+  const file = await (await download).path();
+  expect(readFileSync(file, 'utf8')).toContain('Companion context: party of 3');
+
+  // A line you typed is yours: the party changing again leaves it.
+  await companions.fill('with my sister, both slow walkers');
+  await party(4);
+  await expect(preview).toContainText('Companion context: with my sister, both slow walkers');
+  await expect(companions).toHaveValue('with my sister, both slow walkers');
 });

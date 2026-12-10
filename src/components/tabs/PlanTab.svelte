@@ -4,7 +4,6 @@
   import { db, type Trip } from '../../lib/db';
   import { renderPlan } from '../../lib/markdown';
   import { splitPlanByCity } from '../../lib/headings';
-  import { editedScope } from '../../lib/plan-revision';
   import { updateTrip } from '../../lib/trips';
   import { recall, remember } from '../../lib/ui-memory';
   import JournalView from '../JournalView.svelte';
@@ -12,7 +11,7 @@
   import BeforeYouGo from '../BeforeYouGo.svelte';
   import PlanRevision from '../PlanRevision.svelte';
   import TripDocuments from '../TripDocuments.svelte';
-  import { tripUnderway } from '../../lib/prep';
+  import { tripUnderway, watchClock } from '../../lib/prep';
   import { safeLink } from '../../lib/options';
   import { tripDepartures } from '../../lib/readiness';
   import { shortDateSpan, tripEndIso, tripStartIso } from '../../lib/trip-shape';
@@ -156,10 +155,12 @@
   // next ticket; open before it. A fold or unfold of your own wins.
   const docsKey = $derived(`docs-open:${trip.id}`);
   let docsChoice = $state<Record<string, boolean>>({});
+  let now = $state(Date.now());
+  $effect(() => watchClock((t) => (now = t)));
   const docsOpen = $derived(
     docsChoice[docsKey] ??
       recall<boolean | null>(docsKey, null) ??
-      !tripUnderway(trip, cities, Date.now()),
+      !tripUnderway(trip, cities, now),
   );
   function docsToggled(e: Event) {
     const o = (e.currentTarget as HTMLDetailsElement).open;
@@ -377,7 +378,7 @@
     initialText={draft}
     previousText={original}
     compose={editing !== 'planText'}
-    scope={editing === 'planText' ? editedScope(original, draft, cities) : null}
+    edit={editing === 'planText'}
     onSaved={() => {
       remember(draftKey, null);
       editing = null;

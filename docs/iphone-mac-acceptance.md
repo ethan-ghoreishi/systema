@@ -116,7 +116,8 @@ On the iPhone, in Safari:
 ## 4. A copied finder table, a kept fold and a line of your own (5 minutes)
 
 The walkthrough trip is in the future, so **Tickets and documents** is open as
-in step 2; from the trip's first departure it starts folded and needs one tap.
+in step 2; from the trip's start — leaving home, or its first day when that has
+no time — it starts folded and needs one tap.
 
 - On the Mac, open today's Finder results `.csv` in JupyterLab and choose the
   **Tab** delimiter view: each line shows whole, after its row number. Select

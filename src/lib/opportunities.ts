@@ -219,17 +219,33 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
  * JupyterLab's Tab view left in front of the city before the importer read it
  * (see finderTable). Every import of such a copy filed each row as a new place.
  */
-const NUMBERED = /^\d+\t/;
+export const NUMBERED = /^\d+\t/;
 const cleanCity = (city: string) => city.replace(NUMBERED, '').trim();
+
+/**
+ * An option that came from a numbered record holding the same id with
+ * different content keeps both: this one under an id derived from the record,
+ * so a record that comes back (a sync, a restore) maps to the same id again.
+ */
+const movedId = (optionId: string, recordId: string) => `${optionId}~${recordId}`;
+
+/** Where a trip whose destination is gone now finds its option: its record's copy first. */
+function homeOf(
+  trip: Trip,
+  opps: Opportunity[],
+): { opportunityId: string; optionId: string } | undefined {
+  if (!trip.optionId || !trip.opportunityId) return undefined;
+  if (opps.some((o) => o.id === trip.opportunityId)) return undefined;
+  for (const optionId of [movedId(trip.optionId, trip.opportunityId), trip.optionId]) {
+    const home = opps.find((o) => o.options.some((x) => x.id === optionId));
+    if (home) return { opportunityId: home.id, optionId };
+  }
+  return undefined;
+}
 
 /** The tidy's signature: a numbered destination, or a trip whose destination is gone but whose option is still held. */
 export function tidyNeeded(opps: Opportunity[], trips: Trip[]): boolean {
-  const held = new Set(opps.flatMap((o) => o.options.map((x) => x.id)));
-  const ids = new Set(opps.map((o) => o.id));
-  return (
-    opps.some((o) => NUMBERED.test(o.city)) ||
-    trips.some((t) => t.opportunityId && !ids.has(t.opportunityId) && held.has(t.optionId ?? ''))
-  );
+  return opps.some((o) => NUMBERED.test(o.city)) || trips.some((t) => homeOf(t, opps));
 }
 
 export interface TidyPlan {
@@ -238,21 +254,33 @@ export interface TidyPlan {
   trips: { id: string; opportunityId: string; optionId?: string }[];
 }
 
+/** Research as whole paragraphs, so "Bus 16" is never taken to be in "Bus 160". */
+const paragraphs = (t: string) =>
+  t
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+const holds = (research: string, text: string) => {
+  const have = paragraphs(research);
+  const want = paragraphs(text);
+  return have.some((_, i) => want.every((p, j) => have[i + j] === p));
+};
+
 /**
  * What tidying changes, worked out without writing. Each numbered record
  * joins the destinations with its clean city and the same country; a blank
  * country is only renamed, never merged. The oldest of a group survives under
- * the clean name, holding every option with its id and note — an option is
- * dropped only when a kept one is identical but for its id and no trip points
- * at it — and each distinct research text once. Trips follow their option.
- * Running it on its own result changes nothing.
+ * the clean name, holding every option with its own id and note — even an
+ * exact copy, which a device that has not yet seen the tidy may have chosen —
+ * and each distinct research text once, compared whole. Trips follow their
+ * option and keep its id. Running it again, or on a record a sync or restore
+ * brings back, adds nothing it already holds.
  */
 export function tidyPlan(opps: Opportunity[], trips: Trip[], now = Date.now()): TidyPlan {
   const place = (o: Opportunity) =>
     destinationName(o.country)
       ? `${destinationName(cleanCity(o.city))}|${destinationName(o.country)}`
       : `#${o.id}`;
-  const chosen = new Set(trips.map((t) => t.optionId).filter(Boolean));
   const plan: TidyPlan = { put: [], remove: [], trips: [] };
   const moved = new Map<string, { opportunityId: string; options: Map<string, string> }>();
   const done = new Set<string>();
@@ -268,16 +296,15 @@ export function tidyPlan(opps: Opportunity[], trips: Trip[], now = Date.now()): 
     for (const other of rest) {
       const ids = new Map<string, string>();
       for (const option of other.options) {
-        const sameId = options.find((o) => o.id === option.id);
-        if (sameId && same(sameId, option)) continue;
-        const copy = options.some((o) => same({ ...o, id: '' }, { ...option, id: '' }));
-        if (!sameId && copy && !chosen.has(option.id)) continue;
-        const id = sameId ? newId() : option.id;
-        if (sameId) ids.set(option.id, id);
-        options.push({ ...option, id });
+        const held = options.find((o) => o.id === option.id);
+        if (held && same(held, option)) continue;
+        // The same id with other content: kept under its derived id, once.
+        const id = held ? movedId(option.id, other.id) : option.id;
+        if (held) ids.set(option.id, id);
+        if (!options.some((o) => o.id === id)) options.push({ ...option, id });
       }
       const text = other.research?.trim();
-      if (text && !research?.includes(text))
+      if (text && !holds(research ?? '', text))
         research = research?.trim() ? `${research.trim()}\n\n${text}` : text;
       moved.set(other.id, { opportunityId: survivor.id, options: ids });
       plan.remove.push(other.id);
@@ -303,10 +330,16 @@ export function tidyPlan(opps: Opportunity[], trips: Trip[], now = Date.now()): 
         opportunityId: to.opportunityId,
         ...(optionId ? { optionId } : {}),
       });
-    } else if (t.opportunityId && t.optionId && !after.some((o) => o.id === t.opportunityId)) {
-      // Chosen on a device that had not seen the tidy: find the option it holds.
-      const home = after.find((o) => o.options.some((x) => x.id === t.optionId));
-      if (home) plan.trips.push({ id: t.id, opportunityId: home.id });
+    } else {
+      // Chosen on a device that had not seen the tidy: relink to where the
+      // option now is, keeping its id.
+      const home = homeOf(t, after);
+      if (home)
+        plan.trips.push({
+          id: t.id,
+          opportunityId: home.opportunityId,
+          ...(home.optionId !== t.optionId ? { optionId: home.optionId } : {}),
+        });
     }
   }
   return plan;
