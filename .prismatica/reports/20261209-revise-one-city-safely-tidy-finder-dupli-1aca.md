@@ -1,6 +1,6 @@
 ---
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-at: 2026-12-11T16:57:46.072Z
+at: 2026-12-11T18:29:36.574Z
 by: agent
 none: false
 entries:
@@ -89,19 +89,6 @@ entries:
     steps: []
     reverify: []
     truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
-  - flowId: consider-destinations-and-choose-trip
-    status: truth-proposed
-    reason: Both numbered views need the complete results header and the Comma view
-      a full-width row with the search's Checked time, so clipped copies and
-      stray tabs are refused; plain TAB copies and saved files read as before.
-      Results file by exact city and country, a blank country being its own,
-      whatever the row order. A completed trip is a visit only for the
-      destination it was chosen from (or, for a countryless one, a trip chosen
-      from none); a country is never evidence across entries. The proposal also
-      covers access to earlier imports and original option identity.
-    steps: []
-    reverify: []
-    truthHash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
   - flowId: follow-stops-and-record-visits
     status: truth-proposed
     reason: Stop extraction and recovery read the same level-1 city headings as the
@@ -112,6 +99,20 @@ entries:
     steps: []
     reverify: []
     truthHash: 514fa6d9edd3601e194d740a43d0a3d5ea0db7074158fa907b1ff5aa9b9ff9a5
+  - flowId: consider-destinations-and-choose-trip
+    status: truth-proposed
+    reason: Both numbered views need the complete results header and the Comma view
+      a full-width row with the search's Checked time, so clipped copies and
+      stray tabs are refused; plain TAB copies and saved files read as before.
+      Results file by exact city and country, a blank country being its own,
+      whatever the row order. The research prompt claims a previous visit only
+      for a destination with no country, from a completed trip to its city
+      chosen from it or from no destination; a destination with a country claims
+      none. The proposal also covers access to earlier imports and original
+      option identity.
+    steps: []
+    reverify: []
+    truthHash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
 ---
 
 ## capture-moments-and-photos — mechanics-updated
@@ -154,11 +155,11 @@ Rule actions read the stored legs. Reword and recovery editors retain their draf
 
 Every plan reader keeps the baseline rule: a level-1 heading belongs to the longest trip city it contains, for the Plan filter, city prompts, derived plan needs, Stop extraction and revision scope, and a returning city's blocks are read together. Only the one-city write is strict: it replaces or adds that city's one level-1 block and refuses, keeping the draft, when any heading names another city, the rendered page shows a level-1 heading the plan is not read by, or the city has several blocks or visits. Reopening Edit plan after sync restores the draft and original base.
 
-## consider-destinations-and-choose-trip — truth-proposed
-
-Both numbered views need the complete results header and the Comma view a full-width row with the search's Checked time, so clipped copies and stray tabs are refused; plain TAB copies and saved files read as before. Results file by exact city and country, a blank country being its own, whatever the row order. A completed trip is a visit only for the destination it was chosen from (or, for a countryless one, a trip chosen from none); a country is never evidence across entries. The proposal also covers access to earlier imports and original option identity.
-
 ## follow-stops-and-record-visits — truth-proposed
 
 Stop extraction and recovery read the same level-1 city headings as the Plan filter, qualified ones and return visits included, with a lower heading naming a city kept in its level-1 block. The proposal retains the travel folding behaviour for planned rides and booked rides that meet the departure buffer.
+
+## consider-destinations-and-choose-trip — truth-proposed
+
+Both numbered views need the complete results header and the Comma view a full-width row with the search's Checked time, so clipped copies and stray tabs are refused; plain TAB copies and saved files read as before. Results file by exact city and country, a blank country being its own, whatever the row order. The research prompt claims a previous visit only for a destination with no country, from a completed trip to its city chosen from it or from no destination; a destination with a country claims none. The proposal also covers access to earlier imports and original option identity.
 

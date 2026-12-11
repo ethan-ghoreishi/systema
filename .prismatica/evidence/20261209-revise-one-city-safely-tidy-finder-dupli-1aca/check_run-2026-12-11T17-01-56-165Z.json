@@ -1,0 +1,121 @@
+{
+  "contractId": "20261209-revise-one-city-safely-tidy-finder-dupli-1aca",
+  "event": "check_run",
+  "at": "2026-12-11T17:01:56.165Z",
+  "pass": true,
+  "outcomes": [
+    {
+      "name": "typecheck",
+      "status": "pass",
+      "detail": "npm run check"
+    },
+    {
+      "name": "lint",
+      "status": "pass",
+      "detail": "npm run lint"
+    },
+    {
+      "name": "unit",
+      "status": "pass",
+      "detail": "npx vitest run --reporter=json"
+    },
+    {
+      "name": "build",
+      "status": "pass",
+      "detail": "npm run build"
+    },
+    {
+      "name": "journeys",
+      "status": "pass",
+      "detail": "npx playwright test"
+    },
+    {
+      "name": "secrets",
+      "status": "pass",
+      "detail": "regex fallback: clean"
+    },
+    {
+      "name": "scope",
+      "status": "pass",
+      "detail": "30 changed file(s), all in scope"
+    },
+    {
+      "name": "traceability",
+      "status": "pass",
+      "detail": "1 acceptance check(s) trace to passing tests"
+    },
+    {
+      "name": "docs-delta",
+      "status": "pass",
+      "detail": "all required docs were updated"
+    },
+    {
+      "name": "contract-state",
+      "status": "pass",
+      "detail": "contract collections are internally consistent"
+    },
+    {
+      "name": "instruction-budget",
+      "status": "pass",
+      "detail": "prismatica-instructions/2: claude 2283 of 32768 bytes (CLAUDE.md 11 B, AGENTS.md 2272 B); codex 2272 of 32768 bytes (AGENTS.md 2272 B)"
+    },
+    {
+      "name": "atlas-uncommitted-main",
+      "status": "pass",
+      "detail": "no uncommitted Atlas records on main"
+    },
+    {
+      "name": "truth-integrity",
+      "status": "pass",
+      "detail": "12 flow(s) + rules verified"
+    },
+    {
+      "name": "flow-proposals",
+      "status": "pass",
+      "detail": "5 Flow proposal(s) can be approved as filed"
+    },
+    {
+      "name": "atlas-impact",
+      "status": "pass",
+      "detail": "flow report covers what this change touches"
+    },
+    {
+      "name": "implementation",
+      "status": "pass",
+      "detail": "attribution, not proof: prismatica 0.13.0 · build sha256:20755b1b381377fd · installed package, not registry-verified"
+    }
+  ],
+  "changedFiles": [
+    "README.md",
+    "docs/iphone-mac-acceptance.md",
+    "src/app.css",
+    "src/components/BeforeYouGo.svelte",
+    "src/components/FinderImport.svelte",
+    "src/components/PersonalPrep.svelte",
+    "src/components/PlanRevision.svelte",
+    "src/components/tabs/PlanTab.svelte",
+    "src/components/tabs/StopsTab.svelte",
+    "src/lib/headings.ts",
+    "src/lib/nas.svelte.ts",
+    "src/lib/opportunities.ts",
+    "src/lib/options.ts",
+    "src/lib/plan-revision.ts",
+    "src/lib/prep.ts",
+    "src/lib/prompt.ts",
+    "src/lib/trip-shape.ts",
+    "src/routes/Home.svelte",
+    "src/routes/Opportunity.svelte",
+    "src/routes/PromptBuilder.svelte",
+    "tests/e2e/opportunities.spec.ts",
+    "tests/e2e/plan-capture-revision.spec.ts",
+    "tests/e2e/research.spec.ts",
+    "tests/e2e/stops-travel.spec.ts",
+    "tests/e2e/sync.spec.ts",
+    "tests/fixtures/reliability/finder-copy.txt",
+    "tests/unit/headings.test.ts",
+    "tests/unit/options.test.ts",
+    "tests/unit/prep.test.ts",
+    "tests/unit/prompt.test.ts"
+  ],
+  "prismaticaVersion": "0.13.0"
+}

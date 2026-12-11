@@ -2,10 +2,9 @@
 id: consider-destinations-and-choose-trip
 proposalType: update
 reason: Require complete numbered Finder copies, file results by exact city and
-  country, and recognise a visit only from the destination a trip was chosen
-  from.
+  country, and claim a previous visit only for a destination with no country.
 proposedBy: agent
-createdAt: 2026-12-11T16:49:51.282Z
+createdAt: 2026-12-11T18:29:36.042Z
 status: works
 presentation:
   title: Compare options and choose a trip
@@ -68,10 +67,11 @@ truth:
       differs: Home shows clean labels and recorded countries. Each link opens the
         original destination for research, comparison and choosing. Opening the
         list keeps destinations and trips as saved. Import numbers distinguish
-        identical source rows. A completed trip with a matching city leg is a
-        visit only for the entry it was chosen from, or, for a countryless
-        entry, a trip chosen from no entry. A country is never evidence across
-        entries, since an older device can add one.
+        identical source rows. The research prompt claims a previous visit only
+        for a destination with no country, from a completed trip with a matching
+        city leg chosen from it or from no destination. A destination with a
+        country claims none, since no trip records a country and an older device
+        can add one later.
       status: works
   rules: []
   involves: []
@@ -111,7 +111,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Require complete numbered Finder copies, file results by exact city and country, and recognise a visit only from the destination a trip was chosen from.
+**Reason:** Require complete numbered Finder copies, file results by exact city and country, and claim a previous visit only for a destination with no country.
 
 ## Goal
 
@@ -145,7 +145,7 @@ A linked trip is available for planning without losing the research behind the c
 
 ## Variations
 
-- **Open earlier Finder imports** — Home shows clean labels and recorded countries. Each link opens the original destination for research, comparison and choosing. Opening the list keeps destinations and trips as saved. Import numbers distinguish identical source rows. A completed trip with a matching city leg is a visit only for the entry it was chosen from, or, for a countryless entry, a trip chosen from no entry. A country is never evidence across entries, since an older device can add one. _(Works now)_
+- **Open earlier Finder imports** — Home shows clean labels and recorded countries. Each link opens the original destination for research, comparison and choosing. Opening the list keeps destinations and trips as saved. Import numbers distinguish identical source rows. The research prompt claims a previous visit only for a destination with no country, from a completed trip with a matching city leg chosen from it or from no destination. A destination with a country claims none, since no trip records a country and an older device can add one later. _(Works now)_
 
 ## Rules
 

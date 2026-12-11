@@ -99,11 +99,13 @@ subscription.**
   when two source rows had the same number. A result goes to the destination
   with the same city and the same country; a blank country counts as a country
   of its own. A countryless result never joins a known country, and the order
-  of rows never changes where they go. A completed trip counts as a visit only
-  for the entry it was chosen from (or, for a countryless entry, a trip chosen
-  from no entry). An older device can still add a country to a countryless
-  entry, so a country is never evidence for another entry. Choosing an option
-  still belongs to its original entry.
+  of rows never changes where they go. A research prompt claims a previous
+  visit only for a destination with no country, from a completed trip to its
+  city chosen from it or from no destination. No trip records a country, and
+  an older device can add one to a destination after its trip was chosen, so a
+  destination with a country never claims a visit: its prompt says none is
+  confirmed and not to assume a first one. Choosing an option still belongs to
+  its original entry.
   A table that can't be
   lined up is refused — as is one with two headings for one column (`Out date`
   and `Out Date`) or a time no clock shows. A blank return day stays unknown. The search's price map and its older calendar exports

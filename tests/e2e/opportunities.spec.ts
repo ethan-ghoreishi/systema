@@ -1999,7 +1999,9 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await expect(page.getByText('Old bridge')).toBeVisible();
   expect(await snapshot()).toEqual(before);
   await page.getByRole('button', { name: 'Copy a prompt' }).click();
-  expect(await copiedPrompt()).toContain('I have been to Nantes before');
+  // fr1's completed trip is its own, but nothing recorded says its country was
+  // France when it was chosen, so the prompt claims no visit either way.
+  expect(await copiedPrompt()).toContain('There is no confirmed previous visit to Nantes');
   await page.getByRole('button', { name: 'Write it' }).click();
   await page.getByRole('textbox').fill('Old bridge, opened in 1900');
   await page.getByRole('button', { name: 'Done', exact: true }).click();
@@ -2010,8 +2012,7 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await page.goto('/#/opp/fr2');
   await expect(page.getByText('Sunday market')).toBeVisible();
   await page.getByRole('button', { name: 'Copy a prompt' }).click();
-  // The completed trip was chosen from fr1. A country is never evidence across
-  // entries (an older device can add one), so fr2 claims nothing either way.
+  // The completed trip was chosen from fr1, and fr2 has a country: no claim.
   expect(await copiedPrompt()).toContain('There is no confirmed previous visit to Nantes');
   await expect(page.locator('.opt')).toHaveCount(1);
   await expect(page.locator('.opt-diff', { hasText: 'Chosen' })).toHaveCount(0);
@@ -2045,7 +2046,7 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await importCopy('Add 1');
   const first = (await snapshot()).destinations.find((o) => o.city === 'Nantes')!;
   expect(first.country).toBe('France');
-  for (const [id, expected] of [['fr1', 'I have been to Nantes before'], [first.id, 'There is no confirmed previous visit to Nantes'], ['be', 'There is no confirmed previous visit to Nantes']]) {
+  for (const [id, expected] of [['fr1', 'There is no confirmed previous visit to Nantes'], [first.id, 'There is no confirmed previous visit to Nantes'], ['be', 'There is no confirmed previous visit to Nantes']]) {
     await page.goto(`/#/opp/${id}`);
     await page.getByRole('button', { name: 'Copy a prompt' }).click();
     expect(await copiedPrompt()).toContain(expected);
@@ -2169,8 +2170,8 @@ test('Finder imports cannot supply country evidence for an earlier completed tri
   await prompt('ve', unconfirmed);
   await prompt('old', 'I have been to Valencia before');
   // Review 7: the baseline client files Valencia, Spain under the countryless
-  // source and gives it Spain; sync carries that here. The trip is unchanged,
-  // so no other Spanish entry gains its visit. The source keeps its own.
+  // source and gives it Spain; sync carries that here. The trip is unchanged
+  // and may have been to Venezuela, so no entry, the source included, claims it.
   const filled = await page.evaluate(async () => {
     const { db } = await import('/src/lib/db.ts');
     await db.opportunities.update('old', { country: 'Spain' });
@@ -2178,7 +2179,7 @@ test('Finder imports cannot supply country evidence for an earlier completed tri
   });
   await prompt('es', unconfirmed);
   await prompt('ve', unconfirmed);
-  await prompt('old', 'I have been to Valencia before');
+  await prompt('old', unconfirmed);
   await page.evaluate(async (row) => {
     const { db } = await import('/src/lib/db.ts');
     await db.opportunities.put(row);

@@ -86,18 +86,20 @@
   const openTrip = $derived(
     trips.find((t) => opp && linkedDestination(t, opp) && t.status !== 'done'),
   );
+  // No trip or leg records a country, and an older device can add one to a
+  // destination after its trip was chosen, so a destination with a country
+  // never claims a visit. One without claims a completed trip to its city that
+  // was chosen from it or from no destination.
   const visited = $derived(
     !!opp &&
+      !opp.country?.trim() &&
       trips.some((trip) => {
         if (trip.status !== 'done') return false;
         const city = finderCity(opp.city).toLowerCase();
         if (!($citiesQ ?? []).some((leg) => leg.tripId === trip.id && finderCity(leg.name).toLowerCase() === city))
           return false;
-        // A visit is this destination's own: a trip chosen from it or, with no
-        // country to tell two cities apart, one chosen from no destination. A
-        // country is never evidence across entries: an older device can add one.
         if (trip.opportunityId) return trip.opportunityId === opp.id;
-        return !opp.country?.trim() && !NUMBERED.test(opp.city);
+        return !NUMBERED.test(opp.city);
       }),
   );
 
