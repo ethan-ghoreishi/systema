@@ -442,6 +442,22 @@ function resolveCity(headingText: string, knownCities: string[]): string | undef
   return cityOfHeading(headingText, knownCities) ?? (headingText.trim() || undefined);
 }
 
+function dayPlaces(sections: Section[]): Set<Section> {
+  const parents: Section[] = [];
+  const places = new Set<Section>();
+  for (const section of sections) {
+    while (parents.length && parents.at(-1)!.depth >= section.depth) parents.pop();
+    const parent = parents.at(-1);
+    if (
+      parent && DAY_HEAD.test(parent.text) && section.depth === parent.depth + 1 &&
+      !DAY_HEAD.test(section.text)
+    )
+      places.add(section);
+    parents.push(section);
+  }
+  return places;
+}
+
 /**
  * Pull stops out of one city block (or the whole doc). Scans EVERY route-ish
  * section — so two full plans pasted together both contribute — and falls back
@@ -463,37 +479,27 @@ function extractFromBlock(sections: Section[], city: string | undefined): StopCa
       if (sections[i].depth <= routeDepth) break;
       inner.push(sections[i]);
     }
-    // If the route is grouped by day headings with stops nested one level
-    // deeper, keep only the deeper (actual stop) level.
-    const dayDepths = inner.filter((s) => DAY_HEAD.test(s.text)).map((s) => s.depth);
-    const stopLevel = dayDepths.length ? Math.min(...dayDepths) + 1 : null;
-    for (const [index, s] of inner.entries()) {
-      if (
-        DAY_HEAD.test(s.text) ||
-        (stopLevel === null && s.depth !== routeDepth + 1) ||
-        (stopLevel !== null && s.depth !== stopLevel)
-      )
-        continue;
+    const grouped = dayPlaces(inner);
+    for (let index = 0; index < inner.length; index += 1) {
+      const s = inner[index];
+      if (DAY_HEAD.test(s.text) || (s.depth !== routeDepth + 1 && !grouped.has(s))) continue;
       let body = s.body;
-      for (let j = index + 1; j < inner.length && inner[j].depth > s.depth; j += 1)
-        body += `\n\n${'#'.repeat(inner[j].depth)} ${inner[j].text}\n${inner[j].body}`;
+      while (inner[index + 1]?.depth > s.depth) {
+        const nested = inner[++index];
+        body += `\n\n${'#'.repeat(nested.depth)} ${nested.text}\n${nested.body}`;
+      }
       out.push({ ...toCandidate(s.text, body), city });
     }
   }
 
-  // Fallback: deepest-level headings that don't look like plan sections, and
-  // last, places one level under day headings (### Day 1, then #### Prater).
+  // Keep the legacy flat-level preference alongside each day's own places.
   if (out.length === 0) {
-    const dayDepths = sections.filter((s) => DAY_HEAD.test(s.text)).map((s) => s.depth);
-    for (const depth of [3, 2, ...(dayDepths.length ? [Math.min(...dayDepths) + 1] : [])]) {
-      const cands = sections
-        .filter((s) => s.depth === depth && !NON_STOP.test(s.text) && !DAY_HEAD.test(s.text))
-        .map((s) => ({ ...toCandidate(s.text, s.body), city }));
-      if (cands.length) {
-        out.push(...cands);
-        break;
-      }
-    }
+    const grouped = dayPlaces(sections);
+    const places = sections.filter((s) => !NON_STOP.test(s.text) && !DAY_HEAD.test(s.text));
+    const depth = places.some((s) => s.depth === 3 && !grouped.has(s)) ? 3 : 2;
+    return places
+      .filter((s) => s.depth === depth || grouped.has(s))
+      .map((s) => ({ ...toCandidate(s.text, s.body), city }));
   }
 
   return out;
@@ -653,7 +659,9 @@ export async function importStopsFromPlan(
   cities: City[] = [],
 ): Promise<number> {
   return db.transaction('rw', db.trips, db.stops, db.cities, async () => {
-    await requireTrip(tripId);
+    const trip = await requireTrip(tripId);
+    if (trip.planText !== planText)
+      throw new Error('The saved plan changed. Check the updated plan and try again');
     cities = await db.cities.where('tripId').equals(tripId).toArray();
     existing = await db.stops.where('tripId').equals(tripId).toArray();
     const names = cities.map((c) => c.name);

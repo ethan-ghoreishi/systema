@@ -983,10 +983,17 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   const swapped = (r: string[]) =>
     r.map((c, i) => (i === checkedAt ? r[backLinkAt] : i === backLinkAt ? r[checkedAt] : c));
   const withoutNotes = commaRow.slice(0, -1);
+  const quoteHeader = (r: string[]) =>
+    r.map((c) => c === 'City' || c === 'Out date' ? `"${c}"` : c).join('\t');
+  const note = 'Connection notes\n\tCity\tOut date\nCheck the next train';
+  const plain = [quoteHeader(commaHeader.slice(1)), [...withoutNotes, `"${note}"`].join('\t')].join('\n');
+  expect(fields(plain)).toEqual([{ ...saved[0], notes: note }]);
   for (const view of [
     commaView,
     singleLineCommaView,
     `${singleLineCommaView}\n4\tTruncated city`,
+    `\t${plain}`,
+    `${quoteHeader(swapped(commaHeader))}\n${[...swapped(commaRow).slice(0, -1), 'GMT'].join('\t')}`,
     // Review 8: Notes omitted, then a TAB and GMT after a valid Checked time…
     [commaHeader, [...withoutNotes, 'GMT']].map((r) => r.join('\t')).join('\n'),
     // …or Checked and Back link swapped, with a TAB inside the link.

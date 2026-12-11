@@ -230,10 +230,7 @@ function fromTabView(src: string): string | null {
   return '\n'.repeat(at) + file.join('\n') + '\n';
 }
 
-/**
- * Read a saved delimited table, including cells framed by quotes. The raw
- * numbered clipboard view has its own row boundary and bypasses quoting.
- */
+/** Read logical records, including cells framed by quotes across multiple lines. */
 function tableRows(
   src: string,
   delimiter: string,
@@ -365,8 +362,6 @@ const RESULT_COLUMNS = COLUMNS.slice(0, COLUMNS.indexOf('Notes') + 1);
  */
 const COMMA_VIEW =
   'That is a copy of JupyterLab’s Comma view, which cannot show whether a TAB belongs to a cell, so it is not read. Copy the table from JupyterLab’s Tab view, or pick the .csv file the search saved.';
-const isCommaView = (src: string) =>
-  src.split('\n').some((line) => line.startsWith('\t') && isHeader(line.split('\t')));
 
 /**
  * The table and its header, as cells under the columns they belong to.
@@ -382,7 +377,6 @@ const isCommaView = (src: string) =>
 function finderTable(text: string): { head: string[]; body: string[][] } {
   const pasted = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const file = fromTabView(pasted);
-  if (file == null && isCommaView(pasted)) throw new OptionParseError(COMMA_VIEW);
   let head: string[] | undefined;
   let body: string[][] = [];
   for (const delimiter of file == null ? ['\t', ','] : [',']) {
@@ -393,6 +387,7 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
     // Read with commas, a TAB is never the file's: refused, never stored.
     if (tabs) throw new OptionParseError(TAB_IN_CELL);
     head = rows[at];
+    if (delimiter === '\t' && head[0] === '') throw new OptionParseError(COMMA_VIEW);
     body = rows.slice(at + 1);
     break;
   }

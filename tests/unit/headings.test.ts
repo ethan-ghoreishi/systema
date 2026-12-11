@@ -4,14 +4,16 @@ import {
   extractSections,
   slugify,
   splitPlanByCity,
-  replaceCityBlock,
+  composeCityBlock,
   cityBlock,
   cityOfHeading,
   plansByCity,
 } from '../../src/lib/headings';
-import { extractStopsFromPlan } from '../../src/lib/stops';
+import { extractStopsFromPlan, guideBackfill, newStopCandidates } from '../../src/lib/stops';
 import { scopePool } from '../../src/lib/plan-revision';
 import type { Stop } from '../../src/lib/db';
+
+const replaceCityBlock = (...args: Parameters<typeof composeCityBlock>) => composeCityBlock(...args).text;
 
 describe('splitPlanByCity', () => {
   it('splits a two-city plan on level-1 headings', () => {
@@ -193,6 +195,24 @@ it("reads a returning city's day-nested places in every consumer", () => {
   // Places beside day headings, or under a Route, read as before.
   expect(read('# Vienna\n### Day 1\n### Prater\n### Belvedere')).toEqual([['Prater', 'Vienna'], ['Belvedere', 'Vienna']]);
   expect(read('# Vienna\n## Route\n### Day 1\n#### Prater')).toEqual([['Prater', 'Vienna']]);
+  for (const [layout, additional] of [
+    ['### Coffee House\n### Day 1\n#### Prater', []],
+    ['## Route\n### Coffee House\n### Day 1\n#### Prater', []],
+    ['## Day 1\n### Coffee House\n### Day 2\n#### Prater', []],
+    ['## Route\n### Coffee House\n### Day 1\n#### Prater\n### Day 2\n#### Other place', [['Other place', 'Vienna']]],
+  ] as const) {
+    const returned = plan.slice(0, plan.indexOf('### Day 1')) +
+      layout.replace('#### Prater', '#### Prater\nAnchor: Wheel');
+    expect(read(returned)).toEqual([
+      ['Belvedere', 'Vienna'], ['Fortress', 'Salzburg'], ['Coffee House', 'Vienna'], ['Prater', 'Vienna'], ...additional,
+    ]);
+    expect(read(returned.replace('Prater', 'Augarten'))[3]).toEqual(['Augarten', 'Vienna']);
+    const prater = { id: 'prater', name: 'Prater', cityId: null } as Stop;
+    expect(newStopCandidates(returned, [prater], names).map((candidate) => candidate.name))
+      .toEqual(['Belvedere', 'Fortress', 'Coffee House', ...additional.map(([place]) => place)]);
+    expect(guideBackfill(returned, [prater], names))
+      .toEqual([{ id: 'prater', patch: { guide: { anchor: 'Wheel' } } }]);
+  }
 });
 
 describe('a one-city write changes only its own block, or refuses', () => {
@@ -208,8 +228,6 @@ describe('a one-city write changes only its own block, or refuses', () => {
     ['inserts between two visits of a returning city', '# Vienna\none\n\n# Vienna\ntwo\n', 'Salzburg', ['Vienna', 'Salzburg', 'Vienna'], 'new',
       '# Vienna\none\n\n# Salzburg\n\nnew\n\n# Vienna\ntwo\n'],
     ['replaces a legacy qualified block', '# Tirana2027\nPyramid', 'Tirana', vt, 'new', '# Tirana\n\nnew'],
-    ['keeps a link definition only its own block uses', '# Verona\nSee [v].\n\n[v]: https://example.com/v\n\n# Tirana\nx', 'Verona', vt,
-      'See [w].\n\n[w]: https://example.com/w', '# Verona\n\nSee [w].\n\n[w]: https://example.com/w\n\n# Tirana\nx'],
   ])('%s', (_, plan, city, names, answer, expected) => {
     expect(replaceCityBlock(plan, city, answer, names)).toBe(expected);
   });
@@ -232,13 +250,7 @@ describe('a one-city write changes only its own block, or refuses', () => {
     ['a quoted heading', saved, 'Verona', vt, '> ## Tirana\n### Market', /could belong to another city/],
     ['an underlined paragraph naming another city', '# Verona\nTirana and\nmore\n---\nx', 'Verona', vt, 'new', /could belong to another city/],
     ['an answer whose open fence would swallow the next block', saved, 'Verona', vt, '# Verona\n```\ncode', /another block starts or ends/],
-    // Review 8: what the page shows decides, not the bytes alone.
-    ['emphasis that shows another city in the saved heading (review 8)', '# Verona / Ti**ra**na\n## Route\n### Arena\n\n# Tirana\n### Pyramid', 'Verona', vt, '# Verona\n### Arena', /could belong to another city/],
-    ['an entity that shows another city in an answer heading', saved, 'Verona', vt, '# Verona\n## Day in &#84;irana', /could belong to another city/],
-    ['an image that shows another city in an answer heading', saved, 'Verona', vt, '# Verona\n## ![Tirana](t.png)', /could belong to another city/],
-    ['a named entity it cannot read in a heading', saved, 'Verona', vt, '# Verona\n## Caf&eacute;', /may not read as it shows/],
-    ['a link definition another block uses (review 8)', '# Verona\nSee [map].\n\n[map]: https://example.com/v\n\n# Tirana\nAlso [map].', 'Verona', vt, 'new', /how another part of the plan shows/],
-    ['an answer defining a link another block uses', '# Verona\nold\n\n# Tirana\nAlso [map].', 'Verona', vt, 'new\n\n[map]: https://example.com/t', /how another part of the plan shows/],
+    // Displayed heading and cross-block link cases use the browser's actual renderer.
     ['raw HTML that could wrap the next block', saved, 'Verona', vt, '# Verona\n<details>\n\nOpen', /HTML in this city/],
     ['raw HTML in the block replaced', '# Verona\n<div>\n\nold\n\n# Tirana\nx\n\n</div>', 'Verona', vt, 'new', /HTML in this city/],
   ])('refuses %s', (_, plan, city, names, answer, why) => {

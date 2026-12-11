@@ -3,7 +3,8 @@ import { cityIds, extractStopsFromPlan, planItem, stopChoices, type StopCandidat
 import { same } from './sync';
 import { newId } from './ids';
 import { updateTrip } from './trips';
-import { cityOfHeading, replaceCityBlock } from './headings';
+import { cityOfHeading, composeCityBlock, headingNamesAnotherCity, plansByCity } from './headings';
+import { renderPlan } from './markdown';
 import { researchCities } from './prompt';
 
 const key = (name: string) => name.trim().toLocaleLowerCase();
@@ -53,6 +54,97 @@ export function scopedCandidates(
 export function samePlanPlaces(before: string, after: string, cities: City[]): boolean {
   const names = cities.map((c) => c.name);
   return same(extractStopsFromPlan(before, names), extractStopsFromPlan(after, names));
+}
+
+function renderedBlocks(markdown: string): HTMLTemplateElement[] {
+  const plan = document.createElement('template');
+  plan.innerHTML = renderPlan(markdown).html;
+  const blocks = [document.createElement('template')];
+  if ([...plan.content.querySelectorAll('h1')].some((h) => h.parentNode !== plan.content))
+    throw new Error('A city heading here may not read as it shows. Review the whole trip');
+  for (const node of [...plan.content.childNodes]) {
+    if (node instanceof HTMLElement && node.tagName === 'H1')
+      blocks.push(document.createElement('template'));
+    blocks.at(-1)!.content.append(node);
+  }
+  return blocks;
+}
+
+const headings = 'h1, h2, h3, h4, h5, h6';
+
+function fragmentTargets(blocks: HTMLTemplateElement[], revised?: HTMLTemplateElement) {
+  const targets = new Map<string, string>();
+  let keptIndex = 0;
+  for (const block of blocks) {
+    for (const [index, element] of [...block.content.querySelectorAll('[id]')].entries()) {
+      if (!targets.has(element.id))
+        targets.set(element.id, block === revised ? 'revised city' : `${keptIndex}/${index}`);
+    }
+    if (block !== revised) keptIndex += 1;
+  }
+  return targets;
+}
+
+function fragmentId(href: string): string {
+  try {
+    return decodeURIComponent(href.slice(1));
+  } catch {
+    return href.slice(1);
+  }
+}
+
+/** Both preview and Apply use what the Plan tab actually renders, including generated anchors. */
+export function prepareCityRevision(
+  previous: string,
+  city: string,
+  draft: string,
+  names: string[],
+): string {
+  const { text, cityIndex, replacing } = composeCityBlock(previous, city, draft, names);
+  // The first rendered block is the preamble.
+  const index = cityIndex + 1;
+  const before = renderedBlocks(previous);
+  const after = renderedBlocks(text);
+  const newBlock = after[index];
+  const oldBlock = replacing ? before[index] : undefined;
+  const changedView = () =>
+    new Error('This answer would change how another part of the plan shows. Review the whole trip');
+  if (!newBlock || (replacing && !oldBlock)) throw changedView();
+  const priorTargets = fragmentTargets(before, oldBlock);
+  const nextTargets = fragmentTargets(after, newBlock);
+  const kept = before.filter((block) => block !== oldBlock);
+  const nextKept = after.filter((block) => block !== newBlock);
+  if (kept.length !== nextKept.length) throw changedView();
+  for (const [i, block] of kept.entries()) {
+    for (const link of block.content.querySelectorAll('a[href^="#"]')) {
+      const id = fragmentId(link.getAttribute('href')!);
+      if (priorTargets.get(id) !== nextTargets.get(id)) throw changedView();
+    }
+    // The automatic contents list regenerates both sides of its links together.
+    for (const section of [block, nextKept[i]])
+      for (const heading of section.content.querySelectorAll(headings)) heading.removeAttribute('id');
+    if (block.innerHTML !== nextKept[i].innerHTML) throw changedView();
+  }
+
+  for (const block of oldBlock ? [oldBlock, newBlock] : [newBlock]) {
+    for (const heading of block.content.querySelectorAll(headings)) {
+      const foreign = (text: string) => headingNamesAnotherCity(text, city, names);
+      const shown = heading.textContent ?? '';
+      // Image fallback text can be visible and is also read by assistive technology.
+      for (const image of heading.querySelectorAll('img')) image.replaceWith(image.alt);
+      if (foreign(shown) || foreign(heading.textContent ?? ''))
+        throw new Error('A heading could belong to another city. Review the whole trip');
+    }
+  }
+
+  const nextViews = plansByCity(text, names);
+  for (const view of plansByCity(previous, names)) {
+    if (key(view.city) === key(city)) continue;
+    const next = nextViews.find((s) => s.city === view.city);
+    if (!next || (view.text !== next.text && renderPlan(view.text).html !== renderPlan(next.text).html))
+      throw changedView();
+  }
+  return text;
 }
 
 /** What a city revision replaces and what it leaves. */
@@ -222,7 +314,7 @@ export async function savePlanRevision(
   textOnly = false,
 ): Promise<void> {
   const names = cities.map((c) => c.name);
-  const text = scope ? replaceCityBlock(previousText, scope, draft, names) : draft;
+  const text = scope ? prepareCityRevision(previousText, scope, draft, names) : draft;
   if (textOnly && (scope || !samePlanPlaces(previousText, text, cities)))
     throw new Error('This edit changes the route. Review Stops before applying');
   if (matches.includes(UNDECIDED))

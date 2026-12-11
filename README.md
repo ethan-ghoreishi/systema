@@ -83,10 +83,11 @@ subscription.**
   stray tab or malformed quoting in a Tab-view row is refused before import,
   and the copy needs the complete results header (City through Notes), so a
   header and rows clipped to the same width are refused. The **Comma** view
-  is refused whole: its cells cannot show whether a TAB belongs to a cell, so
-  no check could stop a field shifting. A pandas `to_clipboard` copy has the
-  same shape and is refused too; use the saved CSV. Complete rows from an
-  unfinished search still count towards the preview's skipped rows.
+  is refused whole, including when its column names are quoted. Its cells
+  cannot show whether a TAB belongs to a cell. A pandas `to_clipboard` copy has
+  the same shape. Plain TAB copies without the extra blank header cell can
+  still carry quoted multiline notes. Complete rows from an unfinished search
+  count towards the preview's skipped rows.
 
   On Home, **Earlier Finder imports** opens destinations whose names once
   picked up a clipboard row number. Choose an original entry to read or edit
@@ -326,22 +327,26 @@ subscription.**
      level, underlined, quoted, or once rendered, so emphasis or an entity
      cannot hide a name) names another city, when either holds raw HTML, or
      when the rendered page would show a level-1 heading the plan is not read
-     by or any other part of the page would show differently (a link
-     definition can reach across blocks). Applying a paste leaves an Edit plan
+     by or any other part would show differently in **All cities** or a city
+     filter. This includes an existing link that would lose its heading or
+     jump to the wrong one, or an overview that would leave a city filter.
+     Applying a paste leaves an Edit plan
      draft in place, to reopen against the plan it was written on.
      Reading is unchanged: a city's plan is every `# heading` that contains
      its name, so older headings such as **A morning in Verona**,
      **Verona2027** or **VERONAWEEKEND** stay in the Plan filter, city prompt,
      plan check and Stop extraction, and a returning city's blocks are read
      together. A lower heading that names a city stays part of its `#` block.
-     Without a Route section, Stop extraction takes `###` places, or failing
-     that `##`, or failing that the places one level under day headings
-     (`### Day 1`, then `#### Prater`).
+     Stop extraction reads flat places alongside places one level under their
+     own day headings (`### Day 1`, then `#### Prater`). When a block has no
+     Route places, the flat fallback prefers `###` over `##`.
      A recovered Stop can keep its visit and Moment link even when its
      original city heading was recorded before the trip had legs.
      **Edit plan** saves formatting verbatim when the extracted places are
      the same. For changes to the route, use **Review Stops for whole trip**.
-     **Review Stops from plan** on the Stops tab uses the saved text. Apply
+     **Review Stops from plan** on the Stops tab uses the saved text. **Extract
+     stops from the plan** asks you to try again if that text changed before
+     it could write. Apply
      checks that the saved plan, legs and Stops still match the review. If
      they changed, the draft stays available. If the saved plan changed while
      you were away from **Edit plan**, reopening shows your draft for copying

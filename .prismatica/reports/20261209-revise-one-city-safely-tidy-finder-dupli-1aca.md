@@ -1,6 +1,6 @@
 ---
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-at: 2026-12-11T19:19:46.129Z
+at: 2026-12-11T20:00:19.867Z
 by: agent
 none: false
 entries:
@@ -77,40 +77,34 @@ entries:
     truthHash: 6862cdcff09765437a2b35e37a71e279df6402039540e92b15bc62ba37c46f6b
   - flowId: research-and-revise-trip-plan
     status: truth-proposed
-    reason: "Every plan reader keeps the baseline rule: a level-1 heading belongs to
-      the longest trip city it contains, for the Plan filter, city prompts,
-      derived plan needs, Stop extraction and revision scope. Only the one-city
-      write is strict: it replaces or adds that city's one level-1 block and
-      refuses, keeping the draft, when a heading names another city raw or as
-      rendered, when the answer or replaced block holds raw HTML, when any other
-      part of the page would render differently, or when the city has several
-      blocks or visits. Applying a paste leaves an Edit plan draft to reopen
-      against its original base."
-    steps: []
+    reason: Preview and Apply check the actual all-cities rendering, existing
+      fragment targets and other city filters. Displayed headings are checked
+      for names joined by invisible characters. The reviewed draft and existing
+      scope remain available on refusal.
+    steps:
+      - 2
+      - 3
     reverify: []
     truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
-  - flowId: consider-destinations-and-choose-trip
-    status: truth-proposed
-    reason: JupyterLab's Tab view and the saved CSV are read; a TAB-led copy of
-      cells (the Comma view, or pandas to_clipboard) is refused whole, since a
-      TAB inside a cell cannot be told from a boundary. The Tab view needs the
-      complete results header; plain TAB copies read as before. Results file by
-      exact city and country. The research prompt claims a previous visit only
-      for a destination with no country. The proposal also covers access to
-      earlier imports and original option identity.
-    steps: []
-    reverify: []
-    truthHash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
   - flowId: follow-stops-and-record-visits
     status: truth-proposed
-    reason: Stop extraction and recovery read the same level-1 city headings as the
-      Plan filter, qualified ones and return visits included. Without a Route
-      section, places one level under day headings are extracted when a block
-      has no other places. The proposal retains the travel folding behaviour for
-      planned rides and booked rides that meet the departure buffer.
+    reason: Extraction reads flat places alongside places under their own day
+      headings, including return visits. Direct Extract checks the saved plan in
+      its write transaction before adding places or filling guides. The proposal
+      retains travel folding for timely booked rides.
     steps: []
     reverify: []
     truthHash: 514fa6d9edd3601e194d740a43d0a3d5ea0db7074158fa907b1ff5aa9b9ff9a5
+  - flowId: consider-destinations-and-choose-trip
+    status: truth-proposed
+    reason: Paste and file preview classify the decoded header. Quoted column names
+      still identify the unsupported TAB-led copy, and quoted multiline notes
+      remain data. Earlier imports, destination identity and visit recognition
+      remain described in the proposal.
+    steps:
+      - 1
+    reverify: []
+    truthHash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
 ---
 
 ## capture-moments-and-photos — mechanics-updated
@@ -151,13 +145,17 @@ Rule actions read the stored legs. Reword and recovery editors retain their draf
 
 ## research-and-revise-trip-plan — truth-proposed
 
-Every plan reader keeps the baseline rule: a level-1 heading belongs to the longest trip city it contains, for the Plan filter, city prompts, derived plan needs, Stop extraction and revision scope. Only the one-city write is strict: it replaces or adds that city's one level-1 block and refuses, keeping the draft, when a heading names another city raw or as rendered, when the answer or replaced block holds raw HTML, when any other part of the page would render differently, or when the city has several blocks or visits. Applying a paste leaves an Edit plan draft to reopen against its original base.
+Preview and Apply check the actual all-cities rendering, existing fragment targets and other city filters. Displayed headings are checked for names joined by invisible characters. The reviewed draft and existing scope remain available on refusal.
 
-## consider-destinations-and-choose-trip — truth-proposed
-
-JupyterLab's Tab view and the saved CSV are read; a TAB-led copy of cells (the Comma view, or pandas to_clipboard) is refused whole, since a TAB inside a cell cannot be told from a boundary. The Tab view needs the complete results header; plain TAB copies read as before. Results file by exact city and country. The research prompt claims a previous visit only for a destination with no country. The proposal also covers access to earlier imports and original option identity.
+Steps: 2, 3
 
 ## follow-stops-and-record-visits — truth-proposed
 
-Stop extraction and recovery read the same level-1 city headings as the Plan filter, qualified ones and return visits included. Without a Route section, places one level under day headings are extracted when a block has no other places. The proposal retains the travel folding behaviour for planned rides and booked rides that meet the departure buffer.
+Extraction reads flat places alongside places under their own day headings, including return visits. Direct Extract checks the saved plan in its write transaction before adding places or filling guides. The proposal retains travel folding for timely booked rides.
+
+## consider-destinations-and-choose-trip — truth-proposed
+
+Paste and file preview classify the decoded header. Quoted column names still identify the unsupported TAB-led copy, and quoted multiline notes remain data. Earlier imports, destination identity and visit recognition remain described in the proposal.
+
+Steps: 1
 

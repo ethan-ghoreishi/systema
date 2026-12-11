@@ -2,11 +2,11 @@
   import { onMount, untrack } from 'svelte';
   import type { City, Stop, Trip } from '../lib/db';
   import { extractStopsFromPlan, legLabel } from '../lib/stops';
-  import { replaceCityBlock } from '../lib/headings';
   import {
     planChoices,
     planCityId,
     planRetained,
+    prepareCityRevision,
     reviewMatches,
     samePlanPlaces,
     savePlanRevision,
@@ -60,7 +60,7 @@
         problem: 'The saved plan changed after this text was started from it. Copy your text, then start again from the saved plan',
       };
     try {
-      return { text: scope && text.trim() ? replaceCityBlock(previousText, scope, text, names) : text };
+      return { text: scope && text.trim() ? prepareCityRevision(previousText, scope, text, names) : text };
     } catch (err) {
       return { text, problem: err instanceof Error ? err.message : String(err) };
     }

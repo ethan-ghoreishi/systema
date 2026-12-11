@@ -232,8 +232,13 @@
     }
   }
   async function extractNow() {
-    const n = await importStopsFromPlan(trip.id, trip.planText, stops, cities);
-    if (n > 0) flashSaved();
+    saveError = '';
+    try {
+      const n = await importStopsFromPlan(trip.id, trip.planText, stops, cities);
+      if (n > 0) flashSaved();
+    } catch (err) {
+      saveError = err instanceof Error ? err.message : String(err);
+    }
   }
   function openStop(s: Stop) {
     returnFocus = s.id;

@@ -806,9 +806,10 @@ async function seedVeronaTirana(page: import('@playwright/test').Page, tiranaDep
     const trip = await createTrip('custom');
     await addCity(trip, 'Verona', 'EUR');
     const tirana = await addCity(trip, 'Tirana', 'ALL');
-    await db.trips.update(trip, { planText });
+    await db.trips.update(trip, { planText: canonical });
     const legs = await db.cities.where('tripId').equals(trip).sortBy('order');
     await st.importStopsFromPlan(trip, canonical, [], legs);
+    if (planText !== canonical) await db.trips.update(trip, { planText });
     const rows = await db.stops.where('tripId').equals(trip).sortBy('order');
     const at = (n: string) => rows.find((s: any) => s.name === n);
     await st.updateStop(at('Pyramid').id, {
@@ -852,6 +853,129 @@ const tripState = (page: import('@playwright/test').Page, trip: string) =>
       raw: stops,
     };
   }, trip);
+
+test('one-city Apply preserves other rendered plans and refuses ambiguous headings', async ({ page }) => {
+  await page.goto('/');
+  const { trip, plan, firstMissing } = await page.evaluate(async () => {
+    const { createTrip, addCity, updateTrip } = await import('/src/lib/trips.ts');
+    const trip = await createTrip('custom');
+    for (const city of ['Verona', 'Tirana', 'Oslo']) await addCity(trip, city, 'EUR');
+    const firstMissing = 'Overview.\n\n[map]: https://example.com/map\n\n' +
+      '# Tirana\n## Route\n### Pyramid\nUse the [map].\n\n# Oslo\n## Harbour';
+    const plan = '# Verona\n## Route\n### Arena\n\n' +
+      firstMissing.slice(firstMissing.indexOf('# Tirana')).replace('Use the [map].', '[Jump to route](#route-1).');
+    await updateTrip(trip, { planText: plan });
+    return { trip, plan, firstMissing };
+  });
+  await page.goto(`/#/trip/${trip}/plan`);
+  const prose = page.locator('article.prose');
+  await expect(prose.getByRole('link', { name: 'Jump to route' })).toHaveAttribute('href', '#route-1');
+  await expect(prose.locator('#route-1')).toHaveText('Route');
+  const dialog = page.locator('dialog[open]');
+  const show = async (text: string) => {
+    await page.getByRole('button', { name: 'Paste revised plan' }).click();
+    await dialog.getByLabel('Plan text', { exact: true }).fill(text);
+    await dialog.getByLabel('Which plan does this answer replace?').selectOption({ label: "Verona's plan" });
+  };
+  const refuse = async (text: string, message: RegExp) => {
+    await show(text);
+    await expect(dialog.getByRole('button', { name: 'Review Stops', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('alert')).toHaveText(message);
+    await expect(dialog.getByLabel('Plan text', { exact: true })).toHaveValue(text);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  };
+  await refuse('## Walk\n### Arena', /change how another part/);
+  for (const heading of ['Ti\u00adra\u00adna', 'Ti&#8203;rana', 'Ti**ra**na', 'Tir&#97;na', '![Tirana](t.png)'])
+    await refuse(`## Route\n### ${heading}`, /could belong to another city/);
+  expect((await tripState(page, trip)).planText).toBe(plan);
+  const renderedCases = await page.evaluate(async () => {
+    const { prepareCityRevision } = await import('/src/lib/plan-revision.ts');
+    const cases = [
+      ['# Verona / Ti**ra**na\n### Arena\n\n# Tirana\n### Pyramid', '### Arena'],
+      ['# Verona\n[map]: https://example.com/v\n\n# Tirana\nUse the [map].', '### Arena'],
+      ['# Verona\n### Arena\n\n# Tirana\nUse the [map].', '### Arena\n\n[map]: https://example.com/v'],
+      ['# Verona\n[local]: https://example.com/v\n\n# Tirana\n### Pyramid', '## Caf&eacute;\n\nUse [new].\n\n[new]: https://example.com/new'],
+    ];
+    return cases.map(([saved, draft]) => {
+      try {
+        return prepareCityRevision(saved, 'Verona', draft, ['Verona', 'Tirana']);
+      } catch (err) {
+        return String(err);
+      }
+    });
+  });
+  expect(renderedCases[0]).toMatch(/could belong to another city/);
+  expect(renderedCases.slice(1, 3)).toEqual([expect.stringMatching(/change how another part/), expect.stringMatching(/change how another part/)]);
+  expect(renderedCases[3]).toContain('Use [new].');
+
+  // A caller bypassing preview still cannot write a plan that changes another view.
+  const write = async (draft: string) => page.evaluate(async ({ trip, draft }) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { savePlanRevision } = await import('/src/lib/plan-revision.ts');
+    const row = (await db.trips.get(trip))!;
+    const cities = await db.cities.where('tripId').equals(trip).sortBy('order');
+    try {
+      await savePlanRevision(row, draft, [], [], [], cities, row.planText, 'Verona');
+      return '';
+    } catch (err) {
+      return String(err);
+    }
+  }, { trip, draft });
+  expect(await write('## Walk')).toMatch(/change how another part/);
+  await show('## Route\n### Arena\nWalk at dusk');
+  await dialog.getByRole('button', { name: 'Review Stops', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Apply plan' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(prose.locator('#route-1')).toHaveText('Route');
+  await page.evaluate(async ({ trip, firstMissing }) => {
+    const { updateTrip } = await import('/src/lib/trips.ts');
+    await updateTrip(trip, { planText: firstMissing });
+  }, { trip, firstMissing });
+  await page.locator('.city-filter').getByRole('button', { name: 'Tirana', exact: true }).click();
+  await expect(prose).toContainText('Overview.');
+  await expect(prose.getByRole('link', { name: 'map' })).toHaveAttribute('href', 'https://example.com/map');
+  await refuse('## Walk\n### Arena', /change how another part/);
+  expect((await tripState(page, trip)).planText).toBe(firstMissing);
+});
+
+test('Extract Stops refuses stale text before adding places or filling guides', async ({ page }) => {
+  await page.goto('/');
+  const { trip, stale, latest } = await page.evaluate(async () => {
+    const { createTrip, updateTrip } = await import('/src/lib/trips.ts');
+    const trip = await createTrip('custom');
+    const stale = '## Route\n### Square\nAnchor: Obsolete fountain\n### Old Market';
+    const latest = '## Route\n### Square\nAnchor: North gate\n### Pyramid';
+    await updateTrip(trip, { planText: stale });
+    return { trip, stale, latest };
+  });
+  await page.goto(`/#/trip/${trip}/stops`);
+  await expect(page.getByRole('button', { name: 'Extract 2 stops from the plan' })).toBeVisible();
+  const tryStale = async (withExisting: boolean) => page.evaluate(async ({ trip, stale, latest, withExisting }) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { addStop, importStopsFromPlan } = await import('/src/lib/stops.ts');
+    if (withExisting) await addStop(trip, 'Square');
+    await db.trips.update(trip, { planText: latest });
+    const before = await db.stops.where('tripId').equals(trip).toArray();
+    try {
+      await importStopsFromPlan(trip, stale, []);
+      return '';
+    } catch (err) {
+      const after = await db.stops.where('tripId').equals(trip).toArray();
+      return JSON.stringify(after) === JSON.stringify(before) ? String(err) : 'Stops changed';
+    }
+  }, { trip, stale, latest, withExisting });
+  expect(await tryStale(false)).toMatch(/saved plan changed/i);
+  await page.getByRole('button', { name: 'Extract 2 stops from the plan' }).click();
+  await expect(page.getByRole('button', { name: 'Pyramid', exact: true })).toBeVisible();
+  expect((await tripState(page, trip)).raw.map((s: any) => [s.name, s.guide?.anchor])).toEqual([
+    ['Square', 'North gate'], ['Pyramid', undefined],
+  ]);
+  await page.evaluate(async (trip) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.stops.where('tripId').equals(trip).delete();
+  }, trip);
+  expect(await tryStale(true)).toMatch(/saved plan changed/i);
+});
 
 test('both paste routes honour explicit scope and keep the plan structure', async ({
   page,
@@ -1241,7 +1365,7 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page) {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
   const viennaA = '# A morning in Vienna\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket';
-  const viennaB = '# ViennaWeekend, day two\n## Prater\nWheel\n## Hofburg\nPalace';
+  const viennaB = '# ViennaWeekend, day two\n### Prater\nWheel\n### Day 1\n#### Hofburg\nPalace';
   const { trip, legs } = await page.evaluate(async (planText) => {
     const load = (p: string) => import(/* @vite-ignore */ p);
     const { db } = await load('/src/lib/db.ts');
@@ -1304,7 +1428,14 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page) {
   // Another city's revision leaves both Vienna blocks, and both still read.
   await cityPaste('Salzburg', '## Route\n### Fortress\nAbove the river\n### Mirabell\nGardens');
   await planTab(['Belvedere', 'Prater'], ['Fortress', 'Mirabell']);
-  expect(await prompt()).toContain('## Prater');
+  expect(await prompt()).toContain('### Prater');
+  await page.getByRole('button', { name: 'Edit plan' }).click();
+  const editor = page.getByLabel('Itinerary (Markdown)');
+  await editor.fill((await tripState(page, trip)).planText.replace('#### Hofburg', '#### Augarten'));
+  await expect(page.getByRole('button', { name: 'Review Stops for whole trip' })).toBeVisible();
+  await page.getByRole('button', { name: 'Review Stops for whole trip' }).click();
+  await expect(sheet.getByRole('button', { name: /match an existing place for .*Augarten/i })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
 
   const before = await tripState(page, trip);
   await page.goto(`/#/trip/${trip}/prompt`);

@@ -335,8 +335,16 @@ test('a Finder preview preserves literal quotes and refuses an unmarked clipboar
   await sheet.getByText('Or paste the table').click();
   const table = sheet.getByLabel('Finder table');
   const read = sheet.getByRole('button', { name: 'Read the table' });
-  await table.fill(commaView);
-  await read.click();
+  const quotedHeader = commaView.replace('\tCity\t', '\t"City"\t').replace('\tOut date\t', '\t"Out date"\t');
+  for (const unsupported of [commaView, quotedHeader]) {
+    await table.fill(unsupported);
+    await read.click();
+    await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
+    await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  }
+  await sheet.locator('input[type=file]').setInputFiles({
+    name: 'finder-copy.csv', mimeType: 'text/csv', buffer: Buffer.from(quotedHeader),
+  });
   await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
   await expect(sheet.locator('.finder-row')).toHaveCount(0);
   await table.fill(`${copy}\nTruncated city`);

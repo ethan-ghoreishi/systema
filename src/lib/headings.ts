@@ -196,18 +196,20 @@ export function plansByCity(planText: string, cityNames: string[]): PlanSegment[
   return out;
 }
 
-/** Every trip city a line names; a name inside a longer one ("Nice" in "Venice") is the longer. */
-function citiesIn(line: string, cityNames: string[]): string[] {
-  let rest = line.toLowerCase();
-  const out: string[] = [];
-  for (const name of [...new Set(cityNames.map(key).filter(Boolean))].sort(
+/** A name inside a longer one ("Nice" in "Venice") belongs to the longer. */
+export function headingNamesAnotherCity(line: string, city: string, cityNames: string[]): boolean {
+  const visibleKey = (text: string) => key(text.normalize('NFKC')
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/\s+/g, ' '));
+  let rest = visibleKey(line);
+  const mine = visibleKey(city);
+  for (const name of [...new Set(cityNames.map(visibleKey).filter(Boolean))].sort(
     (a, b) => b.length - a.length,
   )) {
     if (!rest.includes(name)) continue;
-    out.push(name);
+    if (name !== mine) return true;
     rest = rest.split(name).join(' ');
   }
-  return out;
+  return false;
 }
 
 /**
@@ -248,59 +250,16 @@ function hasHtml(markdown: string): boolean {
   return html;
 }
 
-/** The page as it shows, cut where each level-1 heading starts: before the first, then one per heading. */
-function shownBlocks(markdown: string): string[] {
-  const html = marked.parse(markdown, { async: false }) as string;
-  const parts = html.split(/(?=<h1>)/);
-  return html.startsWith('<h1>') ? ['', ...parts] : parts;
-}
-
-const ENTITY: Record<string, string> = {
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  amp: '&',
-};
-
-/** Each heading's text as the page shows it (emphasis, entities, image text), or null if unsure. */
-function shownHeadings(html: string): string[] | null {
-  const texts = [...html.matchAll(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/g)].map((m) =>
-    m[1]
-      .replace(/<img\b[^>]*\balt="([^"]*)"[^>]*>/g, ' $1 ')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
-      .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-      .replace(/&(lt|gt|quot|apos|nbsp|amp);/g, (_, n: string) => ENTITY[n]),
-  );
-  return texts.some((t) => /&[A-Za-z][A-Za-z0-9]*;/.test(t)) ? null : texts;
-}
-
 /**
- * Put one city's plan into the trip plan without touching any other byte:
- * replace that city's one `# City` block, or insert one in itinerary order
- * when it has none. Plans are still READ generously (cityOfHeading); this
- * WRITE refuses — and the caller keeps the draft — unless it can show the
- * change is the city's alone:
- * - the city is on one leg and has at most one block;
- * - the renderer and the reader agree on every level-1 heading, before and after;
- * - nothing that could show as a heading, in the block replaced or the
- *   answer, names another trip city, read raw or as the page shows it;
- * - neither holds raw HTML, which could wrap or hide the blocks after it;
- * - the answer has at most one `# heading`, and it names this city;
- * - read again, the result is the old blocks with only this one replaced or added,
- *   and every other part of the page shows exactly as before (a link
- *   definition can reach across blocks).
- * Words before the answer's heading move under it; a headingless answer gets
- * `# City`.
+ * Compose one city block in the original Markdown. The revision also checks
+ * the actual Plan views before preview and Apply.
  */
-export function replaceCityBlock(
+export function composeCityBlock(
   planText: string,
   city: string,
   pasted: string,
   order: string[],
-): string {
+) {
   const mine = key(city);
   if (!pasted.trim()) throw new Error('Paste a city plan before applying');
   const legs = order.filter((name) => key(name) === mine).length;
@@ -325,7 +284,7 @@ export function replaceCityBlock(
   const removed = old ? planText.slice(old.start, old.end) : '';
   if (
     [...possibleHeadings(removed), ...possibleHeadings(pasted)].some((line) =>
-      citiesIn(line, order).some((name) => name !== mine),
+      headingNamesAnotherCity(line, city, order),
     )
   )
     throw new Error('A heading could belong to another city. Review the whole trip');
@@ -376,20 +335,7 @@ export function replaceCityBlock(
     throw new Error(
       'This answer would change where another block starts or ends. Review the whole trip',
     );
-  const before = shownBlocks(planText);
-  const after = shownBlocks(result);
-  const others = (shown: string[]) => shown.filter((_, i) => i !== at + 1);
-  const kept = old ? others(before) : before;
-  if (after.length !== kept.length + 1 || others(after).some((html, i) => html !== kept[i]))
-    throw new Error(
-      'This answer would change how another part of the plan shows. Review the whole trip',
-    );
-  const shown = [...(old ? [before[at + 1]] : []), after[at + 1]].map(shownHeadings);
-  if (shown.some((texts) => !texts))
-    throw new Error('A city heading here may not read as it shows. Review the whole trip');
-  if (shown.flat().some((text) => citiesIn(text!, order).some((name) => name !== mine)))
-    throw new Error('A heading could belong to another city. Review the whole trip');
-  return result;
+  return { text: result, cityIndex: at, replacing: !!old };
 }
 
 /** Extract ATX (`#`-style) headings, ignoring anything inside fenced code. */
