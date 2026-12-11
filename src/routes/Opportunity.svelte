@@ -93,11 +93,11 @@
         const city = finderCity(opp.city).toLowerCase();
         if (!($citiesQ ?? []).some((leg) => leg.tripId === trip.id && finderCity(leg.name).toLowerCase() === city))
           return false;
-        const source = $oppsQ?.find((entry) => entry.id === trip.opportunityId);
-        if (!source) return !trip.opportunityId && !opp.country && !NUMBERED.test(opp.city);
-        return source.id === opp.id || (!!opp.country?.trim() &&
-          finderCity(source.city).toLowerCase() === city &&
-          source.country?.trim().toLowerCase() === opp.country.trim().toLowerCase());
+        // A visit is this destination's own: a trip chosen from it or, with no
+        // country to tell two cities apart, one chosen from no destination. A
+        // country is never evidence across entries: an older device can add one.
+        if (trip.opportunityId) return trip.opportunityId === opp.id;
+        return !opp.country?.trim() && !NUMBERED.test(opp.city);
       }),
   );
 

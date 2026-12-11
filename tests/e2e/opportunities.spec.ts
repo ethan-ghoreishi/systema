@@ -2010,7 +2010,9 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await page.goto('/#/opp/fr2');
   await expect(page.getByText('Sunday market')).toBeVisible();
   await page.getByRole('button', { name: 'Copy a prompt' }).click();
-  expect(await copiedPrompt()).toContain('I have been to Nantes before');
+  // The completed trip was chosen from fr1. A country is never evidence across
+  // entries (an older device can add one), so fr2 claims nothing either way.
+  expect(await copiedPrompt()).toContain('There is no confirmed previous visit to Nantes');
   await expect(page.locator('.opt')).toHaveCount(1);
   await expect(page.locator('.opt-diff', { hasText: 'Chosen' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Choose this' }).click();
@@ -2043,7 +2045,7 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await importCopy('Add 1');
   const first = (await snapshot()).destinations.find((o) => o.city === 'Nantes')!;
   expect(first.country).toBe('France');
-  for (const [id, expected] of [[first.id, 'I have been to Nantes before'], ['be', 'There is no confirmed previous visit to Nantes']]) {
+  for (const [id, expected] of [['fr1', 'I have been to Nantes before'], [first.id, 'There is no confirmed previous visit to Nantes'], ['be', 'There is no confirmed previous visit to Nantes']]) {
     await page.goto(`/#/opp/${id}`);
     await page.getByRole('button', { name: 'Copy a prompt' }).click();
     expect(await copiedPrompt()).toContain(expected);
@@ -2062,6 +2064,58 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   expect(after.destinations.filter((o) => o.id !== first.id)).toEqual(afterChoice.destinations);
   expect(after.trips).toEqual(afterChoice.trips);
   expect(after.settings).toEqual(afterChoice.settings);
+
+  // Review 7: a row files only under the same city in the same country, a
+  // blank country being one of its own. A countryless result never joins a
+  // known country, and the order of rows never changes where they go.
+  const split = await page.evaluate(async (csv) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { parseFinderCsv } = await import('/src/lib/options.ts');
+    const { addFinderRows } = await import('/src/lib/opportunities.ts');
+    const [row] = parseFinderCsv(csv).rows;
+    const valencias = async () =>
+      (await db.opportunities.toArray())
+        .filter((o) => o.city.endsWith('Valencia'))
+        .map((o) => [o.city, o.country ?? '', o.options.map((x) => x.id).sort().join()])
+        .sort();
+    const clear = async () =>
+      db.opportunities.bulkDelete(
+        (await db.opportunities.toArray()).filter((o) => o.city.endsWith('Valencia')).map((o) => o.id),
+      );
+    const spain = { ...row, city: 'Valencia', country: 'Spain', option: { ...row.option, id: 'es' } };
+    const blank = { ...row, city: 'Valencia', country: undefined, option: { ...row.option, id: 'blank' } };
+    const orders = [];
+    for (const rows of [[spain, blank], [blank, spain]]) {
+      await clear();
+      orders.push([await addFinderRows(rows.map((r) => ({ ...r, option: { ...r.option } }))), await valencias()]);
+    }
+    await clear();
+    const known = [
+      { id: 'va-es', city: 'Valencia', country: 'Spain', options: [{ ...row.option, id: 'es-opt' }], createdAt: 1 },
+      { id: 'va-ve', city: '5\tValencia', country: 'Venezuela', options: [{ ...row.option, id: 've-opt' }], createdAt: 2 },
+    ];
+    await db.opportunities.bulkPut(known);
+    const countryless = await addFinderRows([{ ...blank, option: { ...row.option, id: 'new-opt' } }]);
+    return {
+      orders,
+      countryless,
+      kept: await db.opportunities.bulkGet(['va-es', 'va-ve']),
+      known,
+      valencias: await valencias(),
+    };
+  }, copy);
+  expect(split.orders[0]).toEqual(split.orders[1]);
+  expect(split.orders[0][1]).toEqual([
+    ['Valencia', '', 'blank'],
+    ['Valencia', 'Spain', 'es'],
+  ]);
+  expect(split.countryless).toEqual({ opportunities: 1, added: 1, refreshed: 0 });
+  expect(split.kept.map((o: any) => ({ ...o, updatedAt: undefined }))).toEqual(split.known.map((o) => ({ ...o, updatedAt: undefined })));
+  expect(split.valencias).toEqual([
+    ['5\tValencia', 'Venezuela', 've-opt'],
+    ['Valencia', '', 'new-opt'],
+    ['Valencia', 'Spain', 'es-opt'],
+  ]);
 });
 
 test('Finder imports cannot supply country evidence for an earlier completed trip', async ({ page }) => {
@@ -2114,6 +2168,22 @@ test('Finder imports cannot supply country evidence for an earlier completed tri
   await prompt('es', unconfirmed);
   await prompt('ve', unconfirmed);
   await prompt('old', 'I have been to Valencia before');
+  // Review 7: the baseline client files Valencia, Spain under the countryless
+  // source and gives it Spain; sync carries that here. The trip is unchanged,
+  // so no other Spanish entry gains its visit. The source keeps its own.
+  const filled = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.opportunities.update('old', { country: 'Spain' });
+    return db.opportunities.get('old');
+  });
+  await prompt('es', unconfirmed);
+  await prompt('ve', unconfirmed);
+  await prompt('old', 'I have been to Valencia before');
+  await page.evaluate(async (row) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.opportunities.put(row);
+  }, before);
+  expect(filled.country).toBe('Spain');
   const after = await page.evaluate(async () => {
     const { db } = await import('/src/lib/db.ts');
     const destinations = await db.opportunities.toArray();

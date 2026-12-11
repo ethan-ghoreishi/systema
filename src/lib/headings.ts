@@ -1,4 +1,10 @@
-import { marked, type Token } from 'marked';
+import { marked } from 'marked';
+
+/**
+ * Pure Markdown heading parsing. Used for the Plan tab's auto contents list and
+ * (later) the optional deterministic "split plan into stops by heading" helper.
+ * No AI, no library — just heading lines, skipping fenced code blocks.
+ */
 
 export interface Heading {
   depth: number; // 1–6
@@ -30,108 +36,59 @@ export function slugify(text: string, used: Set<string>): string {
 export interface Section extends Heading {
   /** Text between this heading and the next heading (any depth), trimmed. */
   body: string;
-  cityHeading: string | undefined;
 }
 
-/** Use the renderer's block grammar, retaining offsets into the original (possibly CRLF) paste. */
-function readHeadings(markdown: string, cityNames: string[] = []) {
-  const tokens = marked.lexer(markdown);
-  const starts = [0, ...Array.from(markdown.matchAll(/\r\n?|\n/g), (m) => m.index + m[0].length)];
-  const headings: (Heading & {
-    start: number;
-    bodyStart: number;
-    label: string;
-    cityBoundary: boolean;
-    plain: boolean;
-  })[] = [];
-  const parser = new marked.Parser();
-  const renderer = new marked.TextRenderer();
-  const labelOf = (text: string, inline?: Token[]) =>
-    (inline ? parser.parseInline(inline, renderer) : text).trim();
+/**
+ * Split the document into heading-delimited sections, each carrying the text
+ * that follows it (up to the next heading). Fenced code is ignored for
+ * heading detection but kept in bodies.
+ */
+export function extractSections(markdown: string): Section[] {
+  const lines = markdown.split(/\r?\n/);
   const used = new Set<string>();
-  let line = 0;
-  let openFence = false;
-  let uncertain = tokens.map((t) => t.raw).join('') !== markdown.replace(/\r\n?/g, '\n');
-  for (const token of tokens) {
-    const lines = token.raw.split('\n');
-    if (token.type === 'heading') {
-      const text = token.text.trim();
-      headings.push({
-        depth: token.depth,
-        text,
-        slug: slugify(text, used),
-        start: starts[line],
-        bodyStart: starts[line + token.raw.trimEnd().split('\n').length] ?? markdown.length,
-        label: labelOf(text, token.tokens),
-        cityBoundary: false,
-        plain: !token.tokens?.some((t) => t.type !== 'text'),
-      });
-      if (/&[#\w]+;/.test(text)) uncertain = true;
+  const out: Section[] = [];
+  let current: Section | null = null;
+  let buf: string[] = [];
+
+  let inFence = false;
+  let fenceMarker = '';
+
+  const flush = () => {
+    if (current) {
+      current.body = buf.join('\n').trim();
+      out.push(current);
     }
-    if (token.type === 'code') {
-      const fence = /^ {0,3}(`{3,}|~{3,})/.exec(lines[0])?.[1];
-      if (
-        fence &&
-        !lines
-          .slice(1)
-          .some((s) => new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`).test(s))
-      )
-        openFence = true;
+    buf = [];
+  };
+
+  for (const line of lines) {
+    const fence = line.match(/^\s*(```|~~~)/);
+    if (fence) {
+      const marker = fence[1];
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = marker;
+      } else if (marker === fenceMarker) {
+        inFence = false;
+        fenceMarker = '';
+      }
+      buf.push(line);
+      continue;
     }
-    marked.walkTokens([token], (child) => {
-      if (
-        child.type === 'html' ||
-        child.type === 'def' ||
-        (child !== token &&
-          child.type === 'heading' &&
-          (child.depth === 1 ||
-            citiesNamed(labelOf(child.text, child.tokens), cityNames).length > 0 ||
-            /&[#\w]+;/.test(child.text)))
-      )
-        uncertain = true;
-    });
-    line += lines.length - 1;
-  }
-  let currentCity: string | undefined;
-  for (const [i, h] of headings.entries()) {
-    const named = citiesNamed(h.label, cityNames);
-    // Lower headings can label a city too. Leave ordinary place and route
-    // headings inside their block unless they label a city or head a subsection.
-    const label = h.label.replace(/^[^\p{L}\p{N}]+/u, '');
-    h.cityBoundary =
-      h.depth === 1 ||
-      named.some((city) => {
-        const suffix = label.slice(city.length);
-        return (
-          (city !== currentCity && headings[i + 1]?.depth > h.depth) ||
-          (label.toLowerCase().startsWith(city.toLowerCase()) &&
-            (!suffix || /^[\s]*[^\s\p{L}\p{M}]/u.test(suffix) || camelSuffix(label, city.length)))
-        );
-      });
-    if (h.cityBoundary) {
-      currentCity = headingCity(h.label, cityNames);
-      if (!h.plain) uncertain = true;
+
+    const m = !inFence && line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if (m) {
+      flush();
+      const depth = m[1].length;
+      const text = m[2].trim();
+      current = { depth, text, slug: slugify(text, used), body: '' };
+    } else {
+      buf.push(line);
     }
   }
-  return { headings, openFence, uncertain };
-}
+  flush();
 
-export function extractHeadings(markdown: string): Heading[] {
-  return readHeadings(markdown).headings.map(({ depth, text, slug }) => ({ depth, text, slug }));
-}
-
-export function extractSections(markdown: string, cityNames: string[] = []): Section[] {
-  const { headings } = readHeadings(markdown, cityNames);
-  return headings.map(({ depth, text, slug, bodyStart, cityBoundary, label }, i) => ({
-    depth,
-    text,
-    slug,
-    cityHeading: cityBoundary ? label : undefined,
-    body: markdown
-      .slice(bodyStart, headings[i + 1]?.start)
-      .trim()
-      .replace(/\r\n?/g, '\n'),
-  }));
+  return out;
 }
 
 export interface PlanSegment {
@@ -139,211 +96,276 @@ export interface PlanSegment {
   text: string;
 }
 
-function splitByCity(markdown: string, cityNames: string[]) {
-  const { headings, openFence, uncertain } = readHeadings(markdown, cityNames);
-  const cities = headings.flatMap((h, i) => (h.cityBoundary ? [i] : []));
-  return {
-    pre: markdown.slice(0, headings[cities[0]]?.start),
-    preHeadings: headings.slice(0, cities[0]),
-    segments: cities.map((at, i) => {
-      const h = headings[at];
-      const next = cities[i + 1];
-      return {
-        city: h.label,
-        text: markdown.slice(h.start, headings[next]?.start),
-        headerLength: h.bodyStart - h.start,
-        nested: headings.slice(at + 1, next),
-      };
-    }),
-    openFence,
-    uncertain,
-  };
+interface Block {
+  city: string;
+  start: number;
+  end: number;
 }
 
 /**
- * Split at city boundaries in document order. Without known city names,
- * level-1 headings provide the boundaries for legacy plans.
+ * Split on level-1 (`# City`) headings outside fenced code — how plans have
+ * always been read. Blocks are offsets into the original text, so a writer can
+ * keep every other byte, line endings included.
  */
-export function splitPlanByCity(markdown: string, cityNames: string[] = []): PlanSegment[] {
-  const { pre, segments } = splitByCity(markdown, cityNames);
-  if (segments.length === 0) return [];
-  // Don't lose any content that appeared before the first city heading.
-  if (pre.trim()) segments[0].text = pre + segments[0].text;
-  return segments.map((s) => ({ city: s.city, text: s.text.trimEnd() }));
-}
-
-const nameCharacter = /[\p{L}\p{M}]/u;
-const camelSuffix = (label: string, at: number) =>
-  /\p{Lu}/u.test(label.charAt(at)) &&
-  (/\p{Ll}/u.test(label.charAt(at - 1)) || /\p{Ll}/u.test(label.charAt(at + 1)));
-const namesByLength = (cities: string[]) =>
-  [...new Set(cities.map((city) => city.trim()).filter(Boolean))].sort(
-    (a, b) => b.length - a.length,
-  );
-
-/** Find complete city names, without counting a name inside a longer one. */
-export function citiesNamed(heading: string, cityNames: string[], matchCase = false): string[] {
-  let remaining = matchCase ? heading : heading.toLowerCase();
-  const out: string[] = [];
-  for (const city of namesByLength(cityNames)) {
-    const word = matchCase ? city : city.toLowerCase();
-    for (let at = remaining.indexOf(word); at >= 0; at = remaining.indexOf(word, at + 1)) {
-      const end = at + word.length;
-      if (
-        nameCharacter.test(remaining.charAt(at - 1)) ||
-        (nameCharacter.test(remaining.charAt(end)) && !camelSuffix(heading, end))
-      )
-        continue;
-      if (!out.includes(city)) out.push(city);
-      remaining = remaining.slice(0, at) + ' '.repeat(word.length) + remaining.slice(end);
+function splitByH1(markdown: string): { pre: string; blocks: Block[] } {
+  const blocks: Block[] = [];
+  let inFence = false;
+  let fenceMarker = '';
+  let at = 0;
+  for (const raw of markdown.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    const line = raw.replace(/\r?\n$/, '');
+    const fence = line.match(/^\s*(```|~~~)/);
+    if (fence) {
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = fence[1];
+      } else if (fence[1] === fenceMarker) {
+        inFence = false;
+        fenceMarker = '';
+      }
     }
+    const h1 = !inFence && line.match(/^#\s+(.+?)\s*#*\s*$/);
+    if (h1) {
+      if (blocks.length) blocks[blocks.length - 1].end = at;
+      blocks.push({ city: h1[1].trim(), start: at, end: markdown.length });
+    }
+    at += raw.length;
   }
-  return out;
+  return { pre: markdown.slice(0, blocks[0]?.start ?? markdown.length), blocks };
 }
 
+const blockText = (markdown: string, b: Block) =>
+  markdown.slice(b.start, b.end).replace(/\r\n/g, '\n').trimEnd();
+
 /**
- * A city heading starts with its full name. In a qualifier, a second name
- * in its recorded spelling is a city label ("Venice — Tours"). Ordinary
- * lower-case prose such as "Venice — tours" is part of the leading city's title.
+ * Split a plan into per-city segments on level-1 (`# City`) headings — the
+ * shape the multi-city research prompt asks for (one self-contained plan per
+ * city). Fenced code is ignored. Returns [] when there are no `#` headings, so
+ * single-city plans render whole and unchanged.
  */
-export function headingCity(heading: string, cityNames: string[]): string | undefined {
-  const label = heading.replace(/^[^\p{L}\p{N}]+/u, '');
-  const lower = label.toLowerCase();
-  const names = namesByLength(cityNames);
-  const city = names.find(
-    (name) =>
-      lower.startsWith(name.toLowerCase()) &&
-      (!nameCharacter.test(label.charAt(name.length)) || camelSuffix(label, name.length)),
-  );
-  // Older saved plans can name the city later in a heading.
-  if (!city) {
-    const named = citiesNamed(label, names);
-    return named.length === 1 ? named[0] : undefined;
-  }
-  const qualifier = label.slice(city.length);
-  const hasOther = citiesNamed(qualifier, names, label !== label.toUpperCase()).some(
-    (other) => other.toLowerCase() !== city.toLowerCase(),
-  );
-  return hasOther ? undefined : city;
+export function splitPlanByCity(markdown: string): PlanSegment[] {
+  const { pre, blocks } = splitByH1(markdown);
+  const segments = blocks.map((b) => ({ city: b.city, text: blockText(markdown, b) }));
+  // Don't lose any content that appeared before the first city heading.
+  if (segments.length && pre.trim())
+    segments[0].text = pre.replace(/\r\n/g, '\n') + segments[0].text;
+  return segments;
 }
 
 /**
- * A city's plan: every block for `city` — a trip that returns to a
+ * Which known city a `# heading` names (longest match, so "Bologna Centrale"
+ * isn't taken for "Bologna" when both are legs); undefined if none. Every
+ * reader — the Plan filter, prompts, plan needs, Stop extraction and a
+ * revision's scope — uses this one rule.
+ */
+export function cityOfHeading(heading: string, cityNames: string[]): string | undefined {
+  const t = heading.toLowerCase();
+  let best: string | undefined;
+  for (const c of cityNames) {
+    const name = c.trim();
+    if (name && t.includes(name.toLowerCase()) && (!best || name.length > best.length)) best = name;
+  }
+  return best;
+}
+
+const key = (name: string) => name.trim().toLowerCase();
+
+/**
+ * A city's plan: every `# City` block for `city` — a trip that returns to a
  * city may have a block per visit — joined in plan order; undefined if none.
  */
 export function cityBlock(planText: string, city: string, cityNames: string[]): string | undefined {
-  const k = city.trim().toLowerCase();
-  const blocks = splitByCity(planText, cityNames).segments.filter(
-    (s) => headingCity(s.city, cityNames)?.toLowerCase() === k,
+  const blocks = splitByH1(planText).blocks.filter(
+    (b) => key(cityOfHeading(b.city, cityNames) ?? '') === key(city),
   );
-  return blocks.length ? blocks.map((s) => s.text.trimEnd()).join('\n\n') : undefined;
+  return blocks.length ? blocks.map((b) => blockText(planText, b)).join('\n\n') : undefined;
 }
 
 /**
  * A plan read city by city: each city once, with all its blocks, in the order
- * the cities first appear. A block is a city's when its heading is
- * (headingCity); any other block stands on its own under its heading.
+ * the cities first appear. A block with no known city stands on its own.
  */
 export function plansByCity(planText: string, cityNames: string[]): PlanSegment[] {
   const out: PlanSegment[] = [];
-  for (const s of splitPlanByCity(planText, cityNames)) {
-    const city = headingCity(s.city, cityNames) ?? s.city;
-    const had = out.find((o) => o.city.toLowerCase() === city.toLowerCase());
-    if (had) had.text = `${had.text.trimEnd()}\n\n${s.text}`;
+  for (const s of splitPlanByCity(planText)) {
+    const city = cityOfHeading(s.city, cityNames) ?? s.city;
+    const had = out.find((o) => key(o.city) === key(city));
+    if (had) had.text = `${had.text}\n\n${s.text}`;
     else out.push({ city, text: s.text });
   }
   return out;
 }
 
-/** Replace one block without reserialising any of the surrounding Markdown. */
+/** Every trip city a line names; a name inside a longer one ("Nice" in "Venice") is the longer. */
+function citiesIn(line: string, cityNames: string[]): string[] {
+  let rest = line.toLowerCase();
+  const out: string[] = [];
+  for (const name of [...new Set(cityNames.map(key).filter(Boolean))].sort(
+    (a, b) => b.length - a.length,
+  )) {
+    if (!rest.includes(name)) continue;
+    out.push(name);
+    rest = rest.split(name).join(' ');
+  }
+  return out;
+}
+
+/**
+ * Lines that could show as a heading however the Markdown is rendered: `#`
+ * lines, also inside quotes, lists or code; `<h1>`–`<h6>`; and every line of
+ * a paragraph underlined with `===` or `---`. Generous on purpose — a writer
+ * that is unsure refuses.
+ */
+function possibleHeadings(markdown: string): string[] {
+  const lines = markdown.split(/\r?\n/);
+  const out = new Set<number>();
+  lines.forEach((line, i) => {
+    if (/^[\s>]*(?:(?:[-*+]|\d+[.)])[\s>]+)*#/.test(line) || /<h[1-6]\b/i.test(line)) out.add(i);
+    if (i && /^[\s>]*(?:=+|-+)[ \t]*$/.test(line))
+      for (let j = i - 1; j >= 0 && lines[j].trim(); j -= 1) out.add(j);
+  });
+  return [...out].map((i) => lines[i]);
+}
+
+/** The renderer shows exactly the level-1 headings the plan is read by. */
+function readsAsRendered(markdown: string): boolean {
+  const read = splitByH1(markdown).blocks.map((b) => b.city);
+  const shown: string[] = [];
+  let html = false;
+  marked.walkTokens(marked.lexer(markdown), (t) => {
+    if (t.type === 'heading' && t.depth === 1) shown.push(t.text.trim());
+    if (t.type === 'html' && /<h1\b/i.test(t.raw)) html = true;
+  });
+  return !html && shown.length === read.length && shown.every((s, i) => s === read[i]);
+}
+
+/**
+ * Put one city's plan into the trip plan without touching any other byte:
+ * replace that city's one `# City` block, or insert one in itinerary order
+ * when it has none. Plans are still READ generously (cityOfHeading); this
+ * WRITE refuses — and the caller keeps the draft — unless it can show the
+ * change is the city's alone:
+ * - the city is on one leg and has at most one block;
+ * - the renderer and the reader agree on every level-1 heading, before and after;
+ * - nothing that could show as a heading, in the block replaced or the
+ *   answer, names another trip city;
+ * - the answer has at most one `# heading`, and it names this city;
+ * - read again, the result is the old blocks with only this one replaced or added.
+ * Words before the answer's heading move under it; a headingless answer gets
+ * `# City`.
+ */
 export function replaceCityBlock(
   planText: string,
   city: string,
   pasted: string,
   order: string[],
 ): string {
-  const key = (name: string) => name.trim().toLowerCase();
-  if (!pasted.trim()) throw new Error('Paste a city plan before applying');
   const mine = key(city);
-  const legs = order.filter((name) => key(name) === mine);
-  if (legs.length !== 1)
+  if (!pasted.trim()) throw new Error('Paste a city plan before applying');
+  const legs = order.filter((name) => key(name) === mine).length;
+  if (legs !== 1)
     throw new Error(
-      legs.length
+      legs
         ? 'This city has several visits. Review the whole trip'
         : 'This city is no longer on the trip',
     );
-
-  const plan = splitByCity(planText, order);
-  const answer = splitByCity(pasted, order);
-  const owns = (heading: string) => citiesNamed(heading, order).map(key);
-  const existing = plan.segments.filter((s) => owns(s.city).includes(mine));
-  if (plan.uncertain || answer.uncertain)
-    throw new Error('This Markdown has an uncertain city boundary. Review the whole trip');
-  if (plan.openFence || answer.openFence)
-    throw new Error('Close the open code block before applying a city plan');
-  if (existing.length > 1 || existing.some((s) => owns(s.city).length !== 1))
-    throw new Error('This city has more than one possible block. Review the whole trip');
-
-  const [first] = answer.segments;
-  if (answer.segments.length > 1 || (first && owns(first.city).join() !== mine))
+  const owner = (heading: string) => key(cityOfHeading(heading, order) ?? '');
+  const plan = splitByH1(planText);
+  const answer = splitByH1(pasted);
+  const own = plan.blocks.filter((b) => owner(b.city) === mine);
+  if (own.length > 1)
+    throw new Error(`${city} has more than one block in this plan. Review the whole trip`);
+  const [heading] = answer.blocks;
+  if (answer.blocks.length > 1 || (heading && owner(heading.city) !== mine))
     throw new Error(`Use one heading for ${city}, or review the whole trip`);
-  const possiblyOther = [
-    ...answer.preHeadings,
-    ...(first?.nested ?? []),
-    ...(existing[0]?.nested ?? []),
-  ];
-  if (possiblyOther.some((h) => owns(h.label).some((name) => name !== mine)))
-    throw new Error(`A heading could belong to another city. Review the whole trip`);
+  if (!readsAsRendered(planText) || !readsAsRendered(pasted))
+    throw new Error('A city heading here may not read as it shows. Review the whole trip');
+  const old = own[0];
+  const removed = old ? planText.slice(old.start, old.end) : '';
   if (
-    !existing.length &&
-    [...plan.preHeadings, ...plan.segments.flatMap((s) => s.nested)].some((h) =>
-      owns(h.label).includes(mine),
+    [...possibleHeadings(removed), ...possibleHeadings(pasted)].some((line) =>
+      citiesIn(line, order).some((name) => name !== mine),
     )
   )
-    throw new Error(`A heading could already belong to ${city}. Review the whole trip`);
+    throw new Error('A heading could belong to another city. Review the whole trip');
 
-  const nl = /\r\n?|\n/.exec(planText || pasted)?.[0] ?? '\n';
-  let block: string;
-  if (first) {
-    const headerLength = first.headerLength;
-    block = /[\r\n]$/.test(first.text.slice(0, headerLength))
-      ? first.text.slice(0, headerLength) + answer.pre + first.text.slice(headerLength)
-      : first.text + (answer.pre ? nl + answer.pre : '');
-  } else {
-    block = `# ${city}${nl}${nl}${answer.pre}`;
+  const nl = /\r\n|\n/.exec(planText || pasted)?.[0] ?? '\n';
+  let block = `# ${city.trim()}${nl}${nl}${pasted}`;
+  if (heading) {
+    const lineEnd = pasted.indexOf('\n', heading.start) + 1 || pasted.length;
+    const line = pasted.slice(heading.start, lineEnd);
+    block = (/\n$/.test(line) ? line : line + nl) + answer.pre + pasted.slice(lineEnd);
   }
-  const ending = /(?:(?:\r\n?|\n)[ \t]*)+$/;
-  block = block.replace(ending, '');
+  block = block.replace(/(?:\r?\n[ \t]*)+$/, '');
 
-  // Record the intended raw blocks first. Re-lexing the join catches interactions
-  // across a splice, such as the previous paragraph becoming part of a Setext heading.
-  const parts = plan.segments.map((s) => ({ city: s.city, text: s.text }));
+  const parts = plan.blocks.map((b) => planText.slice(b.start, b.end));
   let pre = plan.pre;
-  const old = existing[0];
   if (old) {
-    const separator = old.text.match(ending)?.[0] ?? '';
-    parts[plan.segments.indexOf(old)] = { city: first?.city ?? city, text: block + separator };
+    parts[plan.blocks.indexOf(old)] = block + (removed.match(/(?:\r?\n[ \t]*)*$/)?.[0] ?? '');
   } else {
-    const later = order.slice(order.findIndex((name) => key(name) === mine) + 1).map(key);
-    const next = parts.findIndex((s) =>
-      later.includes(headingCity(s.city, order)?.toLowerCase() ?? ''),
-    );
+    // The k-th block of a city is its k-th visit; insert before the first later visit.
+    const position = new Map<string, number>();
+    const visit = plan.blocks.map((b) => {
+      const k = owner(b.city);
+      const legsOf = order.flatMap((name, i) => (key(name) === k ? [i] : []));
+      const n = position.get(k) ?? 0;
+      position.set(k, n + 1);
+      return legsOf.length ? legsOf[Math.min(n, legsOf.length - 1)] : Infinity;
+    });
+    const me = order.findIndex((name) => key(name) === mine);
+    const next = visit.findIndex((i) => i > me);
     const at = next < 0 ? parts.length : next;
-    const before = at ? parts[at - 1].text : pre;
+    const before = at ? parts[at - 1] : pre;
     const gap = !before || before.endsWith(nl + nl) ? '' : before.endsWith(nl) ? nl : nl + nl;
-    if (at) parts[at - 1].text += gap;
+    if (at) parts[at - 1] += gap;
     else pre += gap;
-    parts.splice(at, 0, { city: first?.city ?? city, text: block + (next < 0 ? nl : nl + nl) });
+    parts.splice(at, 0, block + (next < 0 ? nl : nl + nl));
   }
-  const result = pre + parts.map((s) => s.text).join('');
-  const read = splitByCity(result, order);
+  const result = pre + parts.join('');
+  const read = splitByH1(result);
   if (
-    read.uncertain ||
-    read.openFence ||
+    !readsAsRendered(result) ||
     read.pre !== pre ||
-    read.segments.length !== parts.length ||
-    read.segments.some((s, i) => s.city !== parts[i].city || s.text !== parts[i].text)
+    read.blocks.length !== parts.length ||
+    read.blocks.some((b, i) => result.slice(b.start, b.end) !== parts[i])
   )
-    throw new Error('This Markdown changes a city boundary. Review the whole trip');
+    throw new Error(
+      'This answer would change where another block starts or ends. Review the whole trip',
+    );
   return result;
+}
+
+/** Extract ATX (`#`-style) headings, ignoring anything inside fenced code. */
+export function extractHeadings(markdown: string): Heading[] {
+  const lines = markdown.split(/\r?\n/);
+  const used = new Set<string>();
+  const out: Heading[] = [];
+
+  let inFence = false;
+  let fenceMarker = '';
+
+  for (const line of lines) {
+    const fence = line.match(/^\s*(```|~~~)/);
+    if (fence) {
+      const marker = fence[1];
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = marker;
+      } else if (marker === fenceMarker) {
+        inFence = false;
+        fenceMarker = '';
+      }
+      continue;
+    }
+    if (inFence) continue;
+
+    const m = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if (m) {
+      const depth = m[1].length;
+      const text = m[2].trim();
+      out.push({ depth, text, slug: slugify(text, used) });
+    }
+  }
+
+  return out;
 }

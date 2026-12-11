@@ -353,15 +353,25 @@ const isHeader = (r: string[]) => {
   return names.includes('City') && names.includes('Out date');
 };
 
-/** The Comma view copies the cell's literal text and one row number per line. */
+/** Every column a search writes into its results, in the order it writes them. */
+const RESULT_COLUMNS = COLUMNS.slice(0, COLUMNS.indexOf('Notes') + 1);
+
+/**
+ * JupyterLab's Comma view, copied: a TAB-led header, then a row number, a TAB
+ * and the cells' literal text on every line. A TAB inside a cell looks just
+ * like the TAB between two cells, so a row is taken only at the header's full
+ * width and with the time the search checked it in the Checked column. The
+ * search writes that time on every result, so a shifted row is refused rather
+ * than stored. A plain TAB copy, with no TAB before its header, is read as
+ * before (finderTable).
+ */
 function numberedTsv(src: string): string[][] | undefined {
   const lines = src.split('\n');
-  const at = lines.findIndex((line) => line.includes('\t') && isHeader(line.split('\t')));
+  const at = lines.findIndex((line) => line.startsWith('\t') && isHeader(line.split('\t')));
   if (at < 0) return;
-  const head = lines[at].split('\t').map((cell) => cell.trim());
+  const head = lines[at].split('\t').map((cell) => cell.trim()).slice(1);
+  const checked = head.findIndex((c) => column(c) === 'Checked');
   const rows = lines.slice(at + 1, lines.findLastIndex((line) => !!line.trim()) + 1);
-  if (head[0] && !rows.some((line) => /^\d+\t/.test(line))) return;
-  if (!head[0]) head.shift();
   const body: string[][] = [];
   for (const [i, line] of rows.entries()) {
     const caption = /^(\d+) rows? [×x] (\d+) columns?$/.exec(line.trim());
@@ -374,12 +384,13 @@ function numberedTsv(src: string): string[][] | undefined {
       );
     }
     const cells = line.slice(number[0].length).split('\t').map((cell) => cell.trim());
-    // Some clipboard copies omit the final empty Notes cell.
-    if (cells.length === head.length - 1 && column(head[head.length - 1]) === 'Notes')
-      cells.push('');
     if (cells.length !== head.length)
       throw new OptionParseError(
         `Line ${at + i + 2} of that copy has ${cells.length} cells; the header has ${head.length}. Pick the .csv file the search saved, or copy it from JupyterLab’s Tab view.`,
+      );
+    if (checked >= 0 && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(cells[checked]))
+      throw new OptionParseError(
+        `Line ${at + i + 2} of that copy has “${cells[checked]}” where the search writes the time it Checked the fares, so a cell may hold a TAB. Pick the .csv file the search saved, or copy it from JupyterLab’s Tab view.`,
       );
     body.push(cells);
   }
@@ -430,6 +441,15 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
     throw new OptionParseError(
       `That table has two columns called “${twice}”${as.length > 1 ? ` (written ${as.map((c) => `“${c}”`).join(' and ')})` : ''}, so it cannot be told which is meant. Pick the .csv file the search saved.`,
     );
+  }
+  // A numbered view shows a header and rows cut to the same width as a whole
+  // table, so one is read only with every column a search writes.
+  if ((numbered || file != null) && head.includes('Out') && head.includes('Back')) {
+    const missing = RESULT_COLUMNS.filter((c) => !head!.includes(c));
+    if (missing.length)
+      throw new OptionParseError(
+        `That copy has no ${missing.map((c) => `“${c}”`).join(', ')} column${missing.length > 1 ? 's' : ''}, so its rows may be cut short. Pick the .csv file the search saved, or copy the whole table.`,
+      );
   }
   // A notebook's caption under the table ("3 rows × 24 columns") is not a
   // row of it. Anything else is, and has to line up (see parseFinderCsv).

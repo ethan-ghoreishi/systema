@@ -5,10 +5,13 @@ import {
   slugify,
   splitPlanByCity,
   replaceCityBlock,
-  citiesNamed,
   cityBlock,
+  cityOfHeading,
   plansByCity,
 } from '../../src/lib/headings';
+import { extractStopsFromPlan } from '../../src/lib/stops';
+import { scopePool } from '../../src/lib/plan-revision';
+import type { Stop } from '../../src/lib/db';
 
 describe('splitPlanByCity', () => {
   it('splits a two-city plan on level-1 headings', () => {
@@ -100,6 +103,7 @@ describe('replaceCityBlock — paste one city at a time', () => {
     expect(cityBlock(next, 'Barcelona', order)).toBe('# Barcelona\n\nkeep');
   });
 
+
   it('keeps pasted prose and refuses conflicting or multiple headings', () => {
     const plan = '# Bologna\n\nold\n\n# Barcelona\n\nkeep\n';
     expect(replaceCityBlock(plan, 'Barcelona', 'Sure!\n# Barcelona\n\nnew', order)).toBe(
@@ -108,16 +112,10 @@ describe('replaceCityBlock — paste one city at a time', () => {
     for (const wrong of ['# A day of porticoes', '# Barcelona', '# BOLOGNA / barcelona', '# Bologna\n# Bologna again']) {
       expect(() => replaceCityBlock(plan, 'Bologna', wrong, order)).toThrow(/Use one heading/);
     }
-    expect(() => replaceCityBlock(plan, 'Bologna', '# Bologna\n~~~\n# Other', order)).toThrow(/Close the open code block/);
-  });
-
-  it('replaces another city in place without moving the returning visits', () => {
-    const vsv = ['Vienna', 'Salzburg', 'Vienna'];
-    const plan = '  Preamble\r\n\r\n# Vienna\r\none  \r\n\r\n# Salzburg\r\nold\r\n\r\n# Vienna\r\ntwo  \r\n';
-    expect(replaceCityBlock(plan, 'Salzburg', 'new', vsv)).toBe(
-      '  Preamble\r\n\r\n# Vienna\r\none  \r\n\r\n# Salzburg\r\n\r\nnew\r\n\r\n# Vienna\r\ntwo  \r\n',
+    // An answer left inside an open fence would swallow Barcelona's block.
+    expect(() => replaceCityBlock(plan, 'Bologna', '# Bologna\n~~~\n# Other', order)).toThrow(
+      /Review the whole trip/,
     );
-    expect(() => replaceCityBlock(plan, 'Vienna', 'both', vsv)).toThrow(/several visits/);
   });
 
   // Family: every reader of a city's plan reads all its blocks — the Plan tab's
@@ -135,65 +133,88 @@ describe('replaceCityBlock — paste one city at a time', () => {
       { city: 'Getting home', text: '# Getting home\nTrain' },
     ]);
   });
+});
 
-  it('uses the leading whole city name for qualified and repeated blocks', () => {
-    const names = ['Venice', 'Nice', 'Tours', 'York', 'New York'];
-    const plan =
-      '# Venice — tours\n### Arsenal\n# Nice\n### Port\n# Venice day two\n### Rialto\n# New York 2\n### Park';
-    expect(plansByCity(plan, names).map((s) => s.city)).toEqual(['Venice', 'Nice', 'New York']);
-    expect(cityBlock(plan, 'Venice', names)).toBe(
-      '# Venice — tours\n### Arsenal\n\n# Venice day two\n### Rialto',
-    );
-    expect(cityBlock(plan, 'Nice', names)).toBe('# Nice\n### Port');
-    expect(cityBlock(plan, 'York', names)).toBeUndefined();
-    expect(cityBlock('# Venice — Tours\n### Arsenal', 'Venice', names)).toBeUndefined();
-    expect(cityBlock('# Yorktown\n### Museum', 'York', names)).toBeUndefined();
-    expect(cityBlock('# A morning in Venice\n## Route\n### Arsenal', 'Venice', names)).toContain('Arsenal');
-    expect(() => replaceCityBlock(plan, 'Venice', '### Basilica', names)).toThrow(/possible block/);
+// Family "Repeated-city plans remain readable and complete in every consumer".
+// Reading is the baseline's, unchanged: a `# heading` belongs to the longest
+// trip city it contains (cityOfHeading). The Plan filter, cityBlock (prompts and
+// plan needs), Stop extraction and a revision's scope all use that one rule, so
+// they can never disagree; only a city's several blocks are now read together.
+describe('one reading of city headings for every consumer', () => {
+  const stopFor = (name: string, city: string) =>
+    ({ id: name, tripId: 't', cityId: null, name, notes: '', checklist: [], visited: true, order: 0, createdAt: 1, planSource: { name, notes: '', checklist: [], city } }) as Stop;
+  const legs = (names: string[]) =>
+    names.map((name, order) => ({ id: `${name}-${order}`, tripId: 't', name, currency: 'EUR', order }));
+  const cases: { plan: string; names: string[]; city: string; places: string[]; label: string }[] = [
+    { plan: '# Vienna2027\n## Route\n### Belvedere\n# Salzburg\n## Route\n### Fortress\n# VIENNAWEEKEND\n## Prater\nWheel', names: ['Vienna', 'Salzburg', 'Vienna'], city: 'Vienna', places: ['Belvedere', 'Prater'], label: 'VIENNAWEEKEND' },
+    { plan: '# Verona\n### Arena\n# TIRANAWEEKEND\n### Pyramid', names: ['Verona', 'Tirana'], city: 'Tirana', places: ['Pyramid'], label: 'TIRANAWEEKEND' },
+    { plan: '# Day 1 in Tirana\n### Pyramid\n# Verona\n### Arena', names: ['Verona', 'Tirana'], city: 'Tirana', places: ['Pyramid'], label: 'Day 1 in Tirana' },
+    { plan: '# Venice — tours\n### Arsenal\n# Nice\n### Port\n# Venice day two\n### Rialto', names: ['Venice', 'Nice', 'Tours'], city: 'Venice', places: ['Arsenal', 'Rialto'], label: 'Venice — tours' },
+    { plan: '# Yorktown\n### Museum', names: ['York', 'New York'], city: 'York', places: ['Museum'], label: 'Yorktown' },
+  ];
+  it.each(cases)('$label is $city in the filter, prompts, plan needs, extraction and scope', ({ plan, names, city, places, label }) => {
+    expect(cityOfHeading(label, names)).toBe(city);
+    const block = cityBlock(plan, city, names)!;
+    for (const place of places) expect(block).toContain(place);
+    const chip = plansByCity(plan, names).find((s) => s.city === city)!;
+    for (const place of places) expect(chip.text).toContain(place);
+    const extracted = extractStopsFromPlan(plan, names).filter((c) => places.includes(c.name));
+    expect(extracted.map((c) => c.city)).toEqual(places.map(() => city));
+    // An unassigned Stop read from that heading before the trip had legs is still the city's.
+    expect(scopePool([stopFor(places[0], label)], legs(names), city)).toHaveLength(1);
   });
-
-  it('uses rendered city boundaries and preserves the original neighbouring Markdown', () => {
+  it('a lower heading naming a city is read inside its level-1 block', () => {
+    const plan = '# Verona\n## Route\n### Tirana – Café\nCoffee\n### Arena\nRoman';
     const names = ['Verona', 'Tirana'];
-    const other = 'Tirana\r\n======\r\n## Route\r\n### Pyramid  \r\n';
-    const base = 'Overview\r\n\r\n  # Verona\r\nold\r\n\r\n' + other;
-    const draft = 'Intro\n\nVerona\n======\n## Route\n### Arena\n~~~~\n~~~\n# example\n~~~~';
-    const saved = replaceCityBlock(base, 'Verona', draft, names);
-    expect(saved).toBe('Overview\r\n\r\nVerona\n======\nIntro\n\n## Route\n### Arena\n~~~~\n~~~\n# example\n~~~~\r\n\r\n' + other);
-    expect(extractSections(saved).map((h) => h.text)).toEqual(['Verona', 'Route', 'Arena', 'Tirana', 'Route', 'Pyramid']);
-    for (const wrong of ['   # Tirana', 'Tirana\n===', '> # Tirana', '<h1>Tirana</h1>', '# Verona\n````\n```'])
-      expect(() => replaceCityBlock(base, 'Verona', wrong, names)).toThrow();
-    expect(cityBlock('# Tirana2027\nPyramid', 'Tirana', names)).toContain('Pyramid');
-    expect(replaceCityBlock('# Tirana2027\nPyramid', 'Tirana', 'new', names)).toBe('# Tirana\n\nnew');
-    expect(() => replaceCityBlock('# Verona / Tirana2027\nPyramid', 'Verona', 'new', names)).toThrow();
-  });
-
-  it('uses city ownership at every heading level while leaving route headings inside the city', () => {
-    const names = ['Verona', 'Tirana'];
-    const answer = '# Verona\n## Route\n### Verona Arena\nNew';
-    for (const heading of ['## Tirana', 'Tirana\n------', '### A day in Tirana', '#### TiranaWeekend']) {
-      const other = `${heading}\n##### Pyramid\nKeep this  \n`;
-      const base = `Overview\n\n# Verona\nOld\n\n${other}`;
-      const saved = replaceCityBlock(base, 'Verona', answer, names);
-      expect(saved).toBe(`Overview\n\n${answer}\n\n${other}`);
-      expect(cityBlock(saved, 'Tirana', names)).toBe(other.trimEnd());
-      expect(cityBlock(saved, 'Verona', names)).toBe(answer);
-      expect(() => replaceCityBlock(base, 'Verona', other, names)).toThrow(/Use one heading/);
-    }
-    for (const heading of ['## **Tirana**', '> ### Tirana', '## Verona / tiranaWeekend'])
-      expect(() => replaceCityBlock('# Verona\nOld', 'Verona', `${heading}\n### Pyramid`, names)).toThrow();
-    const ambiguous = '## Another morning in Tirana\nA walk by the river';
-    expect(() => replaceCityBlock(`# Verona\nOld\n${ambiguous}`, 'Verona', answer, names)).toThrow(/could belong/);
-    expect(() => replaceCityBlock('# Verona\nOld', 'Verona', `${answer}\n${ambiguous}`, names)).toThrow(/could belong/);
-    expect(() => replaceCityBlock(`# Verona\nOld\n${ambiguous}`, 'Tirana', 'Pyramid', names)).toThrow(/could already belong/);
-  });
-
-  it('counts a city inside a longer one it names once', () => {
-    expect(citiesNamed('Bologna Centrale at dawn', ['Bologna', 'Bologna Centrale'])).toEqual([
-      'Bologna Centrale',
+    expect(cityBlock(plan, 'Tirana', names)).toBeUndefined();
+    expect(extractStopsFromPlan(plan, names).map((c) => [c.name, c.city])).toEqual([
+      ['Tirana – Café', 'Verona'],
+      ['Arena', 'Verona'],
     ]);
-    expect(citiesNamed('Vienna, then Vienna', ['Vienna', 'Salzburg', 'Vienna'])).toEqual([
-      'Vienna',
-    ]);
-    expect(citiesNamed('Verona — Tirana', ['Verona', 'Tirana'])).toHaveLength(2);
+  });
+});
+
+// Family "Scoped plan text agrees with the reviewed scope and saved base".
+// A one-city write may change only that city's one block, or add one. Reading
+// stays generous; this write refuses whenever it cannot show that, and the
+// draft stays with the traveller. Each row is a counterexample from a sealed
+// review of this lane (or its everyday sibling) with its required outcome.
+describe('a one-city write changes only its own block, or refuses', () => {
+  const vt = ['Verona', 'Tirana'];
+  const saved = 'Overview  \r\n\r\n# Verona\r\n## Route\r\n### Arena\r\nold  \r\n\r\n# Tirana\r\n## Route\r\n### Pyramid\r\n';
+  it.each([
+    ['keeps every other byte, CRLF and an introduction', saved, 'Verona', vt, 'Intro words.\n# Verona\n## Route\n### Castelvecchio',
+      'Overview  \r\n\r\n# Verona\nIntro words.\n## Route\n### Castelvecchio\r\n\r\n# Tirana\r\n## Route\r\n### Pyramid\r\n'],
+    ['adds a missing city after a route place that names it (P1, review 7)', '# Verona\n## Route\n### Tirana – Café\nCoffee\n### Arena\nRoman', 'Tirana', vt, '# Tirana\n## Route\n### Pyramid',
+      '# Verona\n## Route\n### Tirana – Café\nCoffee\n### Arena\nRoman\n\n# Tirana\n## Route\n### Pyramid\n'],
+    ['allows prose that mentions another city', '# Verona\nTrain from Tirana at 9.\n# Tirana\nx', 'Verona', vt, 'Bus to Tirana instead',
+      '# Verona\n\nBus to Tirana instead\n# Tirana\nx'],
+    ['inserts between two visits of a returning city', '# Vienna\none\n\n# Vienna\ntwo\n', 'Salzburg', ['Vienna', 'Salzburg', 'Vienna'], 'new',
+      '# Vienna\none\n\n# Salzburg\n\nnew\n\n# Vienna\ntwo\n'],
+    ['replaces a legacy qualified block', '# Tirana2027\nPyramid', 'Tirana', vt, 'new', '# Tirana\n\nnew'],
+  ])('%s', (_, plan, city, names, answer, expected) => {
+    expect(replaceCityBlock(plan, city, answer, names)).toBe(expected);
+  });
+  it.each([
+    ['a level-two neighbour inside the block (review 6)', '# Verona\n### Arena\n## Tirana\n### Pyramid', 'Verona', vt, '# Verona\n### Arena', /could belong to another city/],
+    ['a level-two answer for another city (review 6)', saved, 'Verona', vt, '## Tirana\n## Route\n### Pyramid', /could belong to another city/],
+    ['an underlined neighbour heading (review 5)', '# Verona\nold\n\nTirana\n======\n### Pyramid', 'Verona', vt, '# Verona\nnew', /may not read as it shows/],
+    ['an indented answer heading (review 5)', saved, 'Verona', vt, '   # Tirana\n### Market', /Review the whole trip/],
+    ['a neighbour inside mismatched fences (review 5)', '# Verona\n````\n```\n# Tirana\n````\n### Pyramid', 'Verona', vt, '# Verona\nnew', /may not read as it shows/],
+    ['two cities in one answer heading (review 4)', saved, 'Verona', vt, '# VERONA / tirana\n## Route\n### Arena', /could belong to another city/],
+    ['two cities in the saved heading', '# Verona / Tirana2027\nPyramid', 'Verona', vt, 'new', /could belong to another city/],
+    ['an answer heading naming another city (review 1)', saved, 'Verona', vt, '# Notes about Tirana\nBus', /Use one heading/],
+    ['an unknown level-1 answer heading (review 1)', saved, 'Verona', vt, '# Day 1\n### Arena', /Use one heading/],
+    ['a repeated answer heading (review 1)', saved, 'Verona', vt, '# Verona\n### Arena\n# Verona again\n### Bridge', /Use one heading/],
+    ['two saved blocks for the city', '# Verona\na\n# Tirana\nb\n# Verona — evening\nc', 'Verona', vt, 'new', /more than one block/],
+    ['a city with several visits', '# Vienna\none\n', 'Vienna', ['Vienna', 'Salzburg', 'Vienna'], 'new', /several visits/],
+    ['a city no longer on the trip', saved, 'Bari', vt, 'new', /no longer on the trip/],
+    ['an HTML heading for another city', '# Verona\n<h2>Tirana</h2>\nPyramid', 'Verona', vt, 'new', /could belong to another city/],
+    ['a heading inside a list item', saved, 'Verona', vt, '- # Tirana\n### Market', /Review the whole trip/],
+    ['a quoted heading', saved, 'Verona', vt, '> ## Tirana\n### Market', /could belong to another city/],
+    ['an underlined paragraph naming another city', '# Verona\nTirana and\nmore\n---\nx', 'Verona', vt, 'new', /could belong to another city/],
+    ['an answer whose open fence would swallow the next block', saved, 'Verona', vt, '# Verona\n```\ncode', /another block starts or ends/],
+  ])('refuses %s', (_, plan, city, names, answer, why) => {
+    expect(() => replaceCityBlock(plan, city, answer, names)).toThrow(why);
   });
 });

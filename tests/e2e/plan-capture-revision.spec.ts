@@ -668,7 +668,7 @@ test("an explicitly scoped revision preserves every other city's plan and Stops"
     // Three cities. Barcelona and Porto are as the traveller left them.
     const plan3 =
       'Overview.  \n\n\n# Bologna\n## Route\n### Archiginnasio\nAnatomy theatre\n### Neptune\nFountain\n' +
-      '\nBarcelona\n=========\n## Route\n### Sagrada\nBasilica\n- [ ] Find the side door\n### Park\nGaudí\n### Born\nQuarter\n### Picasso\nMuseum\n### Montjuïc\nHill\n' +
+      '\n# Barcelona\n## Route\n### Sagrada\nBasilica\n- [ ] Find the side door\n### Park\nGaudí\n### Born\nQuarter\n### Picasso\nMuseum\n### Montjuïc\nHill\n' +
       '# Porto\n## Route\n### Ribeira\nRiver\n### Livraria\nBooks';
     const trip = await seed(plan3, ['Bologna', 'Barcelona', 'Porto']);
     const [, bc, po] = (await legsOf(trip)).map((c: any) => c.id);
@@ -710,6 +710,17 @@ test("an explicitly scoped revision preserves every other city's plan and Stops"
     const first = await review(trip, '# Bologna\n## Route\n### Neptune\nFountain, revised\n### Santo Stefano\nSeven churches', 'Bologna');
     await first.apply();
     const one = await state(trip);
+    // A neighbour the renderer shows as a heading, though plans are not read by it,
+    // cannot be told apart from Bologna's text: the one-city Apply refuses and writes nothing.
+    const underlined = await seed(
+      '# Bologna\n## Route\n### Neptune\nFountain\n\nBarcelona\n=========\n## Route\n### Sagrada',
+      ['Bologna', 'Barcelona'],
+    );
+    const underlinedBefore = await state(underlined);
+    const underlinedRefused = await refusal(
+      (await review(underlined, '# Bologna\n## Route\n### Neptune\nRevised', 'Bologna')).apply,
+    );
+    const underlinedAfter = await state(underlined);
     // Vienna, Salzburg, Vienna: a block per visit, as the whole-trip prompt's
     // itinerary order writes a city the trip returns to — Vienna's plan is
     // both. Vienna places on both legs, and one with no leg, as a new place on
@@ -748,19 +759,22 @@ test("an explicitly scoped revision preserves every other city's plan and Stops"
       salzburg, priorVienna: r.stops, vsvPlan, v1, v2, viennaHofburg,
       offered: r.offered.map((s: any) => s.id), forced, stopRejected, legRejected, planRejected,
       final: await state(vsv),
+      underlinedBefore, underlinedRefused, underlinedAfter,
     };
   });
   const withoutOrder = (rows: any[]) => rows.map(({ order: _order, ...stop }) => stop);
   const untouched = (rows: any[]) => rows.filter((s) => [out.bc, out.po].includes(s.cityId));
   expect(withoutOrder(untouched(out.one.stops))).toEqual(withoutOrder(untouched(out.prior)));
   expect(out.one.text.split('# Bologna')[0]).toBe(out.original.split('# Bologna')[0]);
-  expect(out.one.text.slice(out.one.text.indexOf('Barcelona\n========='))).toBe(
-    out.original.slice(out.original.indexOf('Barcelona\n=========')),
+  expect(out.one.text.slice(out.one.text.indexOf('# Barcelona'))).toBe(
+    out.original.slice(out.original.indexOf('# Barcelona')),
   );
   expect(out.one.stops.find((s: any) => s.id === out.neptune)).toMatchObject({
     notes: 'My own note', visited: true, visitedAt: 1500,
   });
   expect(out.moment).toBe(out.park);
+  expect(out.underlinedRefused).toMatch(/may not read as it shows. Review the whole trip/);
+  expect(out.underlinedAfter).toEqual(out.underlinedBefore);
   const vienna = (rows: any[]) => rows.filter((s) =>
     [out.v1, out.v2].includes(s.cityId) || s.id === out.viennaHofburg);
   expect(withoutOrder(vienna(out.salzburg.stops))).toEqual(withoutOrder(vienna(out.priorVienna)));
@@ -843,8 +857,8 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
   page,
 }) => {
   await page.goto('/');
-  const viaPlan = await seedVeronaTirana(page, 2);
-  const viaPrompt = await seedVeronaTirana(page, 2);
+  const viaPlan = await seedVeronaTirana(page);
+  const viaPrompt = await seedVeronaTirana(page);
   const before = await tripState(page, viaPlan.trip);
   const paste =
     'Here is the revised Verona plan.\n# Verona\n## Route\n### Castelvecchio\nBridge at dusk\n### Arena\nRoman arena\n### San Zeno\nBasilica';
@@ -874,7 +888,7 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
       },
       [plan, city] as const,
     );
-  const tiranaText = before.planText.slice(before.planText.indexOf('## Tirana'));
+  const tiranaText = before.planText.slice(before.planText.indexOf('# Tirana'));
   expect(after.planText.endsWith(tiranaText)).toBe(true);
   expect(await block(after.planText, 'Tirana')).toBe(tiranaText);
   const tirana = (s: { city: string | null }) => s.city === 'Tirana';
@@ -885,7 +899,7 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
     "Bunk'Art",
   ]);
   const headings = after.planText.split('\n').filter((l) => /^#\s/.test(l));
-  expect(headings).toEqual(['# Verona']);
+  expect(headings).toEqual(['# Verona', '# Tirana']);
   expect(after.planText).toContain('Here is the revised Verona plan.');
   expect(after.stops.filter((s) => s.city === 'Verona').map((s) => [s.name, s.offPlan])).toEqual([
     ['Castelvecchio', false],
@@ -912,6 +926,22 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
   expect(prompted.planText).toBe(after.planText);
   expect(prompted.stops).toEqual(after.stops);
 
+  // Saved Tirana text under a lower heading inside Verona's block cannot be told
+  // apart from Verona's: a one-city Apply would delete it, so the review refuses,
+  // keeps the draft, and the whole-trip choice stays open.
+  const nested = await seedVeronaTirana(page, 2);
+  await page.goto(`/#/trip/${nested.trip}/plan`);
+  await page.getByRole('button', { name: 'Paste revised plan' }).click();
+  await sheet.getByLabel('Plan text', { exact: true }).fill(paste);
+  await selection.selectOption({ label: "Verona's plan" });
+  await expect(sheet.getByRole('alert')).toContainText('could belong to another city. Review the whole trip');
+  await expect(review).toBeDisabled();
+  await expect(sheet.getByLabel('Plan text', { exact: true })).toHaveValue(paste);
+  await selection.selectOption({ label: "The whole trip's plan" });
+  await expect(review).toBeEnabled();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  expect((await tripState(page, nested.trip)).planText).toBe(nested.planText);
+
   const revised = await seedVeronaTirana(page);
   await page.goto(`/#/trip/${revised.trip}/plan`);
   await page.getByRole('button', { name: 'Paste revised plan' }).click();
@@ -926,7 +956,7 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
     '# Verona\n## Route\n### Arena\n# Verona again\n## Castelvecchio',
   ]) {
     await text.fill(answer);
-    await expect(sheet.getByRole('alert')).toContainText('Use one heading for Verona');
+    await expect(sheet.getByRole('alert')).toContainText(/review the whole trip/i);
     await expect(review).toBeDisabled();
     await expect(text).toHaveValue(answer);
   }

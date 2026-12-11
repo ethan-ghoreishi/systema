@@ -906,10 +906,10 @@ it('reads equivalent Finder file and clipboard rows without shifting columns', (
     /two columns called “Out £pp”/,
   );
   refuse(tsv([head, cells[0], [...cells[1], 'extra']]), /not all as wide/);
-  refuse(tsv([head, numbered[0], cells[1]]), /no row number/);
+  refuse(tsv([head, numbered[0], cells[1]]), /not all as wide/);
   refuse(tsv([head, [...cells[0], 'x', 'y']]), /not line up|not all as wide/);
-  // A numbered clipboard row with its optional final blank cell removed.
-  expect(fields(tsv([head, numbered[0].slice(0, 24)]))).toEqual(expected.slice(0, 1));
+  // A row number, with the tail of the row cut off: as wide as the header, but shifted.
+  refuse(tsv([head, numbered[0].slice(0, 24)]), /does not line up/);
   refuse(`${head.join(',')}\n"${cells[0][0]},${cells[0].slice(1).join(',')}`, /never closed/);
   // The other tables a search saves, pasted the same way.
   refuse(
@@ -994,8 +994,30 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   refuse(`${singleLineCommaView}\n4\t3 rows × 7 columns`, /Line 4.*cells/);
   const incomplete = commaView.split('\n')[1].split('\t');
   const commaHeader = commaView.split('\n')[0];
-  expect(fields([commaHeader, incomplete.slice(0, -1).join('\t')].join('\n'))).toEqual(saved.slice(0, 1));
+  // Review 7: the Comma view cannot show which TAB was a cell's. A row is taken
+  // only at the header's full width, with the time the search checked it in
+  // the Checked column, so a TAB inside a cell plus an omitted empty Notes
+  // cannot shift Checked into Notes.
+  const withoutNotes = incomplete.slice(0, -1);
+  refuse([commaHeader, withoutNotes.join('\t')].join('\n'), /Line 2.*cells/);
   refuse([commaHeader, incomplete.slice(0, -2).join('\t')].join('\n'), /Line 2.*cells/);
+  const checkedAt = cells(header).indexOf('Checked') + 1;
+  const backLinkAt = cells(header).indexOf('Back link') + 1;
+  const shifted = (at: number, from: string, to: string) =>
+    [commaHeader, withoutNotes.map((c, i) => (i === at ? c.replace(from, to) : c)).join('\t')].join('\n');
+  refuse(shifted(checkedAt, '2026-11-18 00:46', '2026-11-18\t00:46'), /Line 2.*“2026-11-18”.*Checked/);
+  refuse(shifted(checkedAt, '2026-11-18 00:46', '\t2026-11-18 00:46'), /Line 2.*“”.*Checked/);
+  refuse(shifted(backLinkAt, '%20FAO%20to', '%20FAO\t%20to'), /Line 2.*Checked/);
+  // Review 7: a header and its rows clipped to the same width, in either
+  // numbered view, are refused before preview for want of the columns cut.
+  const throughBack = cells(header).indexOf('Back') + 1;
+  const clipTsv = (line: string) => line.split('\t').slice(0, throughBack + 1).join('\t');
+  const clipCsv = (line: string) => cells(line).slice(0, throughBack).join(',');
+  for (const clipped of [
+    [clipTsv(commaHeader), clipTsv(commaView.split('\n')[1])].join('\n'),
+    `\t${clipCsv(header)}\n1\t${clipCsv(first)}\n`,
+  ])
+    refuse(clipped, /no “Back flights”, “Back £pp”, “Out link”, “Back link”, “Checked”, “Notes” columns/);
   const outbound = cells(header).findIndex((c) => c === 'Out');
   for (const width of [outbound + 1, outbound + 2])
     refuse(`${singleLineCommaView}\n${incomplete.slice(0, width).join('\t')}`, /Line 4.*cells/);

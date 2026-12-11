@@ -83,7 +83,11 @@ subscription.**
   cannot tell an unnumbered continuation from a damaged row, so the preview
   names the line and asks for the CSV or Tab view. A stray tab in a comma cell
   or malformed quoting in a numbered Tab-view row is refused before import.
-  Both views refuse truncated numbered rows. Complete rows from an
+  Both numbered views need the complete results header (City through Notes),
+  so a header and rows clipped to the same width are refused. A Comma-view
+  row must fill every column of the header, an empty Notes cell included, and
+  carry the search's Checked time in that column; otherwise a tab inside a
+  cell could shift a field, so the row is refused. Complete rows from an
   unfinished search still count towards the preview's skipped rows.
 
   On Home, **Earlier Finder imports** opens destinations whose names once
@@ -92,11 +96,14 @@ subscription.**
   open that entry. New results go to a clean destination for the city and
   country. Paste the results again to refresh its options with their existing
   IDs and notes. Each earlier entry has its own link and import number, even
-  when two source rows had the same number. A completed trip linked to an
-  earlier entry counts as a visit for another entry with the same city and
-  known country. A known-country import keeps a countryless destination
-  separate, so it cannot give a country to earlier linked trips. Choosing an
-  option still belongs to its original entry.
+  when two source rows had the same number. A result goes to the destination
+  with the same city and the same country; a blank country counts as a country
+  of its own. A countryless result never joins a known country, and the order
+  of rows never changes where they go. A completed trip counts as a visit only
+  for the entry it was chosen from (or, for a countryless entry, a trip chosen
+  from no entry). An older device can still add a country to a countryless
+  entry, so a country is never evidence for another entry. Choosing an option
+  still belongs to its original entry.
   A table that can't be
   lined up is refused — as is one with two headings for one column (`Out date`
   and `Out Date`) or a time no clock shows. A blank return day stays unknown. The search's price map and its older calendar exports
@@ -309,17 +316,22 @@ subscription.**
      new order, match renamed places, and apply the plan and Stops together.
      On a multi-city trip, choose a city or **The whole trip's plan** before
      reviewing a paste. The Research prompt's **Paste Verona plan** already
-     selects Verona. A one-city revision replaces just that block, preserving
-     the rest of the saved Markdown and route. A headerless answer gets a city
-     heading. If the answer names another city, has several blocks, or the
-     trip returns to the selected city, keep the draft and correct it or choose
-     whole-trip review. All visits remain visible in the Plan filter and city
-     prompt, including older headings such as **A morning in Verona** or
-     **Verona2027** or **VeronaWeekend**. City boundaries follow rendered Markdown
-     headings at any level, including underlined titles. If a heading could
-     belong to another city or the boundary is uncertain, use whole-trip
-     review. A recovered Stop can keep its visit and Moment link even when
-     its original city heading was recorded before the trip had legs.
+     selects Verona. A one-city revision replaces just that city's `# Verona`
+     block, or adds one if it has none, and leaves every other byte of the saved
+     Markdown and every other city's Stops as they were. A headerless answer
+     gets a city heading. The review refuses, keeps the draft and offers
+     whole-trip review when the answer names another city or has several
+     blocks, when the trip returns to the selected city or its plan has two
+     blocks, when any heading in the replaced block or the answer (at any
+     level, underlined, quoted or in HTML) names another city, or when the
+     rendered page would show a level-1 heading the plan is not read by.
+     Reading is unchanged: a city's plan is every `# heading` that contains
+     its name, so older headings such as **A morning in Verona**,
+     **Verona2027** or **VERONAWEEKEND** stay in the Plan filter, city prompt,
+     plan check and Stop extraction, and a returning city's blocks are read
+     together. A lower heading that names a city stays part of its `#` block.
+     A recovered Stop can keep its visit and Moment link even when its
+     original city heading was recorded before the trip had legs.
      **Edit plan** saves formatting verbatim when the extracted places are
      the same. For changes to the route, use **Review Stops for whole trip**.
      **Review Stops from plan** on the Stops tab uses the saved text. Apply

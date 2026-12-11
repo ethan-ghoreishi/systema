@@ -115,24 +115,22 @@ export const finderCity = (city: string) => city.replace(NUMBERED, '').trim() ||
 
 const destinationName = (value?: string) => value?.trim().toLowerCase() ?? '';
 
-function destinationFor(
-  opps: Opportunity[],
-  row: ParsedRow,
-  context: ParsedRow[],
-): Opportunity | undefined {
+/**
+ * The clean destination a row files under: the same city in the same country,
+ * a blank country being a country of its own. Nothing is inferred from other
+ * rows or records, so row order never changes where a row goes and no
+ * destination gains or lends a country. Numbered earlier imports are left as
+ * they are (Home > Earlier Finder imports).
+ */
+function destinationFor(opps: Opportunity[], row: ParsedRow): Opportunity | undefined {
   const city = destinationName(row.city);
-  const candidates = opps.filter((o) => !NUMBERED.test(o.city) && destinationName(o.city) === city);
   const country = destinationName(row.country);
-  const exact = candidates.find((o) => destinationName(o.country) === country);
-  // Filling a blank country would reinterpret every trip linked to that destination.
-  if (exact || country) return exact;
-  const countries = new Set(
-    [...candidates, ...context.filter((r) => destinationName(r.city) === city)]
-      .map((r) => destinationName(r.country))
-      .filter(Boolean),
+  return opps.find(
+    (o) =>
+      !NUMBERED.test(o.city) &&
+      destinationName(o.city) === city &&
+      destinationName(o.country) === country,
   );
-  if (countries.size !== 1) return undefined;
-  return candidates[0];
 }
 
 /** A newer quote refreshes the same services, leaving alternatives side by side. */
@@ -154,12 +152,8 @@ function sameConfiguration(a: TripOption, b: TripOption): boolean {
 }
 
 /** The option already here that a search's row is a newer look at, if there is one. */
-export function listedOption(
-  opps: Opportunity[],
-  row: ParsedRow,
-  context = [row],
-): TripOption | undefined {
-  return destinationFor(opps, row, context)?.options.find((o) => sameConfiguration(o, row.option));
+export function listedOption(opps: Opportunity[], row: ParsedRow): TripOption | undefined {
+  return destinationFor(opps, row)?.options.find((o) => sameConfiguration(o, row.option));
 }
 
 export interface AddResult {
@@ -185,7 +179,7 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
   await db.transaction('rw', db.opportunities, async () => {
     const existing = await db.opportunities.toArray();
     for (const group of byCity.values()) {
-      let opp = destinationFor(existing, group[0], rows);
+      let opp = destinationFor(existing, group[0]);
       if (!opp) {
         opp = {
           id: newId(),

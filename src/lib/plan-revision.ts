@@ -3,7 +3,7 @@ import { cityIds, extractStopsFromPlan, planItem, stopChoices, type StopCandidat
 import { same } from './sync';
 import { newId } from './ids';
 import { updateTrip } from './trips';
-import { headingCity, replaceCityBlock } from './headings';
+import { cityOfHeading, replaceCityBlock } from './headings';
 import { researchCities } from './prompt';
 
 const key = (name: string) => name.trim().toLocaleLowerCase();
@@ -32,7 +32,7 @@ function stopScope(s: Stop, cities: City[], cityKey: string): 'in' | 'free' | 'o
   }
   const city = s.planSource?.city;
   if (!city) return 'free';
-  return key(headingCity(city, cityNames(cities)) ?? '') === cityKey ? 'in' : 'out';
+  return key(cityOfHeading(city, cityNames(cities)) ?? '') === cityKey ? 'in' : 'out';
 }
 
 /** The places a revision may match: all of them, or those of its cities and the free ones. */
