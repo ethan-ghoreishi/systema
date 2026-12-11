@@ -385,9 +385,9 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   const file = fromTabView(lines, headerLine);
   // The header chooses the format once. Quoted notes can contain a whole table.
   const delimiter = file == null && lines[headerLine]?.includes('\t') ? '\t' : ',';
-  const { rows, tabs } = tableRows(file ?? pasted, delimiter, file != null);
-  if (tabs) throw new OptionParseError(TAB_IN_CELL);
-  const [written, ...records] = rows;
+  // Every refusal the header decides comes before a row is read: a cell's
+  // literal quote must never stand in for it.
+  const [written] = tableRows((file ?? pasted).split('\n')[headerLine] ?? '', delimiter).rows;
   const line = file == null ? '' : `Line ${headerLine + 1}: `;
   if (!written || !isHeader(written))
     throw new OptionParseError(
@@ -416,6 +416,21 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
         `${line}That copy has no ${missing.map((c) => `“${c}”`).join(', ')} column${missing.length > 1 ? 's' : ''}, so its rows may be cut short. Pick the .csv file the search saved, or copy the whole table.`,
       );
   }
+  if (!head.includes('Out'))
+    throw new OptionParseError(
+      isFinderPriceMap(head)
+        ? 'That is the search’s price map — the fares it found while looking, not the trips it worked out. Pick the file of the same name without "_price_map", which has the flights and times in it.'
+        : 'That table has no flights in it, so there is nothing to compare. Pick the search’s own results .csv (its header runs "…Out,Out flights,Out £pp,Back…").',
+    );
+  if (!head.includes('Back'))
+    throw new OptionParseError(
+      isOlderFinder(head)
+        ? 'That is an older search format, from before the results table settled. Run the search again to get a table this can read.'
+        : 'That table has no “Back” column, so there is no way home in it. Pick the search’s own results .csv.',
+    );
+  const { rows, tabs } = tableRows(file ?? pasted, delimiter, file != null);
+  if (tabs) throw new OptionParseError(TAB_IN_CELL);
+  const records = rows.slice(1);
   // A notebook's caption under the table ("3 rows × 24 columns") is not a
   // row of it. Anything else is, and has to line up (see parseFinderCsv).
   let body = file == null
@@ -513,19 +528,7 @@ export interface ParsedSearch {
  */
 export function parseFinderCsv(text: string): ParsedSearch {
   const { head, body } = finderTable(text);
-  if (!head.includes('Out'))
-    throw new OptionParseError(
-      isFinderPriceMap(head)
-        ? 'That is the search’s price map — the fares it found while looking, not the trips it worked out. Pick the file of the same name without "_price_map", which has the flights and times in it.'
-        : 'That table has no flights in it, so there is nothing to compare. Pick the search’s own results .csv (its header runs "…Out,Out flights,Out £pp,Back…").',
-    );
-  if (!head.includes('Back'))
-    throw new OptionParseError(
-      isOlderFinder(head)
-        ? 'That is an older search format, from before the results table settled. Run the search again to get a table this can read.'
-        : 'That table has no “Back” column, so there is no way home in it. Pick the search’s own results .csv.',
-    );
-  const at = (r: string[], name: string) => {
+  const at =(r: string[], name: string) => {
     const i = head.indexOf(name);
     return i < 0 ? undefined : blankCell(r[i]);
   };

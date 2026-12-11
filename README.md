@@ -84,9 +84,11 @@ subscription.**
   and the copy needs the complete results header (City through Notes), so a
   header and rows clipped to the same width are refused with the header's line
   number. Start a paste with the table header. The preview uses that header
-  to choose the format. A copied table inside a note never becomes a new
+  to choose the format, and every refusal the header decides comes before any
+  row is read. A copied table inside a note never becomes a new
   import, and a stray tab in CSV fails before preview. The **Comma** view
-  is refused whole, including when its column names are quoted. Its cells
+  is refused whole, including when its column names are quoted or a note
+  opens with a quotation mark. Its cells
   cannot show whether a TAB belongs to a cell. A pandas `to_clipboard` copy has
   the same shape. Plain TAB copies without the extra blank header cell can
   still carry quoted multiline notes. Complete rows from an unfinished search
@@ -334,7 +336,10 @@ subscription.**
      filter. A link written in the overview or another city that jumps into
      the block being replaced or added also requires whole-trip review. Links that
      still reach the same place in the retained plan can stay, and the
-     automatic contents list keeps working.
+     automatic contents list keeps working. A jump written in the plan or
+     journal scrolls to that heading in the view you are reading and never
+     leaves the Plan tab; the contents list scrolls to the plan's own
+     heading even when it shares a name with one of the app's.
      Applying a paste leaves an Edit plan
      draft in place, to reopen against the plan it was written on.
      Reading is unchanged: a city's plan is every `# heading` that contains
@@ -342,11 +347,14 @@ subscription.**
      **Verona2027** or **VERONAWEEKEND** stay in the Plan filter, city prompt,
      plan check and Stop extraction, and a returning city's blocks are read
      together. A lower heading that names a city stays part of its `#` block.
-     Stop extraction reads places one level under their day headings, inside
-     **Route** or in a day section alongside it. It keeps their written order
+     Stop extraction reads each heading directly inside **Route** or a day
+     heading as a place, at whatever level, whether the day sits inside
+     Route or alongside it. Such a place keeps everything nested under it,
+     such as a **Visit details** heading with its anchor, booking, location
+     and tasks. It keeps their written order
      and leaves headings in sections such as **Cultural insight moments**
-     out of the route. When a block has no Route places, the flat fallback
-     prefers `###` over `##`.
+     out of the route. When a block has neither, the flat fallback
+     prefers `###` over `##` and reads each place's own text, as before.
      A recovered Stop can keep its visit and Moment link even when its
      original city heading was recorded before the trip had legs.
      **Edit plan** saves formatting verbatim when the extracted places are

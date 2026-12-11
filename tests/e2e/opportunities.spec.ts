@@ -336,19 +336,27 @@ test('a Finder preview preserves literal quotes and refuses an unmarked clipboar
   const table = sheet.getByLabel('Finder table');
   const read = sheet.getByRole('button', { name: 'Read the table' });
   const quotedHeader = commaView.replace('\tCity\t', '\t"City"\t').replace('\tOut date\t', '\t"Out date"\t');
-  for (const unsupported of [commaView, quotedHeader]) {
+  // Review 11: a note opening with a literal quote is never read before the header refuses the copy.
+  const literalQuote = commaView.replace(/"Check"$/, '"Gate');
+  for (const unsupported of [commaView, quotedHeader, literalQuote]) {
     await table.fill(unsupported);
     await read.click();
     await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
     await expect(sheet.locator('.finder-row')).toHaveCount(0);
   }
-  await sheet.locator('input[type=file]').setInputFiles({
-    name: 'finder-copy.csv', mimeType: 'text/csv', buffer: Buffer.from(quotedHeader),
-  });
-  await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
-  await expect(sheet.locator('.finder-row')).toHaveCount(0);
   const embedded = `${header}\n${row}"Outer note\n${header.replaceAll(',', '\t')}\n` +
     row.replaceAll(',', '\t').replace('Testhaven', 'Wronghaven') + 'Inner note"';
+  for (const unsupported of [quotedHeader, literalQuote]) {
+    // A different refusal first, so the file's own message is the one seen.
+    await table.fill(embedded);
+    await read.click();
+    await expect(sheet.getByRole('alert')).toContainText(/tab inside a cell/);
+    await sheet.locator('input[type=file]').setInputFiles({
+      name: 'finder-copy.csv', mimeType: 'text/csv', buffer: Buffer.from(unsupported),
+    });
+    await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
+    await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  }
   await table.fill(embedded);
   await read.click();
   await expect(sheet.getByRole('alert')).toContainText(/tab inside a cell/);

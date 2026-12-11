@@ -10,8 +10,8 @@ import {
   plansByCity,
 } from '../../src/lib/headings';
 import { extractStopsFromPlan, guideBackfill, newStopCandidates } from '../../src/lib/stops';
-import { scopePool } from '../../src/lib/plan-revision';
-import type { Stop } from '../../src/lib/db';
+import { samePlanPlaces, scopePool } from '../../src/lib/plan-revision';
+import type { City, Stop } from '../../src/lib/db';
 
 const replaceCityBlock = (...args: Parameters<typeof composeCityBlock>) => composeCityBlock(...args).text;
 
@@ -234,6 +234,45 @@ it("reads a returning city's day-nested places in every consumer", () => {
         .toEqual([{ id: 'prater', patch: { guide: { anchor: 'Wheel' } } }]);
     }
   }
+
+  // Review 11: a place directly inside a day, at whatever level, reads whole,
+  // nested details included, exactly as it does under a Route.
+  const visit = (depth: number) => `${'#'.repeat(depth)} Visit details\nAnchor: Big wheel\n` +
+    'Book ahead: Wheel tickets\nLocation: 48.2166, 16.3958\n- [ ] Ride at dusk';
+  const place = (depth: number) => `${'#'.repeat(depth)} Prater\n${visit(depth + 1)}`;
+  const whole = {
+    name: 'Prater', checklist: [{ text: 'Ride at dusk', done: false }], lat: 48.2166, lng: 16.3958,
+    guide: { anchor: 'Big wheel' }, bookAhead: 'Wheel tickets', city: 'Vienna',
+  };
+  const praterOf = (text: string) => extractStopsFromPlan(text, names).find((c) => c.name === 'Prater');
+  const cities = names.map((name) => ({ name }) as City);
+  const known = { id: 'prater', name: 'Prater', cityId: null } as Stop;
+  for (const layout of [
+    `${route}\n${place(3)}`, // the control: under Route
+    `${route}\n## Day 2\n${place(3)}`,
+    `## Day 2\n${place(3)}\n${route}`,
+    `${route}\n## Day 2\n${place(4)}`,
+    `## Day 2\n${place(4)}\n${route}`,
+    `## Day 1\n### Coffee House\n## Day 2\n${place(3)}`,
+    `## Day 1\n### Coffee House\n## Day 2\n${place(4)}`,
+    `${route}\n### Day 2\n${place(4)}`,
+    `${route}\n### Day 2\n${place(5)}`,
+  ]) {
+    const returned = prefix + layout;
+    expect(praterOf(returned)).toMatchObject(whole);
+    expect(praterOf(returned)?.notes).toMatch(/^#+ Visit details$/);
+    expect(read(returned).slice(2).map(([name]) => name).sort()).toEqual(['Coffee House', 'Prater']);
+    for (const [from, to] of [['Wheel tickets', 'Tower tickets'], [' Prater', ' Prater Park'], ['dusk', 'dawn'], ['16.3958', '16.3959']])
+      expect(samePlanPlaces(returned, returned.replace(from, to), cities)).toBe(false);
+    expect(newStopCandidates(returned, [known], names).map((c) => c.name)).toEqual(['Belvedere', 'Fortress', 'Coffee House']);
+    expect(guideBackfill(returned, [known], names)).toEqual([{
+      id: 'prater', patch: { lat: 48.2166, lng: 16.3958, guide: { anchor: 'Big wheel' }, bookAhead: 'Wheel tickets' },
+    }]);
+  }
+  // With neither a Route nor a day, plain headings read as before: each its own text.
+  expect(praterOf(`${prefix}### Coffee House\n${place(3)}`)).toEqual({
+    name: 'Prater', notes: '', checklist: [], city: 'Vienna',
+  });
 });
 
 describe('a one-city write changes only its own block, or refuses', () => {

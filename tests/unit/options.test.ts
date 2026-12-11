@@ -1084,6 +1084,35 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   refuse(`${header}\n${second.replace('"lands MXP', '"\tlands MXP')}`);
   refuse(`${header}\n31\t${first}`);
   refuse(`\t${header}\n1\t${first}\n${second}\n`, /Line 3 of that copy has no row number/);
+
+  // Review 11: the header decides the Comma view before any cell is read. A
+  // note that opens with a literal quote is still "Gate in every supported copy.
+  const gate = '"Gate';
+  const gateLine = `${first}${csvLine([gate])}`;
+  const gateFile = `${header}\n${gateLine}\n`;
+  expect(fields(gateFile)).toEqual([{ ...saved[0], notes: gate }]);
+  expect(fields(`\t${header}\n1\t${gateLine}\n`)).toEqual(fields(gateFile));
+  const tsvCell = (c: string) => (/["\t\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
+  const plainTab = [cells(header), cells(gateLine)].map((r) => r.map(tsvCell).join('\t')).join('\n');
+  expect(fields(plainTab)).toEqual(fields(gateFile));
+  const gateRow = ['1', ...cells(gateLine)].join('\t');
+  for (const index of ['', '""'])
+    for (const head of [cells(header), cells(header).map((c) => `"${c}"`)])
+      expect(() => fields(`${index}\t${head.join('\t')}\n${gateRow}`)).toThrow(commaViewRefused);
+  // Every other refusal the header decides also comes before an unreadable row.
+  const unclosed = `${first}"unclosed`;
+  const priceMap = 'City,Country,Out date,Back date,Fits,Price\n';
+  for (const [head, why] of [
+    [priceMap, /price map/],
+    ['City,Country,Out date,Back date,Out,In\n', /older search format/],
+    ['City,Country,Out date,Back date,Trip\n', /no flights in it/],
+    ['City,Country,Out date,Back date,Out,Trip\n', /no “Back” column/],
+    ['Town,Country\n', /does not look like a Cheap-Trip Finder table/],
+    [header.replace(',Notes', ',…') + '\n', /left columns out/],
+    [`${header},notes\n`, /two columns called “Notes”/],
+    [`\t${clipCsv(header)}\n`, /Line 1.*no “Back flights”/],
+  ] as const)
+    refuse(head.startsWith('\t') ? `${head}1\t${unclosed}` : `${head}${unclosed}`, why);
 });
 
 // ---- A fare is a quote; an estimate is arithmetic on top of one ----

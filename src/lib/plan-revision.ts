@@ -85,14 +85,15 @@ function fragmentTargets(blocks: HTMLTemplateElement[], revised?: HTMLTemplateEl
   return targets;
 }
 
-function fragmentId(href: string, page: string): string | undefined {
+/** The element an in-page link on `page` jumps to: '' for a bare #, undefined for any other link. */
+export function fragmentId(href: string, page: string): string | undefined {
   let url: URL;
   try {
     url = new URL(href, document.baseURI);
   } catch {
     return;
   }
-  if (!url.hash || url.href.split('#')[0] !== page) return;
+  if (!url.href.includes('#') || url.href.split('#')[0] !== page) return;
   const id = url.hash.slice(1);
   try {
     return decodeURIComponent(id);

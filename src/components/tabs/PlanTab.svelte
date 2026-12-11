@@ -12,7 +12,7 @@
   import NextDeparture from '../NextDeparture.svelte';
   import BeforeYouGo from '../BeforeYouGo.svelte';
   import PlanRevision from '../PlanRevision.svelte';
-  import { samePlanPlaces } from '../../lib/plan-revision';
+  import { fragmentId, samePlanPlaces } from '../../lib/plan-revision';
   import TripDocuments from '../TripDocuments.svelte';
   import { tripNeeds } from '../../lib/needs';
   import { bookedRide, tripUnderway, watchClock } from '../../lib/prep';
@@ -188,16 +188,37 @@
     remember(docsKey, o);
   }
 
-  function scrollTo(slug: string) {
-    document.getElementById(slug)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // The plan's or journal's own heading, never an app element that shares its id.
+  let planView = $state<HTMLElement>();
+  function scrollTo(id: string) {
+    [...(planView?.querySelectorAll('article.prose [id]') ?? [])]
+      .find((el) => el.id === id)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
+  // A jump written in the plan stays in it: the address's # belongs to the app's router.
+  $effect(() => {
+    const view = planView;
+    if (!view) return;
+    const jump = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+        return;
+      const link = (e.target as Element).closest('article.prose a[href]');
+      const id = link ? fragmentId(link.getAttribute('href')!, document.URL.split('#')[0]) : undefined;
+      if (id === undefined || id.startsWith('/')) return;
+      e.preventDefault();
+      if (id) scrollTo(id);
+    };
+    view.addEventListener('click', jump);
+    return () => view.removeEventListener('click', jump);
+  });
 </script>
 
 {#snippet documents()}
-  <section class="card" aria-labelledby="docs-title">
+  <!-- An id with a capital, which no plan heading's generated id can be. -->
+  <section class="card" aria-labelledby="docsTitle">
     <details class="docs-fold" open={docsOpen} ontoggle={docsToggled}>
       <summary class="card-head prep-summary">
-        <h2 class="section-title" id="docs-title">Tickets and documents</h2>
+        <h2 class="section-title" id="docsTitle">Tickets and documents</h2>
         <span class="prep-count" aria-hidden="true">{docsOpen ? 'Hide' : 'Show'}</span>
       </summary>
       <p class="hint">
@@ -209,7 +230,7 @@
   </section>
 {/snippet}
 
-<div class="plan">
+<div class="plan" bind:this={planView}>
   {#if isDraft}
     <section class="card" aria-label="What you know so far">
       <span class="section-title">So far</span>

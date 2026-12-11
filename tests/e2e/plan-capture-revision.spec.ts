@@ -1081,6 +1081,40 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
   expect(prompted.planText).toBe(after.planText);
   expect(prompted.stops).toEqual(after.stops);
 
+  // Review 11: after a Verona-only Apply, a jump written in Tirana and the
+  // generated contents stay on the itinerary and reach the plan's own heading,
+  // never an app heading with the same id, in All cities and Tirana's view.
+  const jumps = await seedVeronaTirana(page);
+  const jumpPlan = `${jumps.planText}\n\n[Back to Pyramid](#pyramid)\n\n## Docs title\nPassport copies`;
+  await page.evaluate(async ({ trip, planText }) => {
+    const { updateTrip } = await import(/* @vite-ignore */ '/src/lib/trips.ts');
+    await updateTrip(trip, { planText });
+  }, { trip: jumps.trip, planText: jumpPlan });
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 480 });
+  await page.goto(`/#/trip/${jumps.trip}/plan`);
+  await page.getByRole('button', { name: 'Paste revised plan' }).click();
+  await sheet.getByLabel('Plan text', { exact: true }).fill(paste);
+  await selection.selectOption({ label: "Verona's plan" });
+  await review.click();
+  await sheet.getByRole('button', { name: 'Apply plan' }).click();
+  await expect(sheet).toHaveCount(0);
+  expect((await tripState(page, jumps.trip)).planText).toContain('[Back to Pyramid](#pyramid)');
+  const planUrl = page.url();
+  const prose = page.locator('article.prose');
+  for (const view of ['All cities', 'Tirana']) {
+    await page.locator('.city-filter').getByRole('button', { name: view, exact: true }).click();
+    await prose.getByRole('link', { name: 'Back to Pyramid' }).click();
+    await expect(prose.locator('#pyramid')).toBeInViewport();
+    await page.getByRole('navigation', { name: 'Contents' }).getByRole('button', { name: 'Docs title' }).click();
+    await expect(prose.locator('#docs-title')).toBeInViewport();
+    await expect(page.getByRole('heading', { name: 'Tickets and documents' })).not.toBeInViewport();
+    expect(page.url()).toBe(planUrl);
+    await expect(page.getByText("That screen doesn't exist")).toHaveCount(0);
+  }
+  await page.setViewportSize(size);
+  await page.goto(`/#/trip/${viaPrompt.trip}/prompt`);
+
   const linkedPlan = prompted.planText.replace('# Tirana\n', '# Tirana\n[Jump to Arena](#arena)\n\n');
   await page.evaluate(async ({ trip, planText }) => {
     const { updateTrip } = await import('/src/lib/trips.ts');
@@ -1418,10 +1452,13 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
   await page.goto('/');
   const viennaA = '# A morning in Vienna\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket';
   const flatRoute = '## Route\n### Prater\nWheel';
-  const separateDay = '## Day 2\n### Hofburg\nPalace\nAnchor: Courtyard';
+  // Review 11: the day's place one level down or a level skipped, its details nested under it.
+  const level = dayFirst ? 4 : 3;
+  const separateDay = `## Day 2\n${'#'.repeat(level)} Hofburg\nPalace\n${'#'.repeat(level + 1)} Visit details\n` +
+    'Anchor: Courtyard\nBook ahead: Treasury tickets\nLocation: 48.2065, 16.3655\n- [ ] Sisi rooms';
   const viennaB = '# ViennaWeekend, day two\n' +
     (dayFirst ? [separateDay, flatRoute] : [flatRoute, separateDay]).join('\n');
-  const { trip, legs } = await page.evaluate(async (planText) => {
+  const { trip, legs, added, hofburg } = await page.evaluate(async (planText) => {
     const load = (p: string) => import(/* @vite-ignore */ p);
     const { db } = await load('/src/lib/db.ts');
     const { createTrip, addCity } = await load('/src/lib/trips.ts');
@@ -1437,8 +1474,19 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
         await db.stops.update(s.id, {
           cityId: cities[['Prater', 'Hofburg'].includes(s.name) ? 2 : 0].id,
         });
-    return { trip, legs: cities.map((c: any) => c.id) };
+    // Extract stored the nested details; emptied, the same Extract fills them back.
+    const read = async () => (await db.stops.where('tripId').equals(trip).toArray()).find((s: any) => s.name === 'Hofburg');
+    const extracted = await read();
+    await db.stops.update(extracted.id, { guide: undefined, bookAhead: undefined, lat: undefined, lng: undefined });
+    const added = await st.importStopsFromPlan(trip, planText, [], cities);
+    const hofburg = [extracted, await read()].map((s: any) =>
+      [s.notes, s.guide, s.bookAhead, s.lat, s.lng, s.checklist.map((i: any) => i.text)]);
+    return { trip, legs: cities.map((c: any) => c.id), added, hofburg };
   }, `${viennaA}\n# Salzburg\n## Route\n### Fortress\nAbove the river\n${viennaB}\n# Tours\n## Route\n### Cathedral\n`);
+  const details = [`Palace\n\n${'#'.repeat(level + 1)} Visit details`, { anchor: 'Courtyard' },
+    'Treasury tickets', 48.2065, 16.3655, ['Sisi rooms']];
+  expect(added).toBe(0);
+  expect(hofburg).toEqual([details, details]);
   const sheet = page.locator('dialog[open]');
   const chips = page.locator('.city-filter .chip');
   const prose = page.locator('article.prose');
@@ -1486,7 +1534,11 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
   expect(await prompt()).toContain('### Prater');
   await page.getByRole('button', { name: 'Edit plan' }).click();
   const editor = page.getByLabel('Itinerary (Markdown)');
-  await editor.fill((await tripState(page, trip)).planText.replace('### Hofburg', '### Augarten'));
+  const salzburgDone = (await tripState(page, trip)).planText;
+  // A changed detail nested under a day's place is a route change, never formatting.
+  await editor.fill(salzburgDone.replace('Treasury tickets', 'Crown tickets'));
+  await expect(page.getByRole('button', { name: 'Review Stops for whole trip' })).toBeVisible();
+  await editor.fill(salzburgDone.replace('Hofburg', 'Augarten'));
   await expect(page.getByRole('button', { name: 'Review Stops for whole trip' })).toBeVisible();
   await page.getByRole('button', { name: 'Review Stops for whole trip' }).click();
   await expect(sheet.getByRole('button', { name: /match an existing place for .*Augarten/i })).toBeVisible();
@@ -1495,7 +1547,7 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
   const before = await tripState(page, trip);
   await page.goto(`/#/trip/${trip}/prompt`);
   await page.getByRole('button', { name: 'Paste Vienna plan' }).click();
-  const answer = before.planText.replace('Wheel', 'Wheel at night');
+  const answer = before.planText.replace('Wheel', 'Wheel at night').replace('Treasury tickets', 'Crown tickets');
   await sheet.getByLabel('Plan text').fill(answer);
   await sheet.getByRole('button', { name: 'Review Stops', exact: true }).click();
   await expect(sheet.getByRole('alert')).toContainText('This city has several visits');
@@ -1504,7 +1556,21 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
   await sheet.getByRole('button', { name: 'Review Stops', exact: true }).click();
   await sheet.getByRole('button', { name: 'Apply plan' }).click();
   await expect(sheet).toHaveCount(0);
-  expect((await tripState(page, trip)).planText).toBe(answer);
+  const applied = await tripState(page, trip);
+  expect(applied.planText).toBe(answer);
+  expect(applied.raw.find((s: any) => s.name === 'Hofburg')).toMatchObject({
+    bookAhead: 'Crown tickets', guide: { anchor: 'Courtyard' }, lat: 48.2065,
+  });
+  // The same whole plan applied again changes no Stop's content (whole-trip Apply rewrites every row, as before).
+  await page.goto(`/#/trip/${trip}/plan`);
+  await page.getByRole('button', { name: 'Paste revised plan' }).click();
+  await sheet.getByLabel('Plan text', { exact: true }).fill(answer);
+  await sheet.getByLabel('Which plan does this answer replace?').selectOption({ label: "The whole trip's plan" });
+  await sheet.getByRole('button', { name: 'Review Stops', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Apply plan' }).click();
+  await expect(sheet).toHaveCount(0);
+  const content = (rows: any[]) => rows.map(({ updatedAt: _, ...row }) => row);
+  expect(content((await tripState(page, trip)).raw)).toEqual(content(applied.raw));
   await planTab(['Belvedere', 'Wheel at night'], ['Mirabell']);
   expect(await prompt()).toContain('Wheel at night');
   const route = await page.evaluate(async (trip) => {

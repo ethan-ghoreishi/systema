@@ -1,10 +1,9 @@
 ---
 id: consider-destinations-and-choose-trip
 proposalType: update
-reason: Use the opening header to establish one parse mode for both Finder entry
-  points.
+reason: Every refusal the opening header decides comes before any row is read.
 proposedBy: agent
-createdAt: 2026-12-11T20:34:08.275Z
+createdAt: 2026-12-11T21:25:21.550Z
 status: works
 presentation:
   title: Compare options and choose a trip
@@ -20,14 +19,15 @@ truth:
       action: Add a destination manually, or pick or paste Finder results with
         optional search settings, and select rows.
       shows: The opening header determines the table format for both file selection
-        and paste. The saved CSV keeps quoted multiline notes and refuses stray
-        tabs, even when a note contains a whole tab-separated table. A numbered
-        JupyterLab Tab copy preserves the same fields, needs the complete
-        results header, and reports the physical line of a truncated header or
-        row. JupyterLab Comma-view and pandas copies with a leading blank index
-        heading are refused, even with quoted column names. A plain
-        tab-separated table keeps quoted multiline notes. Existing clean options
-        are marked.
+        and paste, and every refusal it decides (Comma view, price map, older
+        format, missing or repeated columns) comes before any row is read. The
+        saved CSV keeps quoted multiline notes and refuses stray tabs, even when
+        a note contains a whole tab-separated table. A numbered JupyterLab Tab
+        copy preserves the same fields, needs the complete results header, and
+        reports the physical line of a truncated header or row. JupyterLab
+        Comma-view and pandas copies with a leading blank index heading are
+        refused, even with quoted column names. A plain tab-separated table
+        keeps quoted multiline notes. Existing clean options are marked.
       changes: Import files selected rows under the clean destination with the same
         city and country, a blank country being its own. Row order never changes
         where rows go, and no destination gains or lends a country. Repeating a
@@ -35,7 +35,7 @@ truth:
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T20:29:55.890Z
+        at: 2026-12-11T21:25:21.550Z
     - actor: Traveller
       action: Open a destination, edit research or options (a link alone is enough to
         start one) and compare by fare or by estimate.
@@ -50,7 +50,7 @@ truth:
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T20:29:55.890Z
+        at: 2026-12-11T21:25:21.550Z
     - actor: Traveller
       action: Choose an option.
       shows: A linked trip appears with known facts and a list of details still to
@@ -61,7 +61,7 @@ truth:
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T20:29:55.890Z
+        at: 2026-12-11T21:25:21.550Z
   endsWith: A linked trip is available for planning without losing the research
     behind the choice.
   variations:
@@ -113,7 +113,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Use the opening header to establish one parse mode for both Finder entry points.
+**Reason:** Every refusal the opening header decides comes before any row is read.
 
 ## Goal
 
@@ -130,7 +130,7 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
-   - Shows: The opening header determines the table format for both file selection and paste. The saved CSV keeps quoted multiline notes and refuses stray tabs, even when a note contains a whole tab-separated table. A numbered JupyterLab Tab copy preserves the same fields, needs the complete results header, and reports the physical line of a truncated header or row. JupyterLab Comma-view and pandas copies with a leading blank index heading are refused, even with quoted column names. A plain tab-separated table keeps quoted multiline notes. Existing clean options are marked.
+   - Shows: The opening header determines the table format for both file selection and paste, and every refusal it decides (Comma view, price map, older format, missing or repeated columns) comes before any row is read. The saved CSV keeps quoted multiline notes and refuses stray tabs, even when a note contains a whole tab-separated table. A numbered JupyterLab Tab copy preserves the same fields, needs the complete results header, and reports the physical line of a truncated header or row. JupyterLab Comma-view and pandas copies with a leading blank index heading are refused, even with quoted column names. A plain tab-separated table keeps quoted multiline notes. Existing clean options are marked.
    - Changes: Import files selected rows under the clean destination with the same city and country, a blank country being its own. Row order never changes where rows go, and no destination gains or lends a country. Repeating a search refreshes matching options and keeps their IDs and notes.
 
 2. **Traveller** Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.

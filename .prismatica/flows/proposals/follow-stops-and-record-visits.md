@@ -1,10 +1,10 @@
 ---
 id: follow-stops-and-record-visits
 proposalType: update
-reason: Keep day sections alongside a Route in the extracted itinerary and all
-  saved-plan review paths.
+reason: A heading directly inside Route or a day is a place at any level and
+  keeps everything nested under it.
 proposedBy: agent
-createdAt: 2026-12-11T20:34:08.275Z
+createdAt: 2026-12-11T21:25:21.550Z
 status: works
 presentation:
   title: Follow Stops and record visits
@@ -29,7 +29,7 @@ truth:
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T20:29:55.890Z
+        at: 2026-12-11T21:25:21.550Z
     - actor: Traveller
       action: Open directions for a Stop with a pin.
       shows: Google Maps opens for the destination.
@@ -61,13 +61,16 @@ truth:
       status: works
     - name: Extract or review Stops from the saved plan
       differs: Stop extraction reads qualified city headings and both visits to a
-        returning city. It reads flat places alongside places one level below
-        their own day headings, including a standalone day before or after
-        Route. Days nested in unrelated sections stay outside the route. Extract
-        checks the current saved plan before adding places or filling guides,
-        and asks the traveller to try again after a change. Re-pasting a missing
-        city can restore an unassigned Stop with its original visit and Moment
-        link when the saved heading identifies its city.
+        returning city. A heading directly inside Route or a day heading is a
+        place at any level, including in a standalone day before or after Route,
+        and keeps everything nested under it, such as a Visit details heading
+        with its anchor, booking, location and tasks. With neither, plain
+        headings read their own text as before. Days nested in unrelated
+        sections stay outside the route. Extract checks the current saved plan
+        before adding places or filling guides, and asks the traveller to try
+        again after a change. Re-pasting a missing city can restore an
+        unassigned Stop with its original visit and Moment link when the saved
+        heading identifies its city.
       status: works
   rules: []
   involves: []
@@ -117,7 +120,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Keep day sections alongside a Route in the extracted itinerary and all saved-plan review paths.
+**Reason:** A heading directly inside Route or a day is a place at any level and keeps everything nested under it.
 
 ## Goal
 
@@ -152,7 +155,7 @@ Actual visits are recorded while the planned order remains distinct.
 ## Variations
 
 - **Add a place by hand** — The new place joins the leg the planned route ends in (places kept off the route don't count), the only leg, or a leg chosen beside the box — repeated cities are labelled by leg — and sits with that leg's places. With several legs and no route it stays unassigned until chosen. _(Works now)_
-- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city. It reads flat places alongside places one level below their own day headings, including a standalone day before or after Route. Days nested in unrelated sections stay outside the route. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
+- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city. A heading directly inside Route or a day heading is a place at any level, including in a standalone day before or after Route, and keeps everything nested under it, such as a Visit details heading with its anchor, booking, location and tasks. With neither, plain headings read their own text as before. Days nested in unrelated sections stay outside the route. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
 
 ## Rules
 
