@@ -1,55 +1,51 @@
 ---
 id: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-patchId: 1f40944a1f235b65ce35c2d74531ce117c68a8ad
+patchId: b255d2d92072533556615152964b02237deeb66b
 reviewer: codex
 state: sealed
 verdict: request_changes
 findings:
   - family: Scoped plan text agrees with the reviewed scope and saved base
-    summary: P1. One-city Apply can change another city's rendered Plan or accept a
-      heading that visibly names another city. The empty-Stops extract action
-      also allows an obsolete saved plan to write Stops.
-    counterexample: "On Verona–Tirana, give both cities a ## Route and add [Jump to
-      route](#route-1) in Tirana. Replacing Verona's ## Route with ## Walk
-      passes review and changes Tirana's rendered target from route-1 to route,
-      breaking its link. On Verona–Tirana–Oslo, save only Tirana and Oslo and
-      put a [map] reference definition in the preamble used by Tirana. Adding
-      missing Verona first passes review but removes the overview and breaks the
-      link in the Tirana filter. A heading such as ## Ti­ra­na in a Verona
-      answer also passes, even though its soft hyphens are invisible without a
-      line break. In the empty-list Extract action, pass the rendered Old Market
-      plan after sync has committed Pyramid as the current plan.
-      importStopsFromPlan writes Old Market alongside the saved Pyramid plan.
-      Review Stops from plan itself rejects that stale base."
+    summary: P1. One-city preview and Apply allow a link in an untouched city to
+      point to a different heading inside the replacement city.
+    counterexample: "Save # Verona with ## Route, ### Gate #2 then ### Gate 2. In #
+      Tirana put [Jump](#gate-2-1). Both headings share the same generated slug;
+      the link opens Gate 2. Paste a Verona revision swapping the two headings.
+      prepareCityRevision and savePlanRevision accept and persist it, and the
+      same Tirana link now opens Gate #2. src/lib/plan-revision.ts:75 assigns
+      both targets the same revised city identity. Plan-tab paste and Research
+      city paste share the guard. Extend the named rendered-plan test to follow
+      the link before and after Apply."
   - family: Repeated-city plans remain readable and complete in every consumer
-    summary: P2. A qualified return-city block can still lose Stops when flat places
-      and day-grouped places coexist. Edit plan can then treat a change to the
-      missing Stop as formatting.
-    counterexample: "On Vienna–Salzburg–Vienna, use # Vienna2027 with ## Route and
-      ### Belvedere, # Salzburg with ### Fortress, then # VIENNAWEEKEND with ###
-      Coffee House, ### Day 1 and #### Prater. The Vienna filter and city prompt
-      include Prater and the plan need is settled. Extract, Review Stops,
-      route-change detection and guide backfill omit Prater. Renaming it to
-      Augarten leaves the candidate list identical. Putting both return places
-      under ## Route reverses the omission and drops Coffee House. Using ## Day
-      1 / ### Museum and ### Day 2 / #### Prater in the same fallback block also
-      drops Prater."
+    summary: P2. A Route section suppresses Stops under sibling day sections in the
+      same legacy city block. The same omission lets a route edit take the
+      formatting-only path.
+    counterexample: "On Vienna–Salzburg–Vienna, use # Vienna2027 with ### Belvedere,
+      # Salzburg with ### Fortress, then # VIENNAWEEKEND with ## Route / ###
+      Coffee House and sibling ## Day 2 / ### Prater / Anchor: See the wheel.
+      Move the day before Route for the same result. Plan, city prompt and the
+      plan need see the saved block. Review Stops, the new-Stop offer, Extract
+      and guide backfill omit Prater. Renaming it to Augarten still returns true
+      from samePlanPlaces. Nesting Day 2 within Route restores extraction and
+      backfill. Cover both orders through the shared extractor and the named
+      route-review test. See src/lib/stops.ts:475 and :496."
   - family: Finder copies preserve fields and refuse stray tabs
-    summary: P2. Finder identifies the removed TAB-led format by scanning raw
-      physical lines, before decoding quoted cells. This accepts the removed
-      format with quoted headers and rejects a supported plain TAB copy.
-    counterexample: Take the Testhaven result, quote City and Out date in the
-      TAB-separated header, and retain the leading TAB for the blank row-number
-      heading. Put a TAB and GMT after the valid Checked time where Notes was
-      empty. Preview accepts GMT as Notes. Conversely, with a normal plain TAB
-      header and a numbered Testhaven row, put a quoted multiline Notes cell
-      containing a line consisting of TAB, City, TAB, Out date. The baseline
-      preserves those words and tabs. HEAD misclassifies that note line as the
-      unsupported header and refuses the whole copy. File and paste preview
-      share the parser.
-createdAt: 2026-12-11T19:33:28.490Z
-sealedAt: 2026-12-11T19:46:17.354Z
+    summary: P2. Finder can treat the contents of a quoted CSV Notes cell as a
+      second table and preview the wrong destination. A clipped numbered results
+      header can also be refused without its required line number.
+    counterexample: Start with the saved Finder results fixture header and Testhaven
+      row. In the final quoted Notes cell add an intro line, then a plain TSV
+      copy of the full header and a full TSV Testhaven row renamed Wronghaven.
+      Give the inner row a note and close the outer CSV quote there. Finder
+      previews only Wronghaven via src/lib/options.ts:382–391, rather than
+      refusing tabs inside the CSV cell. The numbered Tab view refuses the same
+      input, and both paste and file preview share the vulnerable dispatch. A
+      genuine numbered Tab-view header and row clipped after Out flights are
+      refused without saying line 1. Extend the exact AC4 test and shared
+      preview proof.
+createdAt: 2026-12-11T20:07:31.730Z
+sealedAt: 2026-12-11T20:18:49.938Z
 ---
 
 # Review: Revise one city safely, tidy Finder duplicates, and keep the itinerary close while travelling
@@ -63,7 +59,7 @@ sealedAt: 2026-12-11T19:46:17.354Z
 - **Contract:** 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 - **Issue:** https://github.com/ethan-ghoreishi/systema/issues/33
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
-- **Diff patch-id:** `1f40944a1f235b65ce35c2d74531ce117c68a8ad`
+- **Diff patch-id:** `b255d2d92072533556615152964b02237deeb66b`
 - **Computed by:** prismatica 0.13.0 · build sha256:20755b1b381377fd · installed package, not registry-verified
 
 ## Intent revisions — supersedes the original request only where it conflicts
@@ -423,18 +419,18 @@ On a two-city trip whose Tirana Stops are hand-ordered, Plan tab > Paste revised
 [
   {
     "family": "Scoped plan text agrees with the reviewed scope and saved base",
-    "summary": "P1. A one-city save can replace a visibly ambiguous block, break another city's rendered links, or erase an independent Edit plan draft when saved from the Plan tab.",
-    "counterexample": "On Verona–Tirana, save # Verona / Ti**ra**na over a Route and replace Verona. The renderer shows both names and Apply accepts and removes the block. Likewise a [map] definition in Verona used by Tirana disappears on a Verona replacement, leaving Tirana's byte-identical link as literal text. Separately, type an Edit plan draft, visit Stops, return to Plan, and apply a Tirana paste via Paste revised plan. Reopening Edit plan loses the earlier draft because the paste success handler clears the editor's session key."
+    "summary": "P1. One-city Apply can change another city's rendered Plan or accept a heading that visibly names another city. The empty-Stops extract action also allows an obsolete saved plan to write Stops.",
+    "counterexample": "On Verona–Tirana, give both cities a ## Route and add [Jump to route](#route-1) in Tirana. Replacing Verona's ## Route with ## Walk passes review and changes Tirana's rendered target from route-1 to route, breaking its link. On Verona–Tirana–Oslo, save only Tirana and Oslo and put a [map] reference definition in the preamble used by Tirana. Adding missing Verona first passes review but removes the overview and breaks the link in the Tirana filter. A heading such as ## Ti­ra­na in a Verona answer also passes, even though its soft hyphens are invisible without a line break. In the empty-list Extract action, pass the rendered Old Market plan after sync has committed Pyramid as the current plan. importStopsFromPlan writes Old Market alongside the saved Pyramid plan. Review Stops from plan itself rejects that stale base."
   },
   {
     "family": "Repeated-city plans remain readable and complete in every consumer",
-    "summary": "P2. Nested day fallback can omit a returning city's Stops even while the Plan filter, city prompt and plan needs see the block.",
-    "counterexample": "On Vienna–Salzburg–Vienna use # Vienna2027 with ## Route and ### Belvedere, # Salzburg with ### Fortress, then # VIENNAWEEKEND with ### Day 1 and #### Prater. The Vienna filter and city prompt show Prater and the plan need is settled. Stop extraction yields only Belvedere and Fortress. Edit plan also treats renaming Prater at that depth as formatting-only."
+    "summary": "P2. A qualified return-city block can still lose Stops when flat places and day-grouped places coexist. Edit plan can then treat a change to the missing Stop as formatting.",
+    "counterexample": "On Vienna–Salzburg–Vienna, use # Vienna2027 with ## Route and ### Belvedere, # Salzburg with ### Fortress, then # VIENNAWEEKEND with ### Coffee House, ### Day 1 and #### Prater. The Vienna filter and city prompt include Prater and the plan need is settled. Extract, Review Stops, route-change detection and guide backfill omit Prater. Renaming it to Augarten leaves the candidate list identical. Putting both return places under ## Route reverses the omission and drops Coffee House. Using ## Day 1 / ### Museum and ### Day 2 / #### Prater in the same fallback block also drops Prater."
   },
   {
     "family": "Finder copies preserve fields and refuse stray tabs",
-    "summary": "P2. Numbered Comma view can convert a stray tab into a column boundary despite the full-width and Checked timestamp checks.",
-    "counterexample": "Use the Testhaven fixture with empty Notes omitted. Append a tab and GMT after the valid Checked time. Preview accepts GMT as Notes. In a second accepted layout, swap Checked and Back link in both the header and row, omit empty Notes, and put a tab inside Back link after FAO. Preview accepts the shortened return link and puts its remainder in Notes. The parser must reject ambiguous rows or bound the supported format to one it can decode."
+    "summary": "P2. Finder identifies the removed TAB-led format by scanning raw physical lines, before decoding quoted cells. This accepts the removed format with quoted headers and rejects a supported plain TAB copy.",
+    "counterexample": "Take the Testhaven result, quote City and Out date in the TAB-separated header, and retain the leading TAB for the blank row-number heading. Put a TAB and GMT after the valid Checked time where Notes was empty. Preview accepts GMT as Notes. Conversely, with a normal plain TAB header and a numbered Testhaven row, put a quoted multiline Notes cell containing a line consisting of TAB, City, TAB, Out date. The baseline preserves those words and tabs. HEAD misclassifies that note line as the unsupported header and refuses the whole copy. File and paste preview share the parser."
   }
 ]
 ```
@@ -473,6 +469,7 @@ Review the whole current patch, including behaviour outside those findings.
 - tests/e2e/research.spec.ts
 - tests/e2e/stops-travel.spec.ts
 - tests/e2e/sync.spec.ts
+- tests/e2e/travel-reliability.spec.ts
 - tests/fixtures/reliability/finder-copy.txt
 - tests/unit/headings.test.ts
 - tests/unit/options.test.ts
@@ -552,15 +549,19 @@ Rule actions read the stored legs. Reword and recovery editors retain their draf
 
 ## research-and-revise-trip-plan — truth-proposed
 
-Every plan reader keeps the baseline rule: a level-1 heading belongs to the longest trip city it contains, for the Plan filter, city prompts, derived plan needs, Stop extraction and revision scope. Only the one-city write is strict: it replaces or adds that city's one level-1 block and refuses, keeping the draft, when a heading names another city raw or as rendered, when the answer or replaced block holds raw HTML, when any other part of the page would render differently, or when the city has several blocks or visits. Applying a paste leaves an Edit plan draft to reopen against its original base.
+Preview and Apply check the actual all-cities rendering, existing fragment targets and other city filters. Displayed headings are checked for names joined by invisible characters. The reviewed draft and existing scope remain available on refusal.
 
-## consider-destinations-and-choose-trip — truth-proposed
-
-JupyterLab's Tab view and the saved CSV are read; a TAB-led copy of cells (the Comma view, or pandas to_clipboard) is refused whole, since a TAB inside a cell cannot be told from a boundary. The Tab view needs the complete results header; plain TAB copies read as before. Results file by exact city and country. The research prompt claims a previous visit only for a destination with no country. The proposal also covers access to earlier imports and original option identity.
+Steps: 2, 3
 
 ## follow-stops-and-record-visits — truth-proposed
 
-Stop extraction and recovery read the same level-1 city headings as the Plan filter, qualified ones and return visits included. Without a Route section, places one level under day headings are extracted when a block has no other places. The proposal retains the travel folding behaviour for planned rides and booked rides that meet the departure buffer.
+Extraction reads flat places alongside places under their own day headings, including return visits. Direct Extract checks the saved plan in its write transaction before adding places or filling guides. The proposal retains travel folding for timely booked rides.
+
+## consider-destinations-and-choose-trip — truth-proposed
+
+Paste and file preview classify the decoded header. Quoted column names still identify the unsupported TAB-led copy, and quoted multiline notes remain data. Earlier imports, destination identity and visit recognition remain described in the proposal.
+
+Steps: 1
 
 
 **Gaps between detected and reported:**
@@ -594,7 +595,7 @@ Proposed step changes:
 −   Shows: A linked trip appears with known facts and a list of details still to add.
 −   Changes: Trip and cities are created; quotes remain separate from payments, and research and alternatives remain.
 + Traveller Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
-+   Shows: The preview shows supported CSV and clipboard fields with literal quotes. JupyterLab's numbered Tab view needs the complete results header, rejects clipped records, preserves quoted multiline Notes and names the physical line with invalid quoting. A TAB-led copy of cells (JupyterLab's Comma view, or pandas to_clipboard) is refused whole for the Tab view or the saved CSV, since a TAB inside a cell cannot be told from a boundary. Existing clean options are marked.
++   Shows: The preview shows supported CSV and clipboard fields with literal quotes. JupyterLab's numbered Tab view needs the complete results header, rejects clipped records, preserves quoted multiline Notes and names the physical line with invalid quoting. A TAB-led copy of cells (JupyterLab's Comma view, or pandas to_clipboard) is refused whole even when the column names are quoted. Choose the Tab view or the saved CSV, since a TAB inside a cell cannot be told from a boundary. A plain TAB table with no extra header cell keeps quoted multiline notes, including text that looks like a header. The file picker and paste use the same parser. Existing clean options are marked.
 +   Changes: Import files selected rows under the clean destination with the same city and country, a blank country being its own. Row order never changes where rows go, and no destination gains or lends a country. Repeating a search refreshes matching options and keeps their IDs and notes.
 + Traveller Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.
 +   Shows: Each option shows its fare per person as quoted, then a separately labelled estimate built from recorded history and allowances; incomplete, stale, tied and blocked options and changed assumptions are said plainly, and the figures behind a fare/estimate reversal are available. Chosen badges and removal warnings apply to the exact destination and option pair.
@@ -678,10 +679,10 @@ Proposed step changes:
 +   Shows: Saved app defaults describe the current party. The editor uses literal companions edits in preview, city copy, whole-trip copy and download, including after saving by copying.
 +   Changes: Copy saves only the answers changed on this screen over the currently stored trip. The app makes no AI request.
 + Traveller Run the prompt outside Systema. Paste the answer through the Research prompt’s city action or the Plan tab’s Paste revised plan. You can also use Edit plan on the Plan tab or Review Stops from plan on the Stops tab.
-+   Shows: A Plan-tab paste for a multi-city trip asks for one city or the whole trip. The Research city action supplies its city. The review names the scope. A city's plan is every level-1 heading that contains its name, read the same way by the Plan filter, city prompts, plan needs, Stop extraction and revision scope; a returning city's blocks are read together, and a lower heading naming a city stays in its level-1 block. The one-city review refuses and keeps the draft, offering whole-trip review, when a heading at any level in the answer or the replaced block names another city, raw or as rendered, when either holds raw HTML, when the rendered page shows a level-1 heading the plan is not read by or any other part of the page would render differently, or when the city has several blocks or visits. Reopening Edit plan after a saved-plan change, a city paste included, brings back the draft against its original base and offers to load the new saved plan.
++   Shows: A Plan-tab paste for a multi-city trip asks for one city or the whole trip. The Research city action supplies its city. The review names the scope. A city's plan is every level-1 heading that contains its name, read the same way by the Plan filter, city prompts, plan needs, Stop extraction and revision scope; a returning city's blocks are read together, and a lower heading naming a city stays in its level-1 block. The one-city review refuses and keeps the draft, offering whole-trip review, when a heading at any level in the answer or the replaced block names another city, in the Markdown or as displayed, including names containing invisible characters, when either holds raw HTML, when the rendered page shows a level-1 heading the plan is not read by or any other part of the all-cities view or another city filter would render differently, or an existing plan link would lose or change its destination, or when the city has several blocks or visits. Reopening Edit plan after a saved-plan change, a city paste included, brings back the draft against its original base and offers to load the new saved plan.
 +   Changes: A city paste replaces only that city's one level-1 block, or adds a missing one, and keeps every other city's text as it was; an added block may get a blank line before it. Edit plan keeps the submitted text. Formatting that yields the same places leaves Stops as saved. Route changes require whole-trip review.
 + Traveller Decide each ambiguous place, review the other matches and apply the plan.
-+   Shows: Apply checks the saved plan, Stops and legs and validates the reviewed matches. A refusal keeps the draft.
++   Shows: Apply checks the saved plan, Stops and legs, validates the reviewed matches and applies the same rendering checks as preview. A refusal keeps the draft.
 +   Changes: The revision and reviewed Stops save together. Other cities retain their text, relative order, fields and route state. Matching retains personal edits, visit history, checklists, photos, bookings and Moment links. Re-pasting a missing city can put its original places back on the route. A Stop imported before legs existed can be recovered with its original visit and links when its heading identifies the city.
 
 Touchpoints: src/routes/PromptBuilder.svelte, src/components/tabs/PlanTab.svelte, src/components/PastePlanDialog.svelte, src/components/PlanRevision.svelte, src/lib/prompt.ts, src/lib/plan-revision.ts, src/lib/stops.ts, src/lib/headings.ts, src/lib/copy.svelte.ts, src/lib/db.ts
