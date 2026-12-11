@@ -1,10 +1,10 @@
 ---
 id: follow-stops-and-record-visits
 proposalType: update
-reason: Fold a leg early only when the ride is held or paid and its timing meets
-  the departure buffer.
+reason: Keep both visits in Stop extraction and recovery. Fold legs using held
+  or paid rides that meet the departure buffer.
 proposedBy: agent
-createdAt: 2026-12-11T11:13:24.495Z
+createdAt: 2026-12-11T15:33:03.144Z
 status: works
 presentation:
   title: Follow Stops and record visits
@@ -59,6 +59,13 @@ truth:
         repeated cities are labelled by leg — and sits with that leg's places.
         With several legs and no route it stays unassigned until chosen.
       status: works
+    - name: Extract or review Stops from the saved plan
+      differs: Stop extraction uses the same city headings as the Plan filter and city
+        prompts, including supported lower-level headings and both visits to a
+        returning city. Re-pasting a missing city can restore an unassigned Stop
+        with its original visit and Moment link when the saved heading
+        identifies its city.
+      status: works
   rules: []
   involves: []
 mechanics:
@@ -74,6 +81,7 @@ mechanics:
     - src/lib/tz.ts
     - src/lib/db.ts
     - src/lib/trip-shape.ts
+    - src/lib/headings.ts
   routes:
     - "#/trip/:id/stops"
     - "#/trip/:id/stops/:stopId"
@@ -98,13 +106,15 @@ mechanics:
     - file: tests/unit/prep.test.ts
       steps:
         - 1
+    - file: tests/e2e/plan-capture-revision.spec.ts
+      steps: []
 ---
 
 # Proposed update: Follow Stops and record visits
 
 _Proposed by agent · Works now_
 
-**Reason:** Fold a leg early only when the ride is held or paid and its timing meets the departure buffer.
+**Reason:** Keep both visits in Stop extraction and recovery. Fold legs using held or paid rides that meet the departure buffer.
 
 ## Goal
 
@@ -139,6 +149,7 @@ Actual visits are recorded while the planned order remains distinct.
 ## Variations
 
 - **Add a place by hand** — The new place joins the leg the planned route ends in (places kept off the route don't count), the only leg, or a leg chosen beside the box — repeated cities are labelled by leg — and sits with that leg's places. With several legs and no route it stays unassigned until chosen. _(Works now)_
+- **Extract or review Stops from the saved plan** — Stop extraction uses the same city headings as the Plan filter and city prompts, including supported lower-level headings and both visits to a returning city. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
 
 ## Rules
 
@@ -148,7 +159,7 @@ _none stated_
 
 _not specified_
 
-**Kept as the current Flow has it (not mentioned by this proposal):** presentation
+**Kept as the current Flow has it (not mentioned by this proposal):** nothing
 
 **Removes from the current Flow:** nothing
 

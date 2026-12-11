@@ -1,10 +1,10 @@
 ---
 id: research-and-revise-trip-plan
 proposalType: update
-reason: Use rendered Markdown boundaries and the recorded city of an unassigned
-  Stop at review and Apply.
+reason: Share the rendered city layout across review, plan reading and Stop
+  extraction. Keep stale editor drafts linked to their original base.
 proposedBy: agent
-createdAt: 2026-12-11T11:13:24.495Z
+createdAt: 2026-12-11T15:33:03.144Z
 status: works
 presentation:
   title: Research and revise a plan
@@ -34,20 +34,20 @@ truth:
         tab.
       shows: A Plan-tab paste for a multi-city trip asks for one city or the whole
         trip. The Research city action supplies its city. The review names the
-        scope. Multiple visits or conflicting headings require corrected text or
-        a deliberate whole-trip review. The draft stays available. The Plan
-        filter and city prompts include every block for a returning city and
-        recognise legacy headings. Review Stops from plan reads the saved text.
-        Underlined and indented city headings use the same Markdown
-        interpretation as the Plan. Uncertain boundaries require whole-trip
-        review.
+        scope. City ownership can be expressed by top-level, lower-level or
+        underlined headings. Conflicting headings, uncertain boundaries and
+        repeated visits require corrected text or whole-trip review. The Plan
+        filter and city prompts read both visits under qualified headings
+        including attached years or capitalised qualifiers. Reopening Edit plan
+        after a saved-plan change brings back the draft against its original
+        base and offers to load the new saved plan.
       changes: A city paste replaces only its existing block, or adds a missing one.
         Edit plan keeps the submitted text. Formatting that yields the same
         places leaves Stops as saved. Route changes require whole-trip review.
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T11:13:24.262Z
+        at: 2026-12-11T12:02:44.224Z
     - actor: Traveller
       action: Decide each ambiguous place, review the other matches and apply the plan.
       shows: Apply checks the saved plan, Stops and legs and validates the reviewed
@@ -79,6 +79,7 @@ mechanics:
     - src/lib/headings.ts
     - src/lib/copy.svelte.ts
     - src/lib/db.ts
+    - src/lib/needs.ts
   routes:
     - "#/trip/:id/prompt"
     - "#/trip/:id/plan"
@@ -117,7 +118,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Use rendered Markdown boundaries and the recorded city of an unassigned Stop at review and Apply.
+**Reason:** Share the rendered city layout across review, plan reading and Stop extraction. Keep stale editor drafts linked to their original base.
 
 ## Goal
 
@@ -138,7 +139,7 @@ _nothing extra required_
    - Changes: Copy saves only the answers changed on this screen over the currently stored trip. The app makes no AI request.
 
 2. **Traveller** Run the prompt outside Systema. Paste the answer through the Research prompt’s city action or the Plan tab’s Paste revised plan. You can also use Edit plan on the Plan tab or Review Stops from plan on the Stops tab.
-   - Shows: A Plan-tab paste for a multi-city trip asks for one city or the whole trip. The Research city action supplies its city. The review names the scope. Multiple visits or conflicting headings require corrected text or a deliberate whole-trip review. The draft stays available. The Plan filter and city prompts include every block for a returning city and recognise legacy headings. Review Stops from plan reads the saved text. Underlined and indented city headings use the same Markdown interpretation as the Plan. Uncertain boundaries require whole-trip review.
+   - Shows: A Plan-tab paste for a multi-city trip asks for one city or the whole trip. The Research city action supplies its city. The review names the scope. City ownership can be expressed by top-level, lower-level or underlined headings. Conflicting headings, uncertain boundaries and repeated visits require corrected text or whole-trip review. The Plan filter and city prompts read both visits under qualified headings including attached years or capitalised qualifiers. Reopening Edit plan after a saved-plan change brings back the draft against its original base and offers to load the new saved plan.
    - Changes: A city paste replaces only its existing block, or adds a missing one. Edit plan keeps the submitted text. Formatting that yields the same places leaves Stops as saved. Route changes require whole-trip review.
 
 3. **Traveller** Decide each ambiguous place, review the other matches and apply the plan.
@@ -161,7 +162,7 @@ _none_
 
 _not specified_
 
-**Kept as the current Flow has it (not mentioned by this proposal):** presentation
+**Kept as the current Flow has it (not mentioned by this proposal):** nothing
 
 **Removes from the current Flow:** nothing
 

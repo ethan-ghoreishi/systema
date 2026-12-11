@@ -1,6 +1,6 @@
 ---
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-at: 2026-12-11T12:03:27.971Z
+at: 2026-12-11T15:33:13.040Z
 by: agent
 none: false
 entries:
@@ -80,28 +80,26 @@ entries:
     reason: Plan review uses the rendered headings and checks the reassembled
       document. The Plan filter, city prompts, derived plan needs and Stop
       extraction share city ownership for lower-level and qualified headings.
-      Reopening Edit plan after sync restores the draft and original base. The
-      pending proposal covers the explicit review journey. Its refresh describes
-      these additional checks.
+      Reopening Edit plan after sync restores the draft and original base.
     steps: []
     reverify: []
     truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
   - flowId: consider-destinations-and-choose-trip
     status: truth-proposed
-    reason: Numbered Tab view validates quote boundaries as well as record width
-      before preview. A known-country search files separately from a countryless
-      destination so its linked visits keep their original evidence. The pending
-      earlier-import proposal covers access and option identity. Its refresh
-      describes the country and quote safeguards.
+    reason: Numbered Tab view validates quote boundaries and record width before
+      preview. A known-country search files separately from a countryless
+      destination so its linked visits keep their original evidence. The
+      proposal also covers access to earlier imports and original option
+      identity.
     steps: []
     reverify: []
     truthHash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
   - flowId: follow-stops-and-record-visits
     status: truth-proposed
     reason: Stop extraction and recovery recognise the same city blocks as the Plan
-      filter, including return visits with older headings. The pending proposal
-      covers the travel folding behaviour. Its refresh includes the extraction
-      and recovery path.
+      filter, including return visits with older headings. The proposal retains
+      the travel folding behaviour for planned rides and booked rides that meet
+      the departure buffer.
     steps: []
     reverify: []
     truthHash: 514fa6d9edd3601e194d740a43d0a3d5ea0db7074158fa907b1ff5aa9b9ff9a5
@@ -145,13 +143,13 @@ Rule actions read the stored legs. Reword and recovery editors retain their draf
 
 ## research-and-revise-trip-plan — truth-proposed
 
-Plan review uses the rendered headings and checks the reassembled document. The Plan filter, city prompts, derived plan needs and Stop extraction share city ownership for lower-level and qualified headings. Reopening Edit plan after sync restores the draft and original base. The pending proposal covers the explicit review journey. Its refresh describes these additional checks.
+Plan review uses the rendered headings and checks the reassembled document. The Plan filter, city prompts, derived plan needs and Stop extraction share city ownership for lower-level and qualified headings. Reopening Edit plan after sync restores the draft and original base.
 
 ## consider-destinations-and-choose-trip — truth-proposed
 
-Numbered Tab view validates quote boundaries as well as record width before preview. A known-country search files separately from a countryless destination so its linked visits keep their original evidence. The pending earlier-import proposal covers access and option identity. Its refresh describes the country and quote safeguards.
+Numbered Tab view validates quote boundaries and record width before preview. A known-country search files separately from a countryless destination so its linked visits keep their original evidence. The proposal also covers access to earlier imports and original option identity.
 
 ## follow-stops-and-record-visits — truth-proposed
 
-Stop extraction and recovery recognise the same city blocks as the Plan filter, including return visits with older headings. The pending proposal covers the travel folding behaviour. Its refresh includes the extraction and recovery path.
+Stop extraction and recovery recognise the same city blocks as the Plan filter, including return visits with older headings. The proposal retains the travel folding behaviour for planned rides and booked rides that meet the departure buffer.
 

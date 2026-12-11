@@ -1,10 +1,10 @@
 ---
 id: consider-destinations-and-choose-trip
 proposalType: update
-reason: Validate both numbered copies. Distinguish earlier entries and recognise
-  completed visits to the same known city and country.
+reason: Validate CSV quoting before the numbered Tab preview. Keep city and
+  country identity stable for linked trips.
 proposedBy: agent
-createdAt: 2026-12-11T11:13:24.495Z
+createdAt: 2026-12-11T15:33:03.144Z
 status: works
 presentation:
   title: Compare options and choose a trip
@@ -19,18 +19,19 @@ truth:
     - actor: Traveller
       action: Add a destination manually, or pick or paste Finder results with
         optional search settings, and select rows.
-      shows: The preview shows the supported CSV or clipboard fields with literal
-        quotes. A damaged numbered Comma-view row names the line and offers the
-        saved CSV or Tab view. Existing clean options are marked. Both numbered
-        views reject clipped records before preview. Quoted multiline Notes
-        remain readable in the saved CSV and Tab view.
+      shows: The preview shows supported CSV and clipboard fields with literal quotes.
+        Both numbered views reject clipped records. Numbered Tab view preserves
+        quoted multiline Notes and names the physical line with invalid quoting.
+        The Comma view offers the saved CSV or Tab view for damaged rows.
+        Existing clean options are marked.
       changes: Import files selected rows under the clean city and recorded country.
         Repeating a search refreshes matching options and keeps their IDs and
-        notes.
+        notes. A result with a known country goes to a separate clean
+        destination when the existing destination has no country.
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T11:13:24.275Z
+        at: 2026-12-11T12:02:44.224Z
     - actor: Traveller
       action: Open a destination, edit research or options (a link alone is enough to
         start one) and compare by fare or by estimate.
@@ -65,7 +66,9 @@ truth:
         original destination for research, comparison and choosing. Opening the
         list keeps destinations and trips as saved. Import numbers distinguish
         identical source rows. A completed linked trip with a matching city leg
-        confirms a visit across entries for the same known city and country.
+        confirms a visit across entries for the same known city and country. A
+        later import supplies no new country evidence for a completed trip
+        linked to a countryless destination.
       status: works
   rules: []
   involves: []
@@ -105,7 +108,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Validate both numbered copies. Distinguish earlier entries and recognise completed visits to the same known city and country.
+**Reason:** Validate CSV quoting before the numbered Tab preview. Keep city and country identity stable for linked trips.
 
 ## Goal
 
@@ -122,8 +125,8 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
-   - Shows: The preview shows the supported CSV or clipboard fields with literal quotes. A damaged numbered Comma-view row names the line and offers the saved CSV or Tab view. Existing clean options are marked. Both numbered views reject clipped records before preview. Quoted multiline Notes remain readable in the saved CSV and Tab view.
-   - Changes: Import files selected rows under the clean city and recorded country. Repeating a search refreshes matching options and keeps their IDs and notes.
+   - Shows: The preview shows supported CSV and clipboard fields with literal quotes. Both numbered views reject clipped records. Numbered Tab view preserves quoted multiline Notes and names the physical line with invalid quoting. The Comma view offers the saved CSV or Tab view for damaged rows. Existing clean options are marked.
+   - Changes: Import files selected rows under the clean city and recorded country. Repeating a search refreshes matching options and keeps their IDs and notes. A result with a known country goes to a separate clean destination when the existing destination has no country.
 
 2. **Traveller** Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.
    - Shows: Each option shows its fare per person as quoted, then a separately labelled estimate built from recorded history and allowances; incomplete, stale, tied and blocked options and changed assumptions are said plainly, and the figures behind a fare/estimate reversal are available. Chosen badges and removal warnings apply to the exact destination and option pair.
@@ -139,7 +142,7 @@ A linked trip is available for planning without losing the research behind the c
 
 ## Variations
 
-- **Open earlier Finder imports** — Home shows clean labels and recorded countries. Each link opens the original destination for research, comparison and choosing. Opening the list keeps destinations and trips as saved. Import numbers distinguish identical source rows. A completed linked trip with a matching city leg confirms a visit across entries for the same known city and country. _(Works now)_
+- **Open earlier Finder imports** — Home shows clean labels and recorded countries. Each link opens the original destination for research, comparison and choosing. Opening the list keeps destinations and trips as saved. Import numbers distinguish identical source rows. A completed linked trip with a matching city leg confirms a visit across entries for the same known city and country. A later import supplies no new country evidence for a completed trip linked to a countryless destination. _(Works now)_
 
 ## Rules
 
@@ -149,7 +152,7 @@ _none stated_
 
 _not specified_
 
-**Kept as the current Flow has it (not mentioned by this proposal):** presentation
+**Kept as the current Flow has it (not mentioned by this proposal):** nothing
 
 **Removes from the current Flow:** nothing
 
