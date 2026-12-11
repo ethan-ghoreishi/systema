@@ -1,10 +1,10 @@
 ---
 id: follow-stops-and-record-visits
 proposalType: update
-reason: A Route with no heading inside it reads plain headings as before; a
-  heading directly inside Route or a day is a place at any level.
+reason: A Route holding no place reads plain headings as before; a heading
+  directly inside Route or a day is a place at any level.
 proposedBy: agent
-createdAt: 2026-12-11T22:17:23.967Z
+createdAt: 2026-12-11T22:22:48.077Z
 status: works
 presentation:
   title: Follow Stops and record visits
@@ -64,9 +64,9 @@ truth:
         returning city. A heading directly inside Route or a day heading is a
         place at any level, including in a standalone day before or after Route,
         and keeps everything nested under it, such as a Visit details heading
-        with its anchor, booking, location and tasks. When no heading sits
-        inside Route (a Route holding only an overview, a list or an empty day),
-        plain headings read their own text as before. Days nested in unrelated
+        with its anchor, booking, location and tasks. When no Route holds a
+        place (only an overview, a list, or days with nothing under them), plain
+        headings read their own text as before. Days nested in unrelated
         sections stay outside the route. Extract checks the current saved plan
         before adding places or filling guides, and asks the traveller to try
         again after a change. Re-pasting a missing city can restore an
@@ -121,7 +121,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** A Route with no heading inside it reads plain headings as before; a heading directly inside Route or a day is a place at any level.
+**Reason:** A Route holding no place reads plain headings as before; a heading directly inside Route or a day is a place at any level.
 
 ## Goal
 
@@ -156,7 +156,7 @@ Actual visits are recorded while the planned order remains distinct.
 ## Variations
 
 - **Add a place by hand** — The new place joins the leg the planned route ends in (places kept off the route don't count), the only leg, or a leg chosen beside the box — repeated cities are labelled by leg — and sits with that leg's places. With several legs and no route it stays unassigned until chosen. _(Works now)_
-- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city. A heading directly inside Route or a day heading is a place at any level, including in a standalone day before or after Route, and keeps everything nested under it, such as a Visit details heading with its anchor, booking, location and tasks. When no heading sits inside Route (a Route holding only an overview, a list or an empty day), plain headings read their own text as before. Days nested in unrelated sections stay outside the route. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
+- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city. A heading directly inside Route or a day heading is a place at any level, including in a standalone day before or after Route, and keeps everything nested under it, such as a Visit details heading with its anchor, booking, location and tasks. When no Route holds a place (only an overview, a list, or days with nothing under them), plain headings read their own text as before. Days nested in unrelated sections stay outside the route. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
 
 ## Rules
 

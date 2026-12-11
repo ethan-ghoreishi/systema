@@ -450,9 +450,9 @@ const ROUTE_HEAD = /^(?:(?:the|walking)\s+)?(?:route|stops|day-by-day|walk)\b/i;
  * nested under it up to the next place — so the same place reads the same
  * wherever it sits. Every route-ish section counts, so two full plans pasted
  * together both contribute, and a standalone day can sit beside a Route. When
- * no heading sits inside a Route (it holds only an overview or a list), the
- * block reads as before: deeper non-section headings are places, each with its
- * own text, and a day's places carry theirs. Each candidate is tagged with `city`.
+ * no Route holds a place (only an overview, a list or empty days), the block
+ * reads as before: deeper non-section headings are places, each with its own
+ * text, and a day's places carry theirs. Each candidate is tagged with `city`.
  */
 function extractFromBlock(sections: Section[], city: string | undefined): StopCandidate[] {
   // Each heading's nearest enclosing heading.
@@ -471,13 +471,23 @@ function extractFromBlock(sections: Section[], city: string | undefined): StopCa
   const isRoute = (s?: Section) => !!s && s.depth <= 2 && ROUTE_HEAD.test(s.text);
   const isDay = (s?: Section) => !!s && DAY_HEAD.test(s.text);
   const grouped = (s: Section) => !isDay(s) && (isRoute(parent.get(s)) || isDay(parent.get(s)));
-  const inRoute = (s: Section) => ancestors(s).some((a) => isRoute(a));
+  const routeOf = (s: Section) => ancestors(s).find((a) => isRoute(a));
+  // A Route without days holds a place when a heading sits directly inside it.
+  // One with days holds a place inside a day or at their child level, as main
+  // read it. A Route of only an overview, a list or empty days reads flat.
+  const placeInRoute = (s: Section) => {
+    const r = routeOf(s);
+    if (!r || isDay(s)) return false;
+    const days = sections.filter((d) => isDay(d) && routeOf(d) === r).map((d) => d.depth);
+    if (!days.length) return parent.get(s) === r;
+    return isDay(parent.get(s)) || s.depth === Math.min(...days) + 1;
+  };
 
   let isPlace: (s: Section) => boolean;
-  if (sections.some((s) => inRoute(s) && grouped(s))) {
+  if (sections.some(placeInRoute)) {
     isPlace = (s) => {
       const up = ancestors(s);
-      if (inRoute(s)) return grouped(s);
+      if (routeOf(s)) return grouped(s);
       // A standalone day can sit beside a Route. Days inside other sections stay there.
       const top = up.at(-1);
       return grouped(s) && top?.depth === 2 && isDay(top) && !NON_STOP.test(s.text);

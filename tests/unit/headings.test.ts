@@ -275,9 +275,11 @@ it("reads a returning city's day-nested places in every consumer", () => {
     name: 'Prater', notes: '', checklist: [], city: 'Vienna',
   });
 
-  // Review 12: a Route that holds only an overview, a list or an empty day has
+  // Review 12: a Route that holds only an overview, a list or empty days has
   // no place in it, so the block reads flat as on main and 2ddc52c (a Route
   // heading the old reading counted stays a place: a Stop may carry its name).
+  // A Route-level heading beside a day is a place only once a day, or the
+  // days' child level, holds one (review 9's Coffee House rows above).
   const glance = '## The route at a glance\nBelvedere, Naschmarkt, Prater.\n## Places\n### Belvedere\nUpper palace\n' +
     '### Naschmarkt\nMarket\n### Prater\nWheel\nBook ahead: Wheel tickets';
   const listed = '## Route\n1. Belvedere\n2. Prater\n## Belvedere\nUpper palace\n## Prater\nWheel\nBook ahead: Wheel tickets';
@@ -290,6 +292,7 @@ it("reads a returning city's day-nested places in every consumer", () => {
     [listed, undefined, ['Route', 'Belvedere', 'Prater']],
     [`# Vienna\n${emptyDay}`, 'Vienna', ['Route', 'Belvedere', 'Prater']],
     [`# Vienna\n${besideDay}`, 'Vienna', ['Route', 'Belvedere', 'Prater']],
+    [`# Vienna\n${emptyDay.replace('## Route\n', '## Route\n### Overview\nTwo days on foot.\n')}`, 'Vienna', ['Route', 'Belvedere', 'Prater']],
   ] as const) {
     expect(extractStopsFromPlan(text, names).map((c) => [c.name, c.city])).toEqual(places.map((p) => [p, city]));
     expect(praterOf(text)).toMatchObject({ notes: 'Wheel', bookAhead: 'Wheel tickets' });
@@ -298,6 +301,12 @@ it("reads a returning city's day-nested places in every consumer", () => {
     expect(newStopCandidates(text, [known], names).map((c) => c.name)).toEqual(places.filter((p) => p !== 'Prater'));
     expect(guideBackfill(text, [known], names)).toEqual([{ id: 'prater', patch: { bookAhead: 'Wheel tickets' } }]);
   }
+  // Main read a place at the days' child level under a Route-level heading. It
+  // now rides inside that heading, so changing it is still a route change.
+  const underOverview = '# Vienna\n## Route\n### Day 1\nOn foot.\n### Overview\n#### Prater\nWheel\nBook ahead: Wheel tickets';
+  expect(extractStopsFromPlan(underOverview, names).map((c) => c.name)).toEqual(['Overview']);
+  for (const [from, to] of [['Prater\nWheel', 'Prater Park\nWheel'], ['Wheel tickets', 'Night tickets']])
+    expect(samePlanPlaces(underOverview, underOverview.replace(from, to), cities)).toBe(false);
 
   // A trip extracted before this reading: the previous fallback read a day's
   // place without its nested details, and missed a place a level down. The
