@@ -73,23 +73,31 @@ function renderedBlocks(markdown: string): HTMLTemplateElement[] {
 const headings = 'h1, h2, h3, h4, h5, h6';
 
 function fragmentTargets(blocks: HTMLTemplateElement[], revised?: HTMLTemplateElement) {
-  const targets = new Map<string, string>();
+  const targets = new Map<string, string | null>();
   let keptIndex = 0;
   for (const block of blocks) {
     for (const [index, element] of [...block.content.querySelectorAll('[id]')].entries()) {
       if (!targets.has(element.id))
-        targets.set(element.id, block === revised ? 'revised city' : `${keptIndex}/${index}`);
+        targets.set(element.id, block === revised ? null : `${keptIndex}/${index}`);
     }
     if (block !== revised) keptIndex += 1;
   }
   return targets;
 }
 
-function fragmentId(href: string): string {
+function fragmentId(href: string, page: string): string | undefined {
+  let url: URL;
   try {
-    return decodeURIComponent(href.slice(1));
+    url = new URL(href, document.baseURI);
   } catch {
-    return href.slice(1);
+    return;
+  }
+  if (!url.hash || url.href.split('#')[0] !== page) return;
+  const id = url.hash.slice(1);
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
   }
 }
 
@@ -114,11 +122,18 @@ export function prepareCityRevision(
   const nextTargets = fragmentTargets(after, newBlock);
   const kept = before.filter((block) => block !== oldBlock);
   const nextKept = after.filter((block) => block !== newBlock);
+  const page = document.URL.split('#')[0];
   if (kept.length !== nextKept.length) throw changedView();
   for (const [i, block] of kept.entries()) {
-    for (const link of block.content.querySelectorAll('a[href^="#"]')) {
-      const id = fragmentId(link.getAttribute('href')!);
-      if (priorTargets.get(id) !== nextTargets.get(id)) throw changedView();
+    for (const link of block.content.querySelectorAll('a[href*="#"]')) {
+      const id = fragmentId(link.getAttribute('href')!, page);
+      if (!id) continue;
+      const prior = priorTargets.get(id);
+      const next = nextTargets.get(id);
+      // Generated IDs can be reassigned within the replacement, with no stable heading identity.
+      if (prior === null || next === null)
+        throw new Error('Another part of the plan links into this city. Review the whole trip');
+      if (prior !== next) throw changedView();
     }
     // The automatic contents list regenerates both sides of its links together.
     for (const section of [block, nextKept[i]])

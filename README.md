@@ -331,8 +331,10 @@ subscription.**
      cannot hide a name) names another city, when either holds raw HTML, or
      when the rendered page would show a level-1 heading the plan is not read
      by or any other part would show differently in **All cities** or a city
-     filter. This includes an existing link that would lose its heading or
-     jump to the wrong one, or an overview that would leave a city filter.
+     filter. A link written in the overview or another city that jumps into
+     the block being replaced or added also requires whole-trip review. Links that
+     still reach the same place in the retained plan can stay, and the
+     automatic contents list keeps working.
      Applying a paste leaves an Edit plan
      draft in place, to reopen against the plan it was written on.
      Reading is unchanged: a city's plan is every `# heading` that contains

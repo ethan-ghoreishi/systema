@@ -911,11 +911,15 @@ test('one-city Apply preserves other rendered plans and refuses ambiguous headin
   // A caller bypassing preview still cannot write a plan that changes another view.
   const write = async (draft: string) => page.evaluate(async ({ trip, draft }) => {
     const { db } = await import('/src/lib/db.ts');
-    const { savePlanRevision } = await import('/src/lib/plan-revision.ts');
+    const { extractStopsFromPlan } = await import('/src/lib/stops.ts');
+    const { reviewMatches, savePlanRevision } = await import('/src/lib/plan-revision.ts');
     const row = (await db.trips.get(trip))!;
     const cities = await db.cities.where('tripId').equals(trip).sortBy('order');
+    const stops = await db.stops.where('tripId').equals(trip).sortBy('order');
+    const candidates = extractStopsFromPlan(`# Verona\n${draft}`, cities.map((c) => c.name));
+    const matches = reviewMatches(candidates, stops, cities, 'Verona');
     try {
-      await savePlanRevision(row, draft, [], [], [], cities, row.planText, 'Verona');
+      await savePlanRevision(row, draft, candidates, matches, stops, cities, row.planText, 'Verona');
       return '';
     } catch (err) {
       return String(err);
@@ -927,15 +931,42 @@ test('one-city Apply preserves other rendered plans and refuses ambiguous headin
   await dialog.getByRole('button', { name: 'Apply plan' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(prose.locator('#route-1')).toHaveText('Route');
-  await page.evaluate(async ({ trip, firstMissing }) => {
+  const saveFixture = (planText: string) => page.evaluate(async ({ trip, planText }) => {
     const { updateTrip } = await import('/src/lib/trips.ts');
-    await updateTrip(trip, { planText: firstMissing });
-  }, { trip, firstMissing });
+    await updateTrip(trip, { planText });
+  }, { trip, planText });
+  await saveFixture(firstMissing);
   await page.locator('.city-filter').getByRole('button', { name: 'Tirana', exact: true }).click();
   await expect(prose).toContainText('Overview.');
   await expect(prose.getByRole('link', { name: 'map' })).toHaveAttribute('href', 'https://example.com/map');
   await refuse('## Walk\n### Arena', /change how another part/);
   expect((await tripState(page, trip)).planText).toBe(firstMissing);
+
+  const route = '## Route\n### Gate #2\nNorth gate\n### Gate 2\nSouth gate';
+  const swapped = '## Route\n### Gate 2\nSouth gate\n### Gate #2\nNorth gate';
+  const linked = `# Verona\n${route}\n\n# Tirana\n[Jump to gate](#gate-2-1)`;
+  await saveFixture(linked);
+  await page.locator('.city-filter').getByRole('button', { name: 'All cities' }).click();
+  const target = () => prose.getByRole('link', { name: 'Jump to gate' }).evaluate((link) => {
+    const fragment = decodeURIComponent((link as HTMLAnchorElement).hash.slice(1));
+    return link.ownerDocument.getElementById(fragment)?.textContent ?? null;
+  });
+  await expect.poll(target).toBe('Gate 2');
+  const beforeLink = await tripState(page, trip);
+  const crossCityLink = /another part of the plan links into this city/i;
+  await refuse(swapped, crossCityLink);
+  await refuse(`${route} after dark`, crossCityLink);
+  expect(await write(swapped)).toMatch(crossCityLink);
+  expect(await tripState(page, trip)).toEqual(beforeLink);
+  await expect.poll(target).toBe('Gate 2');
+
+  // A reference link in the overview can acquire a target only after replacement.
+  const missingTarget = `[Jump to gate][gate]\n\n[gate]: ${page.url().split('#')[0]}#ga%74e-2-1\n\n` +
+    '# Verona\n## Route\n### Arena\n\n# Tirana\n### Pyramid';
+  await saveFixture(missingTarget);
+  await expect.poll(target).toBeNull();
+  await refuse(swapped, crossCityLink);
+  expect((await tripState(page, trip)).planText).toBe(missingTarget);
 });
 
 test('Extract Stops refuses stale text before adding places or filling guides', async ({ page }) => {
@@ -1049,6 +1080,26 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
   const prompted = await tripState(page, viaPrompt.trip);
   expect(prompted.planText).toBe(after.planText);
   expect(prompted.stops).toEqual(after.stops);
+
+  const linkedPlan = prompted.planText.replace('# Tirana\n', '# Tirana\n[Jump to Arena](#arena)\n\n');
+  await page.evaluate(async ({ trip, planText }) => {
+    const { updateTrip } = await import('/src/lib/trips.ts');
+    await updateTrip(trip, { planText });
+  }, { trip: viaPrompt.trip, planText: linkedPlan });
+  await page.getByRole('button', { name: 'Paste Verona plan' }).click();
+  const linkedDraft = sheet.getByLabel('Plan text', { exact: true });
+  await linkedDraft.fill(paste);
+  await review.click();
+  await expect(sheet.getByRole('alert')).toContainText('Another part of the plan links into this city');
+  await expect(review).toBeDisabled();
+  await expect(linkedDraft).toHaveValue(paste);
+  await selection.selectOption({ label: "The whole trip's plan" });
+  await linkedDraft.fill(linkedPlan);
+  await expect(review).toBeEnabled();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  const linkedState = await tripState(page, viaPrompt.trip);
+  expect(linkedState.planText).toBe(linkedPlan);
+  expect(linkedState.raw).toEqual(prompted.raw);
 
   // Saved Tirana text under a lower heading inside Verona's block cannot be told
   // apart from Verona's: a one-city Apply would delete it, so the review refuses,

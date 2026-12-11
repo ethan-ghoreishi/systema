@@ -1,6 +1,6 @@
 ---
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-at: 2026-12-11T20:34:19.773Z
+at: 2026-12-11T20:42:32.975Z
 by: agent
 none: false
 entries:
@@ -75,17 +75,6 @@ entries:
     steps: []
     reverify: []
     truthHash: 6862cdcff09765437a2b35e37a71e279df6402039540e92b15bc62ba37c46f6b
-  - flowId: research-and-revise-trip-plan
-    status: truth-proposed
-    reason: Preview and Apply check the actual all-cities rendering, existing
-      fragment targets and other city filters. Displayed headings are checked
-      for names joined by invisible characters. The reviewed draft and existing
-      scope remain available on refusal.
-    steps:
-      - 2
-      - 3
-    reverify: []
-    truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
   - flowId: follow-stops-and-record-visits
     status: truth-proposed
     reason: Extraction, saved-plan Review Stops, new-place detection and guide
@@ -105,6 +94,18 @@ entries:
       - 1
     reverify: []
     truthHash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
+  - flowId: research-and-revise-trip-plan
+    status: truth-proposed
+    reason: Plan and Research share the same preview and Apply guard. A written jump
+      from retained content into the selected city requires whole-trip review
+      whether it already resolves there or the edit would create that target.
+      Other plan links and the generated contents list remain usable. A refusal
+      keeps the draft and leaves the saved plan and Stops untouched.
+    steps:
+      - 2
+      - 3
+    reverify: []
+    truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
 ---
 
 ## capture-moments-and-photos — mechanics-updated
@@ -143,12 +144,6 @@ Opening an earlier Finder entry reads the original destination. Backup and resto
 
 Rule actions read the stored legs. Reword and recovery editors retain their draft until saved or cancelled. Preparation and documents use a recorded start or a timely, confirmed ride.
 
-## research-and-revise-trip-plan — truth-proposed
-
-Preview and Apply check the actual all-cities rendering, existing fragment targets and other city filters. Displayed headings are checked for names joined by invisible characters. The reviewed draft and existing scope remain available on refusal.
-
-Steps: 2, 3
-
 ## follow-stops-and-record-visits — truth-proposed
 
 Extraction, saved-plan Review Stops, new-place detection and guide backfill share the ordered Stop candidates. An independent Day section contributes places before or after Route; a day under an unrelated section does not.
@@ -158,4 +153,10 @@ Extraction, saved-plan Review Stops, new-place detection and guide backfill shar
 Paste and file selection use the opening header to select one format. Notes cannot start a second table. A truncated numbered header reports its physical line with the saved CSV fallback. Destination and option identities stay as stored.
 
 Steps: 1
+
+## research-and-revise-trip-plan — truth-proposed
+
+Plan and Research share the same preview and Apply guard. A written jump from retained content into the selected city requires whole-trip review whether it already resolves there or the edit would create that target. Other plan links and the generated contents list remain usable. A refusal keeps the draft and leaves the saved plan and Stops untouched.
+
+Steps: 2, 3
 
