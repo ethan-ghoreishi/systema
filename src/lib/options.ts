@@ -234,16 +234,22 @@ function fromTabView(src: string): string | null {
  * Read a saved delimited table, including cells framed by quotes. The raw
  * numbered clipboard view has its own row boundary and bypasses quoting.
  */
-function tableRows(src: string, delimiter: string, numberedCsv = false): { rows: string[][]; tabs: number } {
+function tableRows(
+  src: string,
+  delimiter: string,
+  numberedCsv = false,
+): { rows: string[][]; tabs: number } {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
   let quoted = false;
+  let closedQuote = false;
   let fresh = true; // nothing of this cell read yet
   let tabs = 0;
   const endCell = () => {
     row.push(cell.trim());
     cell = '';
+    closedQuote = false;
     fresh = true;
   };
   let line = 1;
@@ -268,8 +274,10 @@ function tableRows(src: string, delimiter: string, numberedCsv = false): { rows:
       if (ch === '"' && src[i + 1] === '"') {
         cell += '"';
         i += 1;
-      } else if (ch === '"') quoted = false;
-      else cell += ch;
+      } else if (ch === '"') {
+        quoted = false;
+        closedQuote = true;
+      } else cell += ch;
     } else if (ch === '"' && fresh) {
       quoted = true;
       fresh = false;
@@ -277,15 +285,21 @@ function tableRows(src: string, delimiter: string, numberedCsv = false): { rows:
     else if (ch === '\n') {
       endRow();
     } else {
+      if (numberedCsv && (closedQuote || ch === '"'))
+        throw new OptionParseError(
+          `Line ${line} of that copy has an invalid quoted cell. Pick the .csv file the search saved.`,
+        );
       cell += ch;
       fresh = false;
     }
     if (ch === '\n') line += 1;
   }
-  if (quoted)
-    throw new OptionParseError(
-      'A quotation mark in that table is never closed, so its rows cannot be told apart. Pick the .csv file the search saved instead.',
-    );
+  if (quoted) {
+    const reason = numberedCsv
+      ? `Line ${start} of that copy starts a quoted cell that never closes.`
+      : 'A quotation mark in that table is never closed, so its rows cannot be told apart.';
+    throw new OptionParseError(`${reason} Pick the .csv file the search saved instead.`);
+  }
   if (cell || row.length || !src.endsWith('\n')) endRow();
   return { rows: numberedCsv ? rows : rows.filter((r) => r.some((c) => c)), tabs };
 }

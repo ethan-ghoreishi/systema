@@ -104,8 +104,6 @@
   // itself has to survive leaving this tab (device-local, this session).
   const draftKey = untrack(() => `plan:${trip.id}:draft`);
   $effect(() => {
-    // The saved text it was started from: a draft never comes back over a plan
-    // that has changed since (a sync, or a city pasted on the prompt screen).
     if (editing === 'planText') remember(draftKey, { base: original, draft });
   });
   let saveError = $state('');
@@ -127,6 +125,9 @@
   // The text when this edit began: autosave is per keystroke, so this is the
   // way back from an accidental select-all-and-paste.
   let original = $state('');
+  const staleDraft = $derived(
+    editing === 'planText' && draft !== original && trip.planText !== original,
+  );
   async function undoEdits() {
     const what = editing === 'journalText' ? 'journal' : 'plan';
     if (confirm(`Undo every change made since you started editing this ${what}?`)) {
@@ -142,7 +143,10 @@
     if (field === 'planText') {
       view = 'plan';
       const kept = recall<{ base: string; draft: string } | null>(draftKey, null);
-      if (kept && kept.base === text && kept.draft !== text) draft = kept.draft;
+      if (kept && kept.draft !== kept.base) {
+        original = kept.base;
+        draft = kept.draft;
+      }
     }
     editing = field;
   }
@@ -154,6 +158,7 @@
     )
       return;
     if (editing === 'planText') {
+      if (staleDraft) return;
       if (draft !== original) revising = true;
       else {
         remember(draftKey, null);
@@ -267,13 +272,25 @@
       </p>
     {/if}
     {#if saveError}<p role="alert" class="hint hint--warn">{saveError}</p>{/if}
+    {#if staleDraft}
+      <p role="alert" class="hint hint--warn">
+        The saved plan changed. Copy any text you want to keep before loading the saved plan.
+      </p>
+    {/if}
     <div class="save-bar">
-      <button class="btn btn--primary" onclick={done}
+      <button class="btn btn--primary" disabled={staleDraft} onclick={done}
         >{editing !== 'planText' || draft === original
           ? 'Done'
           : samePlanPlaces(original, draft, cities) ? 'Review Stops' : 'Review Stops for whole trip'}</button
       >
-      {#if draft !== original}
+      {#if staleDraft}
+        <button class="btn btn--ghost" onclick={() => {
+          original = trip.planText;
+          draft = original;
+        }}>
+          Discard draft and load saved plan
+        </button>
+      {:else if draft !== original}
         <button class="btn btn--ghost" onclick={undoEdits}>Undo changes</button>
       {/if}
       <span class="hint"

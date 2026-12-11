@@ -447,12 +447,19 @@ function resolveCity(headingText: string, knownCities: string[]): string | undef
  * section — so two full plans pasted together both contribute — and falls back
  * to deeper non-section headings. Each candidate is tagged with `city`.
  */
-function extractFromBlock(sections: Section[], city: string | undefined): StopCandidate[] {
+function extractFromBlock(
+  sections: Section[],
+  city: string | undefined,
+  cityDepth: number,
+): StopCandidate[] {
   const out: StopCandidate[] = [];
 
   const routeIdxs: number[] = [];
   sections.forEach((s, i) => {
-    if (s.depth <= 2 && /^(?:(?:the|walking)\s+)?(?:route|stops|day-by-day|walk)\b/i.test(s.text))
+    if (
+      s.depth <= Math.max(2, cityDepth + 1) &&
+      /^(?:(?:the|walking)\s+)?(?:route|stops|day-by-day|walk)\b/i.test(s.text)
+    )
       routeIdxs.push(i);
   });
 
@@ -483,7 +490,7 @@ function extractFromBlock(sections: Section[], city: string | undefined): StopCa
 
   // Fallback: deepest-level headings that don't look like plan sections.
   if (out.length === 0) {
-    for (const depth of [3, 2]) {
+    for (const depth of cityDepth > 1 ? [cityDepth + 1] : [3, 2]) {
       const cands = sections
         .filter((s) => s.depth === depth && !NON_STOP.test(s.text) && !DAY_HEAD.test(s.text))
         .map((s) => ({ ...toCandidate(s.text, s.body), city }));
@@ -502,41 +509,29 @@ function extractFromBlock(sections: Section[], city: string | undefined): StopCa
  *
  * Preferred shape (what the research-prompt builder asks Claude for): a
  * `## Route` section where every stop is a `###` heading with its notes below.
- * For multi-city trips the plan is split into `# <City>` blocks (one per city,
- * possibly generated in separate phases and pasted together) and every block is
- * scanned, so no city is ever dropped. Falls back to deeper headings that don't
- * look like plan sections. Misreads are edited by hand.
+ * Every city block is scanned, including returning visits and older headings.
+ * Falls back to deeper headings that don't look like plan sections.
  */
 export function extractStopsFromPlan(
   planText: string,
   knownCities: string[] = [],
 ): StopCandidate[] {
-  const sections = extractSections(planText);
-  if (sections.length === 0) return [];
-
+  const sections = extractSections(planText, knownCities);
   const candidates: StopCandidate[] = [];
-
-  if (sections.some((s) => s.depth === 1)) {
-    // Split into `# <City>` blocks; content before the first h1 is city-less.
-    let currentCity: string | undefined;
-    let block: Section[] = [];
-    const flush = () => {
-      if (block.length) candidates.push(...extractFromBlock(block, currentCity));
+  let city: string | undefined;
+  let cityDepth = 0;
+  let block: Section[] = [];
+  for (const section of sections) {
+    if (section.cityHeading !== undefined) {
+      candidates.push(...extractFromBlock(block, city, cityDepth));
+      city = resolveCity(section.cityHeading, knownCities);
+      cityDepth = section.depth;
       block = [];
-    };
-    for (const s of sections) {
-      if (s.depth === 1) {
-        flush();
-        currentCity = resolveCity(s.text, knownCities);
-      } else {
-        block.push(s);
-      }
+    } else {
+      block.push(section);
     }
-    flush();
-  } else {
-    candidates.push(...extractFromBlock(sections, undefined));
   }
-
+  candidates.push(...extractFromBlock(block, city, cityDepth));
   return candidates.filter((c) => c.name.length > 0);
 }
 

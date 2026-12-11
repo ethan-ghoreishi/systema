@@ -124,14 +124,15 @@ function destinationFor(
   const candidates = opps.filter((o) => !NUMBERED.test(o.city) && destinationName(o.city) === city);
   const country = destinationName(row.country);
   const exact = candidates.find((o) => destinationName(o.country) === country);
-  if (exact) return exact;
+  // Filling a blank country would reinterpret every trip linked to that destination.
+  if (exact || country) return exact;
   const countries = new Set(
     [...candidates, ...context.filter((r) => destinationName(r.city) === city)]
       .map((r) => destinationName(r.country))
       .filter(Boolean),
   );
   if (countries.size !== 1) return undefined;
-  return country ? candidates.find((o) => !destinationName(o.country)) : candidates[0];
+  return candidates[0];
 }
 
 /** A newer quote refreshes the same services, leaving alternatives side by side. */
@@ -209,7 +210,6 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
         }
       }
       opp.options = options;
-      if (!opp.country && group[0].country?.trim()) opp.country = group[0].country.trim();
       await db.opportunities.put({ ...opp, updatedAt: Date.now() });
     }
   });

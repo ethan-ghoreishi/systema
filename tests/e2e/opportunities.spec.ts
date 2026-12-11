@@ -340,6 +340,11 @@ test('a Finder preview preserves literal quotes and refuses an unmarked clipboar
   await read.click();
   await expect(sheet.getByRole('alert')).toContainText(/Line 3.*cells/);
   await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  const other = row.replace('Testhaven', 'Another city');
+  await table.fill(`\t${header}\n1\t${row}"clipped note\n2\t${other}"valid note"`);
+  await read.click();
+  await expect(sheet.getByRole('alert')).toContainText(/Line 3.*invalid quoted cell/);
+  await expect(sheet.locator('.finder-row')).toHaveCount(0);
   await table.fill(copy);
   await read.click();
   await expect(sheet.locator('.finder-row')).toContainText('Testhaven');
@@ -2057,4 +2062,64 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   expect(after.destinations.filter((o) => o.id !== first.id)).toEqual(afterChoice.destinations);
   expect(after.trips).toEqual(afterChoice.trips);
   expect(after.settings).toEqual(afterChoice.settings);
+});
+
+test('Finder imports cannot supply country evidence for an earlier completed trip', async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => { (window as any).copiedPrompt = text; } },
+    }),
+  );
+  await page.goto('/');
+  const known = ROWS.split('\n')[2].replace('Nantes,France,', 'Valencia,Spain,');
+  const copy = `\t${HEAD}\n1\t${known}`;
+  const before = await page.evaluate(async (copy) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { parseFinderCsv } = await import('/src/lib/options.ts');
+    const { chooseOption } = await import('/src/lib/opportunities.ts');
+    const option = parseFinderCsv(copy).rows[0].option;
+    const source = { id: 'old', city: 'Valencia', options: [option], createdAt: 1 };
+    await db.opportunities.bulkPut([
+      source,
+      { ...source, id: 'es', city: '1\tValencia', country: 'Spain' },
+      { ...source, id: 've', city: '2\tValencia', country: 'Venezuela' },
+    ]);
+    const { tripId } = await chooseOption(source, option);
+    const leg = (await db.cities.where('tripId').equals(tripId).toArray())[0];
+    await db.cities.update(leg.id, { tz: 'America/Caracas', currency: 'VES' });
+    await db.trips.update(tripId, { status: 'done' });
+    return await db.opportunities.get(source.id);
+  }, copy);
+
+  const prompt = async (id: string, wording: string) => {
+    await page.goto(`/#/opp/${id}`);
+    await page.getByRole('button', { name: 'Copy a prompt' }).click();
+    expect(await page.evaluate(() => (window as any).copiedPrompt)).toContain(wording);
+  };
+  const unconfirmed = 'There is no confirmed previous visit to Valencia';
+  await prompt('old', 'I have been to Valencia before');
+  await prompt('es', unconfirmed);
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Add a finder search' }).click();
+  const sheet = page.locator('dialog[open]');
+  await sheet.locator('summary', { hasText: 'Or paste the table' }).click();
+  await sheet.getByLabel('Finder table').fill(copy);
+  await sheet.getByRole('button', { name: 'Read the table' }).click();
+  await expect(sheet.locator('.finder-row')).toContainText('Valencia');
+  await expect(sheet.getByText(/Already listed/)).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Add 1', exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+
+  await prompt('es', unconfirmed);
+  await prompt('ve', unconfirmed);
+  await prompt('old', 'I have been to Valencia before');
+  const after = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const destinations = await db.opportunities.toArray();
+    return { original: destinations.find((o) => o.id === 'old'), fresh: destinations.find((o) => o.city === 'Valencia' && o.country === 'Spain') };
+  });
+  expect(after.original).toEqual(before);
+  expect(after.fresh?.id).toBeTruthy();
+  await prompt(after.fresh!.id, unconfirmed);
 });

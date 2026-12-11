@@ -167,6 +167,26 @@ describe('replaceCityBlock — paste one city at a time', () => {
     expect(() => replaceCityBlock('# Verona / Tirana2027\nPyramid', 'Verona', 'new', names)).toThrow();
   });
 
+  it('uses city ownership at every heading level while leaving route headings inside the city', () => {
+    const names = ['Verona', 'Tirana'];
+    const answer = '# Verona\n## Route\n### Verona Arena\nNew';
+    for (const heading of ['## Tirana', 'Tirana\n------', '### A day in Tirana', '#### TiranaWeekend']) {
+      const other = `${heading}\n##### Pyramid\nKeep this  \n`;
+      const base = `Overview\n\n# Verona\nOld\n\n${other}`;
+      const saved = replaceCityBlock(base, 'Verona', answer, names);
+      expect(saved).toBe(`Overview\n\n${answer}\n\n${other}`);
+      expect(cityBlock(saved, 'Tirana', names)).toBe(other.trimEnd());
+      expect(cityBlock(saved, 'Verona', names)).toBe(answer);
+      expect(() => replaceCityBlock(base, 'Verona', other, names)).toThrow(/Use one heading/);
+    }
+    for (const heading of ['## **Tirana**', '> ### Tirana', '## Verona / tiranaWeekend'])
+      expect(() => replaceCityBlock('# Verona\nOld', 'Verona', `${heading}\n### Pyramid`, names)).toThrow();
+    const ambiguous = '## Another morning in Tirana\nA walk by the river';
+    expect(() => replaceCityBlock(`# Verona\nOld\n${ambiguous}`, 'Verona', answer, names)).toThrow(/could belong/);
+    expect(() => replaceCityBlock('# Verona\nOld', 'Verona', `${answer}\n${ambiguous}`, names)).toThrow(/could belong/);
+    expect(() => replaceCityBlock(`# Verona\nOld\n${ambiguous}`, 'Tirana', 'Pyramid', names)).toThrow(/could already belong/);
+  });
+
   it('counts a city inside a longer one it names once', () => {
     expect(citiesNamed('Bologna Centrale at dawn', ['Bologna', 'Bologna Centrale'])).toEqual([
       'Bologna Centrale',

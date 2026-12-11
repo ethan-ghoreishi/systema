@@ -82,7 +82,8 @@ subscription.**
   a line break, use the saved CSV or JupyterLab's Tab view. The Comma view
   cannot tell an unnumbered continuation from a damaged row, so the preview
   names the line and asks for the CSV or Tab view. A stray tab in a comma cell
-  or a truncated numbered row is refused before import. Complete rows from an
+  or malformed quoting in a numbered Tab-view row is refused before import.
+  Both views refuse truncated numbered rows. Complete rows from an
   unfinished search still count towards the preview's skipped rows.
 
   On Home, **Earlier Finder imports** opens destinations whose names once
@@ -93,7 +94,9 @@ subscription.**
   IDs and notes. Each earlier entry has its own link and import number, even
   when two source rows had the same number. A completed trip linked to an
   earlier entry counts as a visit for another entry with the same city and
-  known country. Choosing an option still belongs to its original entry.
+  known country. A known-country import keeps a countryless destination
+  separate, so it cannot give a country to earlier linked trips. Choosing an
+  option still belongs to its original entry.
   A table that can't be
   lined up is refused — as is one with two headings for one column (`Out date`
   and `Out Date`) or a time no clock shows. A blank return day stays unknown. The search's price map and its older calendar exports
@@ -312,15 +315,18 @@ subscription.**
      trip returns to the selected city, keep the draft and correct it or choose
      whole-trip review. All visits remain visible in the Plan filter and city
      prompt, including older headings such as **A morning in Verona** or
-     **Verona2027**. City boundaries follow rendered Markdown headings,
-     including underlined titles. If the boundary is uncertain, use whole-trip
+     **Verona2027** or **VeronaWeekend**. City boundaries follow rendered Markdown
+     headings at any level, including underlined titles. If a heading could
+     belong to another city or the boundary is uncertain, use whole-trip
      review. A recovered Stop can keep its visit and Moment link even when
      its original city heading was recorded before the trip had legs.
      **Edit plan** saves formatting verbatim when the extracted places are
      the same. For changes to the route, use **Review Stops for whole trip**.
      **Review Stops from plan** on the Stops tab uses the saved text. Apply
      checks that the saved plan, legs and Stops still match the review. If
-     they changed, the draft stays available. Re-paste a missing city's plan
+     they changed, the draft stays available. If the saved plan changed while
+     you were away from **Edit plan**, reopening shows your draft for copying
+     and offers to load the saved plan. Re-paste a missing city's plan
      to bring back its places and history from **Kept off the route**.
      When two of your places could be the same plan entry (a city the trip
      returns to, or a renamed place), the review asks which one it is, or

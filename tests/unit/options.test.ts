@@ -1018,6 +1018,11 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
     .replace('"lands MXP, returns from MXP"', '"""Check"""');
   const quotedFile = [header, quotedFirst, commaCity].join('\n');
   const quotedTabView = `\t${header}\n1\t${quotedFirst}\n2\t${commaCity}\n`;
+  const clippedNote = `${first}"clipped note`;
+  const validNote = second.replace('"lands MXP, returns from MXP"', '"valid note"');
+  refuse(`\t${header}\n1\t${clippedNote}\n2\t${validNote}`, /Line 3.*quot.*Pick the \.csv/i);
+  refuse(`\t${header}\n1\t${first}"valid" extra`, /Line 2.*quot.*Pick the \.csv/i);
+  refuse(`\t${header}\n1\t${first}bare"quote`, /Line 2.*quot.*Pick the \.csv/i);
   const quotedCommaView = [
     ['', ...cells(header)],
     ['1', ...cells(quotedFirst)],
