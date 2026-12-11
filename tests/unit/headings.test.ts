@@ -10,7 +10,7 @@ import {
   plansByCity,
 } from '../../src/lib/headings';
 import { extractStopsFromPlan, guideBackfill, newStopCandidates } from '../../src/lib/stops';
-import { samePlanPlaces, scopePool } from '../../src/lib/plan-revision';
+import { revisedStop, samePlanPlaces, scopePool } from '../../src/lib/plan-revision';
 import type { City, Stop } from '../../src/lib/db';
 
 const replaceCityBlock = (...args: Parameters<typeof composeCityBlock>) => composeCityBlock(...args).text;
@@ -257,6 +257,7 @@ it("reads a returning city's day-nested places in every consumer", () => {
     `## Day 1\n### Coffee House\n## Day 2\n${place(4)}`,
     `${route}\n### Day 2\n${place(4)}`,
     `${route}\n### Day 2\n${place(5)}`,
+    `## Route\n${place(4)}\n### Coffee House`, // directly inside Route, a level skipped
   ]) {
     const returned = prefix + layout;
     expect(praterOf(returned)).toMatchObject(whole);
@@ -273,6 +274,30 @@ it("reads a returning city's day-nested places in every consumer", () => {
   expect(praterOf(`${prefix}### Coffee House\n${place(3)}`)).toEqual({
     name: 'Prater', notes: '', checklist: [], city: 'Vienna',
   });
+
+  // A trip extracted before this reading: the previous fallback read a day's
+  // place without its nested details, and missed a place a level down. The
+  // first revision fills only what the traveller left as the plan wrote it.
+  const upgraded = `${prefix}## Day 1\n### Prater\nWheel\n${visit(4)}\n### Hofburg\nPalace\n${visit(4)}` +
+    '\n## Day 2\n#### Augarten\nPorcelain';
+  const [, , nextPrater, nextHofburg] = extractStopsFromPlan(upgraded, names);
+  const before = (name: string, notes: string) =>
+    ({ id: name, name, notes, cityId: null, checklist: [], planSource: { name, notes, checklist: [], city: 'Vienna' } }) as unknown as Stop;
+  const left = { ...before('Prater', 'Wheel'), visited: true, checklist: [{ id: 'own', text: 'Photo', done: true }] };
+  const edited = {
+    ...before('Hofburg', 'Palace'), notes: 'My notes', bookAhead: 'Booked already', guide: { anchor: 'Mine' }, lat: 1, lng: 2,
+  };
+  expect(revisedStop(left, nextPrater)).toMatchObject({
+    notes: 'Wheel\n\n#### Visit details', guide: { anchor: 'Big wheel' }, bookAhead: 'Wheel tickets',
+    lat: 48.2166, lng: 16.3958, visited: true,
+    checklist: [{ id: 'own', text: 'Photo', done: true }, { text: 'Ride at dusk', done: false, fromPlan: true }],
+  });
+  expect(revisedStop(edited, nextHofburg)).toMatchObject({
+    notes: 'My notes', bookAhead: 'Booked already', guide: { anchor: 'Mine' }, lat: 1, lng: 2,
+    checklist: [{ text: 'Ride at dusk', done: false, fromPlan: true }],
+  });
+  expect(newStopCandidates(upgraded, [left, edited], names).map((c) => c.name))
+    .toEqual(['Belvedere', 'Fortress', 'Augarten']);
 });
 
 describe('a one-city write changes only its own block, or refuses', () => {
