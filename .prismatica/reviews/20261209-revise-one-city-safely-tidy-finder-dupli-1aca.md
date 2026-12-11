@@ -1,81 +1,75 @@
 ---
 id: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-patchId: cb21b535781ac01823093d51bc403e2b85b389c0
+patchId: ef103438db0bc8df7cec35cdf231602aa81aec43
 reviewer: codex
 state: sealed
 verdict: request_changes
 findings:
   - family: Scoped plan text agrees with the reviewed scope and saved base
-    summary: P1. Keep mixed-heading edits within their affected cities or ask for a
-      whole-trip decision. Bind a city paste to its saved base when the paste
-      opens. Align the Plan tab and Flow documentation with the actual entry
-      points.
-    counterexample: "On Verona–Tirana, add # Transport notes inside the Verona edit.
-      The shared save treats this as whole-trip and resets Tirana's hand order
-      from Square, Pyramid to Pyramid, Square. A newer Verona plan received
-      while the Prompt paste is open also becomes the unchecked base when Review
-      opens."
+    summary: P1. Reject ambiguous multi-city headings regardless of case and
+      preserve intentional edits to a city's Markdown layout.
+    counterexample: "On Verona–Tirana, # Verona / tirana automatically chooses
+      Verona and can replace its plan without a scope decision. In Edit plan,
+      joining paragraphs under Verona's History section produces an empty scope
+      and Apply restores the deleted blank line."
   - family: Repeated-city plans remain readable and complete in every consumer
-    summary: P1. Agree on city-heading ownership across the Plan filter, cityBlock
-      readers, revision helpers and Stop extraction. Verify qualified headings
-      and short names as well as identical repeated headings.
-    counterexample: "On a trip including Venice, Nice and Tours, # Venice — tours
-      contains the Arsenal. The Venice filter omits it and a separate chip
-      appears, while the Venice enrichment prompt and Stop extractor include it.
-      The same text cannot be scoped automatically."
+    summary: P1. Preserve each visit's extracted places when composing a city
+      answer. Check existing plan readers and derived plan needs against legacy
+      headings.
+    counterexample: "Paste two Verona blocks, with Arena in an explicit Route in the
+      first and Castelvecchio under a fallback H2 in the second. Both are
+      extracted separately. Composition demotes the second H1, so Apply puts the
+      still-listed, visited Castelvecchio off route. Also, # Day 1 in Verona now
+      reopens Verona's derived plan need on existing data."
   - family: Finder copies preserve fields and refuse stray tabs
-    summary: P1. Preserve literal quotes in the numbered Comma view and define a
-      safe continuation boundary. Verify both JupyterLab shapes against the
-      saved file and check malformed rows at the import preview.
-    counterexample: A saved CSV Notes cell containing literal double quotes around
-      Check parses with the quotes. The numbered TSV for the same cell strips
-      them. A bare Truncated city line appended after a valid numbered row is
-      accepted as its Notes continuation.
+    summary: P2. Prove numbered row boundaries before caption filtering or
+      unfinished-search skipping.
+    counterexample: After one valid numbered Comma-view row, a numbered row
+      consisting only of the text 3 rows × 7 columns disappears without a skip.
+      A second numbered row clipped immediately after its valid outbound date is
+      accepted as a no-flight result.
   - family: Finder tidy preserves chosen option identity across sync and replay
-    summary: P1. Require evidence of the actual option and destination for both
-      direct tidy moves and late repair. Verify the destination and option pair
-      in every consumer.
-    counterexample: Two tidies preserve B as X~n33 and an offline edit C as X~n33~2.
-      If a trip chosen from C arrives after the second tidy and only its old IDs
-      remain, repair chooses B. With only a same-name Belgian holder for a
-      missing French choice, repair links across countries. Direct tidy also
-      points a trip whose source option was already deleted at a survivor's
-      unrelated X. Opportunity option badges and removal copy look up only
-      optionId.
+    summary: P1. Make independently tidied variants keep distinct identities through
+      sync. Use contemporaneous evidence for an observed move and cover late
+      destination-only links.
+    counterexample: Two devices tidy different versions of b/X into a/X~b before
+      syncing. Sync keeps one option variant live; both trips then appear chosen
+      from that variant and neither is offered repair. A returned source that is
+      present alongside its freshly chosen trip also loses the link when
+      historical receipts disagree. A destination-only trip arriving after tidy
+      has no repair path.
   - family: Finder tidy preserves every distinct research entry
-    summary: P1. Preserve legitimate source text containing the tidy separator, with
-      whole-entry comparison and replay proof.
-    counterexample: The survivor holds A. A numbered source holds A, a standalone ⁂
-      line, then A. Tidy interprets the user's marker as its own, deletes the
-      source, and leaves only A.
+    summary: P1. Verify research through editing, replay and explicit removal,
+      including the contents copied into the tidy record.
+    counterexample: An open survivor editor saves its pre-tidy text over a newly
+      appended source entry after sync. Editing the merged text and replaying
+      the original source can also append the same entry again. The raw research
+      and option content in tidy receipts remains in current backup and sync
+      data after deleting the destination or option.
   - family: Personal preparation actions target current line identity and retain a
       failed draft
-    summary: P2. Reject actions aimed at a detectably replaced line while keeping
-      typed words. Cover tick, skip, restore, delete and reword together.
-    counterexample: Keep an editor for Pack in Other open. Delete Pack elsewhere and
-      re-add the same words in Packing. The stale editor renames the replacement
-      to Pack camera and clears its draft instead of refusing. The stored line
-      check also lets stale tick, skip, restore and delete target the
-      replacement.
+    summary: P2. Keep unsubmitted text through overlapping actions and delayed
+      saves, including suggested adds and orphan recovery.
+    counterexample: "Type Pack camera and tap a suggestion before saving: the
+      suggestion is added and Pack camera is cleared. With a delayed save, text
+      typed after submitting Add is cleared on completion, and a completed
+      reword or Add as a new line can close a newer editor."
   - family: Travel disclosures follow trip state and explicit choices
-    summary: P2. Use the zone of the actual start evidence and keep suspect transfer
-      times from advancing the fold. Verify documents, Getting ready and Stops
-      together.
-    counterexample: With only a 12 March New York arrival day, documents and Getting
-      ready switch on 11 March at 20:00 New York time. A 07:00 transfer entered
-      against a 06:30 departure is treated as the day before for all three
-      disclosures, although readiness flags it as suspect.
+    summary: P2. Use the recorded start for the prep window and agree with readiness
+      about a suspect ride.
+    counterexample: A 10:00 flight with a ride arriving at 09:50 and a 60-minute
+      airport buffer looks suspect in readiness but folds Tickets and documents,
+      Getting ready and the previous Stops leg before departure. A date-only 12
+      March trip can still have Getting ready folded on 10 March.
   - family: Every prompt uses current party size for app-default companions
-    summary: P2. Derive app-default wording without mutating active input and
-      preserve current saved answers on every prompt output and copy save.
-    counterexample: On a party-of-2 trip, type party of 3, including a child
-      character by character. The effect rewrites the field at the party of 3
-      prefix. Separately, an open phone prompt can ignore a newly synced custom
-      companions answer and overwrite it on copy because both copy paths save
-      the entire cached form.
-createdAt: 2026-12-10T19:26:16.531Z
-sealedAt: 2026-12-10T19:37:44.689Z
+    summary: P2. Apply default normalisation to saved defaults and preserve a
+      currently edited companions answer in every output.
+    counterexample: On a party-of-2 trip type party of 3 into Companions. The field
+      shows the typed words, but preview, city copy, whole-trip copy and
+      download say travelling as a party of 2.
+createdAt: 2026-12-11T00:21:25.644Z
+sealedAt: 2026-12-11T00:37:18.772Z
 ---
 
 # Review: Revise one city safely, tidy Finder duplicates, and keep the itinerary close while travelling
@@ -89,14 +83,18 @@ sealedAt: 2026-12-10T19:37:44.689Z
 - **Contract:** 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 - **Issue:** https://github.com/ethan-ghoreishi/systema/issues/33
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
-- **Diff patch-id:** `cb21b535781ac01823093d51bc403e2b85b389c0`
+- **Diff patch-id:** `ef103438db0bc8df7cec35cdf231602aa81aec43`
 - **Computed by:** prismatica 0.13.0 · build sha256:20755b1b381377fd · installed package, not registry-verified
 
-## Intent revision — supersedes the original request only where it conflicts
+## Intent revisions — supersedes the original request only where it conflicts
 
 - **2026-12-10T04:00:36.289Z** _(The Mac cannot know whether an offline device has chosen an identical option. Removing its ID leaves a trip that the existing repair cannot relink.)_
 
   For Finder destination tidy, replace the exception that permits dropping an exact copy with a different ID. Retain every distinct option ID and its note, even when its content is identical and no local trip points to it. Repair a late offline choice by relinking its destination while preserving its optionId.
+
+- **2026-12-10T19:52:18.563Z** _(The selected-option badge and removal warning must use the destination and option together. A bare line in a JupyterLab Comma-view copy could be either part of a note or an incomplete row, with no way to tell from the clipboard text.)_
+
+  JupyterLab Comma-view copies preserve literal quotes and are accepted when each record is on one numbered line. If an unmarked line could be part of a cell or a damaged row, refuse the copy and ask for the saved CSV or the JupyterLab Tab view. The saved CSV and numbered Tab-view copies still support multiline cells and preserve the same fields.
 
 ## The plan the owner approved
 
@@ -427,38 +425,43 @@ On a two-city trip whose Tirana Stops are hand-ordered, Plan tab > Paste revised
 [
   {
     "family": "Scoped plan text agrees with the reviewed scope and saved base",
-    "summary": "P1: Keep the intended city scope through every editor and paste hand-off. Compare edits using the same Markdown structure the Stop extractor uses, and preserve matching for legacy single-city unassigned Stops.",
-    "counterexample": "Stops > Review Stops from plan > Edit pasted text lets a Verona-only answer overwrite Tirana and put Pyramid off route. A city-specific Prompt paste becomes whole-trip if that city is deleted before Review Stops. Indenting Tirana's ### Pyramid changes extraction while editedScope sees no change. On a single-city legacy plan imported without an H1, a named revision offers a new Arena instead of the existing visited Arena with no leg or source city."
+    "summary": "P1. Keep mixed-heading edits within their affected cities or ask for a whole-trip decision. Bind a city paste to its saved base when the paste opens. Align the Plan tab and Flow documentation with the actual entry points.",
+    "counterexample": "On Verona–Tirana, add # Transport notes inside the Verona edit. The shared save treats this as whole-trip and resets Tirana's hand order from Square, Pyramid to Pyramid, Square. A newer Verona plan received while the Prompt paste is open also becomes the unchecked base when Review opens."
   },
   {
     "family": "Repeated-city plans remain readable and complete in every consumer",
-    "summary": "P1: Handle repeated city headings in the Plan tab, city filtering and city enrichment, with a named journey covering the read path before and after a scoped revision.",
-    "counterexample": "The existing Vienna-Salzburg-Vienna fixture has two identical Vienna keys and the Plan tab throws each_key_duplicate. Even with unique keys, the filter and city enrichment read only the first Vienna block; the latter omits Prater from the second visit."
-  },
-  {
-    "family": "Finder tidy preserves chosen option identity across sync and replay",
-    "summary": "P1: Keep changed colliding options and verify the destination identity before relinking. Prove actual rollback or recovery as well as unchanged replay.",
-    "counterexample": "Tidy two Nantes records whose X options have different notes. An offline edit to the source X survives sync, but the next tidy deletes the source and its edited note because X~n33 is already held. A trip with a missing French destination can also be relinked to a Belgian destination when its option has the same ID."
-  },
-  {
-    "family": "Finder tidy preserves every distinct research entry",
-    "summary": "P1: Check exact whole research entries and make the replay proof cover nested or overlapping entries.",
-    "counterexample": "A numbered record's entire research is Bus 16. The survivor has it only as one paragraph of a longer entry. The tidy deletes the numbered record without appending its distinct entry."
+    "summary": "P1. Agree on city-heading ownership across the Plan filter, cityBlock readers, revision helpers and Stop extraction. Verify qualified headings and short names as well as identical repeated headings.",
+    "counterexample": "On a trip including Venice, Nice and Tours, # Venice — tours contains the Arsenal. The Venice filter omits it and a separate chip appears, while the Venice enrichment prompt and Stop extractor include it. The same text cannot be scoped automatically."
   },
   {
     "family": "Finder copies preserve fields and refuse stray tabs",
-    "summary": "P1: Validate row prefixes and preserve the saved-file fields across both clipboard shapes, including the multiline Notes fixture. Reject malformed data rows explicitly.",
-    "counterexample": "A plain CSV with a valid row followed by TAB plus a city name is accepted. A Tab-view copy followed by 2<TAB>Truncated city silently drops the row. The same repository fixture's multiline Notes field parses from the saved CSV but its numbered physical-line copy is explicitly rejected."
+    "summary": "P1. Preserve literal quotes in the numbered Comma view and define a safe continuation boundary. Verify both JupyterLab shapes against the saved file and check malformed rows at the import preview.",
+    "counterexample": "A saved CSV Notes cell containing literal double quotes around Check parses with the quotes. The numbered TSV for the same cell strips them. A bare Truncated city line appended after a valid numbered row is accepted as its Notes continuation."
+  },
+  {
+    "family": "Finder tidy preserves chosen option identity across sync and replay",
+    "summary": "P1. Require evidence of the actual option and destination for both direct tidy moves and late repair. Verify the destination and option pair in every consumer.",
+    "counterexample": "Two tidies preserve B as X~n33 and an offline edit C as X~n33~2. If a trip chosen from C arrives after the second tidy and only its old IDs remain, repair chooses B. With only a same-name Belgian holder for a missing French choice, repair links across countries. Direct tidy also points a trip whose source option was already deleted at a survivor's unrelated X. Opportunity option badges and removal copy look up only optionId."
+  },
+  {
+    "family": "Finder tidy preserves every distinct research entry",
+    "summary": "P1. Preserve legitimate source text containing the tidy separator, with whole-entry comparison and replay proof.",
+    "counterexample": "The survivor holds A. A numbered source holds A, a standalone ⁂ line, then A. Tidy interprets the user's marker as its own, deletes the source, and leaves only A."
   },
   {
     "family": "Personal preparation actions target current line identity and retain a failed draft",
-    "summary": "P2: Keep unsaved Add and Reword text recoverable when a real Dexie sync removes the trip or edited line. Prove that path with the live query active.",
-    "counterexample": "Type a personal line, then sync deletion of the trip. Trip.svelte unmounts PersonalPrep, taking the Add draft with it. A synced reword or deletion of the edited personal line also removes its inline editor. The AC6 raw IndexedDB deletion deliberately leaves the live-query view in place."
+    "summary": "P2. Reject actions aimed at a detectably replaced line while keeping typed words. Cover tick, skip, restore, delete and reword together.",
+    "counterexample": "Keep an editor for Pack in Other open. Delete Pack elsewhere and re-add the same words in Packing. The stale editor renames the replacement to Pack camera and clears its draft instead of refusing. The stored line check also lets stale tick, skip, restore and delete target the replacement."
   },
   {
     "family": "Travel disclosures follow trip state and explicit choices",
-    "summary": "P2: Honour a known outbound transfer start and let default folding resume after the temporary disclosure used to show a newly added line.",
-    "counterexample": "With a booked coach at 06:00 and a flight at 10:00, the trip is still considered not under way at 06:30. Adding a personal line without an explicit fold choice also leaves Getting ready open across trip start and foreground returns while the Plan tab stays mounted."
+    "summary": "P2. Use the zone of the actual start evidence and keep suspect transfer times from advancing the fold. Verify documents, Getting ready and Stops together.",
+    "counterexample": "With only a 12 March New York arrival day, documents and Getting ready switch on 11 March at 20:00 New York time. A 07:00 transfer entered against a 06:30 departure is treated as the day before for all three disclosures, although readiness flags it as suspect."
+  },
+  {
+    "family": "Every prompt uses current party size for app-default companions",
+    "summary": "P2. Derive app-default wording without mutating active input and preserve current saved answers on every prompt output and copy save.",
+    "counterexample": "On a party-of-2 trip, type party of 3, including a child character by character. The effect rewrites the field at the party of 3 prefix. Separately, an open phone prompt can ignore a newly synced custom companions answer and overwrite it on copy because both copy paths save the entire cached form."
   }
 ]
 ```
@@ -474,6 +477,7 @@ Review the whole current patch, including behaviour outside those findings.
 - docs/iphone-mac-acceptance.md
 - src/app.css
 - src/components/BeforeYouGo.svelte
+- src/components/FinderImport.svelte
 - src/components/PersonalPrep.svelte
 - src/components/PlanRevision.svelte
 - src/components/tabs/PlanTab.svelte
@@ -485,8 +489,10 @@ Review the whole current patch, including behaviour outside those findings.
 - src/lib/plan-revision.ts
 - src/lib/prep.ts
 - src/lib/prompt.ts
+- src/lib/stops.ts
 - src/lib/trip-shape.ts
 - src/routes/Home.svelte
+- src/routes/Opportunity.svelte
 - src/routes/PromptBuilder.svelte
 - tests/e2e/opportunities.spec.ts
 - tests/e2e/plan-capture-revision.spec.ts
@@ -504,7 +510,7 @@ Review the whole current patch, including behaviour outside those findings.
 - [ ] **ac-1** — At the savePlanRevision boundary (Playwright, since Vitest has no IndexedDB), on a three-city trip whose unaffected cities hold a manual order, a hand-added place mid-route, a personal note, a ticked plan item, an off-route place, a place returned to the route and a visited place with a Moment: a revision scoped to one city, then one scoped to two pasted cities, leaves every out-of-scope Stop with the same fields and on/off-route state (order number excepted) and the same relative order. On Vienna-Salzburg-Vienna, with Vienna places both on legs and with no leg (as new places on a returning city start): revising Salzburg leaves every Vienna place untouched and never matches one; revising Vienna keeps each leg's places in that leg's position and can retire a stale Vienna place with no leg. A level-1 heading naming no trip city or two yields no scope, a mislabelled city-action answer still yields only its city, and Edit plan changing one block scopes to that city. Fails today: the city action reorders the other city (Born, Dinner, Sagrada, Park became Sagrada, Park, Born, Dinner). _(proof: manual:Playwright journeys gate "a scoped revision changes only the cities it names" in tests/e2e/plan-capture-revision.spec.ts)_
 - [ ] **ac-2** — On a two-city trip whose other city has a visited Stop with a booking reference, a personal note and a linked Moment: Plan tab > Paste revised plan with only a "# Verona" answer preceded by a line of chatter shows a review naming Verona and saying Tirana stays as it is. After Apply, Tirana's block (cityBlock(...).trim()) and its Stops' content and on-route state are unchanged, Verona is revised under exactly one heading, and the same paste through the prompt screen's city action from the same start stores the same plan and Stops. An answer with no city heading cannot be reviewed until a city or the whole trip is chosen, and the whole trip behaves as today. Fails today: Tirana's block is gone and its Stops are off the route. _(proof: manual:Playwright journeys gate "a one-city paste on the Plan tab revises only that city and matches the city action" in tests/e2e/plan-capture-revision.spec.ts)_
 - [ ] **ac-3** — Recovery: from the affected state (planText missing Tirana; Tirana Stops off the route, one visited with a Moment), pasting Tirana's plan through the scoped paste puts the same Stop ids back on the route with visits, notes and the Moment link intact, and creates no duplicate Stops. _(proof: manual:Playwright journeys gate "re-pasting a lost city brings its kept-off-route places back with their visits" in tests/e2e/plan-capture-revision.spec.ts)_
-- [ ] **ac-4** — From a current-format Finder results file, both JupyterLab copy shapes (the Tab view: "<n>TAB<comma row>" under a TAB-led header; the Comma view: TAB-separated cells with row numbers) yield cities without numbers and every field equal to parsing the saved .csv, except the fresh option ids. A TAB left inside a comma-split cell anywhere else refuses the table instead of storing it. Fails today: the Tab view gives "1\tMadrid". _(proof: reads a finder copy with a row number and tab before each comma line)_
+- [ ] **ac-4** — Compare the saved Finder CSV with the numbered JupyterLab Tab and Comma clipboard views. All supported rows match field for field except generated option IDs, including literal quotes. The Tab view preserves numbered physical lines of quoted multiline cells. The Comma view refuses a non-caption line whose boundary cannot be proved, naming the line and offering the saved CSV or Tab view. A stray tab in a comma cell is refused before import. _(proof: reads a finder copy with a row number and tab before each comma line)_
 - [ ] **ac-5** — With "31\tNantes" (research; an option with a note chosen by a trip still in planning), "33\tNantes" (other research; an equivalent option chosen by a second trip; an option identical to the first except its id), "32\tNantes" with a different country, and a control: one confirmed tidy leaves one Nantes, France holding both research texts and both trips' options with their ids and notes. Each trip's research link opens it. The exact copy keeps its original option ID and note, even though no trip on the Mac points to it before tidy. The other-country record is renamed, not merged, and the control is untouched. A second tidy changes nothing, and no tidy is offered when neither numbered destinations nor repairable trip links remain. Importing the same copy twice afterwards adds no destination. On the fake NAS, start the phone from the pre-tidy snapshot. While offline, choose the exact copy on the phone. Confirm the tidy on the Mac and sync the Mac before reconnecting the phone. Confirm the repair when offered on the phone. After sync, both devices show the same destinations, all three trips open the survivor’s research, and the offline trip still has its original optionId on both devices. Repeating the tidy makes no further changes. _(proof: manual:Playwright journeys gate "tidying numbered duplicates keeps research, options and the chosen trip in one destination" in tests/e2e/opportunities.spec.ts)_
 - [ ] **ac-6** — More than a week before departure, Before you go offers Add. A personal line can be added, reworded, ticked and deleted, and the derived lines' outstanding count and states never change. Two ticks written from the same stale trip both persist. Rewording onto an existing line is refused with a message and changes nothing. A save on a trip deleted elsewhere says so and keeps the typed text. Trip.prep keeps its shape. Fails today: one of two ticks is lost, a reword merges two lines, and the failed save is silent. _(proof: manual:Playwright journeys gate "a personal line in Before you go can be edited and never settles a booking" in tests/e2e/opportunities.spec.ts)_
 - [ ] **ac-7** — With a fixed clock and explicit zones (CI runs in UTC on Chromium and WebKit): during the second leg, the first city's Stops start folded and show their counts, the current leg is open, an untimed leg is not folded, and Tickets and documents is folded; before the trip it is open. Unfolding the first city or folding the current one, then opening a Stop and returning, keeps that choice. Reordering shows every group. _(proof: manual:Playwright journeys gate "while travelling, finished cities and documents start folded and a choice survives opening a stop" in tests/e2e/stops-travel.spec.ts)_
@@ -518,12 +524,12 @@ Review the whole current patch, including behaviour outside those findings.
 
 - **capture-moments-and-photos** — touched via src/components/tabs/StopsTab.svelte
 - **compare-travel-costs** — touched via src/routes/Home.svelte
-- **consider-destinations-and-choose-trip** — touched via src/routes/Home.svelte, src/lib/options.ts, src/lib/opportunities.ts
+- **consider-destinations-and-choose-trip** — touched via src/routes/Home.svelte, src/routes/Opportunity.svelte, src/components/FinderImport.svelte, src/lib/options.ts, src/lib/opportunities.ts
 - **create-and-edit-trip** — touched via src/lib/trip-shape.ts
 - **export-trip-and-save-journal** — touched via src/components/tabs/PlanTab.svelte
-- **follow-stops-and-record-visits** — touched via src/components/tabs/StopsTab.svelte
+- **follow-stops-and-record-visits** — touched via src/components/tabs/StopsTab.svelte, src/lib/stops.ts
 - **prepare-bookings-and-departures** — touched via src/components/tabs/PlanTab.svelte, src/components/BeforeYouGo.svelte, src/components/PersonalPrep.svelte, src/lib/prep.ts
-- **research-and-revise-trip-plan** — touched via src/routes/PromptBuilder.svelte, src/components/tabs/PlanTab.svelte, src/components/PlanRevision.svelte, src/lib/prompt.ts, src/lib/plan-revision.ts, src/lib/headings.ts
+- **research-and-revise-trip-plan** — touched via src/routes/PromptBuilder.svelte, src/components/tabs/PlanTab.svelte, src/components/PlanRevision.svelte, src/lib/prompt.ts, src/lib/plan-revision.ts, src/lib/stops.ts, src/lib/headings.ts
 - **sync-devices-and-resolve-conflicts** — touched via src/lib/nas.svelte.ts
 
 **Possibly affected (shares a mechanic with a detected flow):**
@@ -550,14 +556,6 @@ Mapped implementation touched: touchpoint(s) src/lib/trip-shape.ts matched chang
 
 Mapped implementation touched: touchpoint(s) src/components/tabs/PlanTab.svelte matched changed file(s) src/components/tabs/PlanTab.svelte. Derived from the diff alone — this says nothing about whether any test ran or whether behaviour changed.
 
-## sync-devices-and-resolve-conflicts — truth-proposed
-
-Returning to the foreground schedules a sync when the last attempt is over a minute old. Update proposed.
-
-## back-up-and-restore-device — unchanged
-
-No backup, restore, export or validation code changed; the tidy writes ordinary opportunity and trip rows with no new fields, so backups carry them as before.
-
 ## install-work-offline-and-update — unchanged
 
 No service worker, router, update or offline code changed.
@@ -566,21 +564,29 @@ No service worker, router, update or offline code changed.
 
 No expense code changed; the personal Before you go list never writes an expense, and its test checks the ledger is untouched.
 
-## research-and-revise-trip-plan — truth-proposed
+## back-up-and-restore-device — truth-proposed
 
-Every way into a plan revision has one explicit scope (a city's Paste, kept and refused if the city is deleted; Edit plan as the extractor reads it; a read-only Review Stops from plan); a returning city is read whole by the Plan tab filter and its prompt; default-worded companions follow the party size. Update proposed in .prismatica/flows/proposals.
-
-## prepare-bookings-and-departures — truth-proposed
-
-Before you go and Getting ready are one card; personal-list writes read the stored trip and refuse duplicates; Getting ready and Tickets and documents fold from setting off, a booked ride out included, also with the page open; an added line's reveal ends on return or at the start; unsaved words survive a sync. Update proposed.
-
-## follow-stops-and-record-visits — truth-proposed
-
-Stops legs fold under headings with counts once left, from a booked ride out where one is known and also with the page open; a fold of your own survives opening a stop; reordering shows every leg. Update proposed.
+The application still restores opportunity data additively. The proposal describes replay when a device holds the tidy record and the conservative result when a fresh restore lacks that record.
 
 ## consider-destinations-and-choose-trip — truth-proposed
 
-Both JupyterLab copies read as the saved Finder file and stray or incomplete rows are refused by number; Home offers a confirmed tidy of numbered duplicates that keeps every option and research entry and relinks only verified trips. Update proposed.
+Import preserves literal Finder cell text and refuses unmarked Comma-view lines. The tidy preserves whole research and records option moves. Chosen actions use both IDs.
+
+## research-and-revise-trip-plan — truth-proposed
+
+Each draft keeps its original saved base. Mixed edits ask for a whole-trip decision, city readers use one heading rule, and copying saves only prompt fields edited on that screen.
+
+## prepare-bookings-and-departures — truth-proposed
+
+Personal actions refuse a removed line or a same-text replacement in another section, retaining typed words. Getting ready and documents use the actual local start.
+
+## follow-stops-and-record-visits — truth-proposed
+
+A plausible transfer can advance a leg fold. Suspect transfer times cannot. Explicit choices and the reorder view remain usable.
+
+## sync-devices-and-resolve-conflicts — truth-proposed
+
+Foreground sync refreshes open screens and carries Finder tidy records with opportunity and trip edits through the existing sync path.
 
 
 **Gaps between detected and reported:**
@@ -607,12 +613,15 @@ Proposed step changes:
 − Traveller Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
 −   Shows: Destinations and selected options appear under Considering; a table that cannot be lined up, or settings that cannot be read, is refused and named; rows already listed are marked.
 −   Changes: Local opportunities and options are created or refreshed without duplicates.
+− Traveller Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.
+−   Shows: Each option shows its fare per person as quoted, then a separately labelled estimate built from recorded history and allowances; incomplete, stale, tied and blocked options and changed assumptions are said plainly, and the figures behind a fare/estimate reversal are available.
+−   Changes: Research and option edits persist locally; an edit drops the search figures its inputs no longer match.
 + Traveller Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
-+   Shows: Destinations and selected options appear under Considering; a copy from JupyterLab's Tab or Comma view reads as the saved file does, a note over several lines included; a table that cannot be lined up, a Tab-view line without its row number, a tab left inside a comma-split cell, a row with no city or outbound date, or settings that cannot be read, is refused and named by line or row, and no row is skipped; rows already listed are marked.
++   Shows: The preview shows selected rows and their literal text, including search notes. The Comma view requires one numbered line per row. For an unmarked line it names the line and asks for the saved CSV or JupyterLab Tab view, which both carry multiline cells. Malformed rows do not reach import. Rows already listed are marked.
 +   Changes: Local opportunities and options are created or refreshed without duplicates.
-  Traveller Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.
-    Shows: Each option shows its fare per person as quoted, then a separately labelled estimate built from recorded history and allowances; incomplete, stale, tied and blocked options and changed assumptions are said plainly, and the figures behind a fare/estimate reversal are available.
-    Changes: Research and option edits persist locally; an edit drops the search figures its inputs no longer match.
++ Traveller Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.
++   Shows: Each option shows its fare per person as quoted, then a separately labelled estimate built from recorded history and allowances; incomplete, stale, tied and blocked options and changed assumptions are said plainly, and the figures behind a fare/estimate reversal are available. Chosen badges and removal warnings apply to the exact destination and option pair.
++   Changes: Research and option edits persist locally; an edit drops the search figures its inputs no longer match.
   Traveller Choose an option.
     Shows: A linked trip appears with known facts and a list of details still to add.
     Changes: Trip and cities are created; quotes remain separate from payments, and research and alternatives remain.
@@ -640,7 +649,7 @@ Proposed step changes:
 −   Shows: Planned order, notes, visit guidance, checklists and available pins appear.
 −   Changes: The chosen view is remembered locally.
 + Traveller Open the list or map, choose a city and open a Stop.
-+   Shows: Planned order, notes, visit guidance, checklists and available pins appear; with two or more legs each leg's places sit under a heading with their stop and visited counts, a leg you have set off from — its departure, or the time you leave for its booked ride to the airport or station — while a later leg follows starts folded, also while the page stays open, an untimed leg never folds, and reordering shows every leg.
++   Shows: On a multi-leg route, each leg has a heading with stop and visited counts. A leg with a later leg to follow folds at its own departure or when you set off for a plausible booked ride. Suspect timings do not advance the fold. Untimed legs stay open by default. Reordering opens every group.
 +   Changes: The chosen view, and any fold or unfold the traveller makes, are remembered locally for the session, across opening a Stop and returning.
   Traveller Open directions for a Stop with a pin.
     Shows: Google Maps opens for the destination.
@@ -660,7 +669,7 @@ Proposed step changes:
 −   Shows: Before you go lists each ticket and ride as planned, booked or paid, says which ticket a covered journey is on, and opens its saved originals; the departure card gives leave-by from the ride’s own time less the time to reach it and the cushion, when it lands and, where the ride home is known, when you are home.
 −   Changes: Booking needs are derived rather than stored; a payment or document stays with the departure it was for when legs are added or moved.
 + Systema Derive needs, personal preparation and the next departure from the saved trip, with a ticket for every journey between places (out, each hop, home) and the journey another ticket covers marked as riding on it.
-+   Shows: Before you go lists each ticket and ride as planned, booked or paid, says which ticket a covered journey is on, and opens its saved originals, with the traveller's own list (Getting ready) under the derived lines in the same card: Add is always offered, the list opens a week before departure and folds from the trip's start — setting off for a booked ride to the airport or station where its time is known, else leaving home, else the first day — also while the page stays open; a line just added shows the list until the next return to the app or that start, and a reword under way keeps it in view. Tickets and documents is open before the trip and folded from the same start. The departure card gives leave-by from the ride’s own time less the time to reach it and the cushion, when it lands and, where the ride home is known, when you are home.
++   Shows: Before you go lists each ticket and ride as planned, booked or paid, says which ticket a covered journey is on, and opens its saved originals, with the traveller's own list (Getting ready) under the derived lines in the same card: Add is always offered, the list opens a week before departure and folds from the trip's start — setting off for a booked ride to the airport or station whose timing plausibly meets the departure, or leaving home, or the first day in the zone that supplied it — also while the page stays open; a line just added shows the list until the next return to the app or that start, and a reword under way keeps it in view. Tickets and documents is open before the trip and folded from the same start. The departure card gives leave-by from the ride’s own time less the time to reach it and the cushion, when it lands and, where the ride home is known, when you are home.
 +   Changes: Booking needs are derived rather than stored; a payment or document stays with the departure it was for when legs are added or moved; a fold or unfold of the traveller's own is kept for the session.
   Traveller Open a need and enter the known reservation or actual payment, say which other ticket it is on, or attach a saved ticket or receipt.
     Shows: A reference-only save reads booked; payment appears in Expenses with any pending currency rate stated; a journey on another ticket reads booked once that ticket is.
@@ -669,7 +678,7 @@ Proposed step changes:
 −   Shows: The remaining preparation updates.
 −   Changes: Preparation and check-in choices persist on the trip or departure.
 + Traveller Mark check-in or preparation items, add, reword or delete personal items, or put irrelevant ones aside.
-+   Shows: The remaining preparation updates; the derived lines' count and states never change; adding or rewording onto a line already there is refused by name, and a failed save (the trip deleted elsewhere) says so and keeps the typed text. Unsaved Add and reword text is kept for the session and is where it was on return; a reword whose line another device changes keeps its words, to add as a line of their own; a trip a sync deletes leaves them on the trip list to copy or dismiss.
++   Shows: The remaining preparation updates; the derived lines' count and states never change; adding or rewording onto a line already there is refused by name, and a failed save (the trip deleted elsewhere) says so and keeps the typed text. Unsaved Add and reword text is kept for the session and is where it was on return; a reword whose line another device changes keeps its words, to add as a line of their own; a trip a sync deletes leaves them on the trip list to copy or dismiss. A tick, skip, restore, delete or reword aimed at a removed line or its replacement in another section is refused.
 +   Changes: Preparation choices are written to the trip as stored, so quick ticks or an intervening sync never undo each other; Trip.prep keeps its shape; a personal line never writes an expense, quote or booking reference; check-in persists on the departure; unsaved words stay on this device for the session, never synced or backed up.
 
 Touchpoints: src/components/tabs/PlanTab.svelte, src/components/BeforeYouGo.svelte, src/components/BookNeed.svelte, src/components/PersonalPrep.svelte, src/components/NextDeparture.svelte, src/components/TripDocuments.svelte, src/components/AttachmentViewer.svelte, src/lib/needs.ts, src/lib/prep.ts, src/lib/readiness.ts, src/lib/quotes.ts, src/lib/attachments.ts, src/lib/db.ts
@@ -689,13 +698,13 @@ Proposed step changes:
 −   Shows: Apply stays unavailable until every ambiguous place is decided; the plan and Stops update together; a failed save retains the draft.
 −   Changes: Personal edits, visits, photos, bookings and linked Moments are retained; visited places removed from the route stay off it; a new place under a city the trip visits more than once stays unassigned; unticked checklist items the plan wrote and no longer lists are retired, while ticked, hand-added and older items stay.
 + Traveller Choose research preferences and copy a trip or city prompt.
-+   Shows: A prompt is copied or offered through the copy fallback; a companions answer still in the app's own default wording describes the current party size.
-+   Changes: Preferences are remembered; the app makes no AI request.
-+ Traveller Run the prompt outside Systema and paste the answer — through a city's Paste plan, in the prompt or on the Plan tab, or the Plan tab's Paste revised plan — edit the existing plan, or review Stops from the saved plan on the Stops tab.
-+   Shows: Review Stops says which cities' plans it replaces and that every other city stays as it is. A city's Paste revises that city even when the answer has no heading; an answer naming no single city asks whether it replaces one city's plan or the whole trip's; Edit plan reviews the cities whose blocks read differently — an indented heading that is no longer a place included, re-wrapped lines not — and the review follows the text as it is edited again; Review Stops from plan reads the saved plan as it is, with no editing. It shows extracted places, proposed matches and retained places; a place two or more existing records could be is marked and offers only those in-scope records (with leg and visit) or a new place. A heading counts as a city's only when it starts with that city's name; a place with no leg from one city's plan is offered only to that city's rows, and one with neither a leg nor a plan city to any city's. A city the trip returns to may have a block per visit; its plan — on the Plan tab's city filter and in its prompt too — is all of them, and its answer replaces them with one where the first was.
++   Shows: The default companions wording describes the current party in the preview, city prompt, whole-trip prompt and download. Untouched answers follow the saved trip and the app leaves typed input in place.
++   Changes: Copy saves only the answers changed on this screen over the currently stored trip. The app makes no AI request.
++ Traveller Run the prompt outside Systema. Paste the answer through the Research prompt’s city action or the Plan tab’s Paste revised plan. You can also use Edit plan on the Plan tab or Review Stops from plan on the Stops tab.
++   Shows: Review Stops names the scope and shows how the places match. A city paste keeps the city and saved plan from when the paste opened. A paste without clear city headings asks which plan it replaces. Edit plan keeps the other blocks. If an unknown heading makes a mixed edit ambiguous, choose a whole-trip review or correct the heading. Review Stops from plan reads the saved text. The Plan filter, city prompt, Stop extractor and revision share the leading city heading rule, so qualified and repeated blocks for a city appear together.
 +   Changes: The plan remains a draft until review is applied; a one-city answer is placed under that city's single heading, with any chatter kept under it.
 + Traveller Decide each ambiguous place, review the other matches and apply the plan.
-+   Shows: Apply stays unavailable until every ambiguous place is decided, and while the text changes a city outside the revision, carries a heading that is no trip city's (Edit plan, which reads such a plan as the whole trip's, mends it), is for a city no longer in the trip, or was started from a saved plan that has since changed — each said with what to do; Apply checks all of this again, with the places reviewed and which city may keep each, and writes nothing if any fails. The plan and Stops update together; a failed save retains the draft.
++   Shows: Apply checks the saved base, city scope, reviewed places and matches. It stops if the saved base changed, a city was removed, a scoped plan touches another city or has an unowned heading, or a match is unresolved. The plan and Stops save together and a refusal keeps the draft.
 +   Changes: Only the cities in scope are revised: every other city's plan text and Stops (fields, on- or off-route state and relative order) are left as they were. Within scope, personal edits, visits, photos, bookings and linked Moments are retained; visited places removed from the route stay off it; a new place under a city the trip visits more than once stays unassigned; unticked checklist items the plan wrote and no longer lists are retired, while ticked, hand-added and older items stay; re-pasting a city brings its kept-off-route places back with their history. Each revised leg's new places go where that leg sits in the whole route; removing a city's whole block from a plan read city by city takes its plan's places off the route, as for the whole trip.
 
 Touchpoints: src/routes/PromptBuilder.svelte, src/components/tabs/PlanTab.svelte, src/components/PastePlanDialog.svelte, src/components/PlanRevision.svelte, src/lib/prompt.ts, src/lib/plan-revision.ts, src/lib/stops.ts, src/lib/headings.ts, src/lib/copy.svelte.ts, src/lib/db.ts
@@ -710,7 +719,7 @@ Proposed step changes:
 −   Changes: Record changes merge transactionally with coupled fields kept together; a fresh device merges before pushing; originals the NAS lists but this device lacks stay in what it sends.
 + Systema Validate the remote snapshot, upload eligible photos and documents, download verified originals and merge against shared history.
 +   Shows: Settings reports progress, connection failures, partial photo success and originals still to arrive; open screens show merged changes from other devices without a tap.
-+   Changes: Record changes merge transactionally with coupled fields kept together; a fresh device merges before pushing; originals the NAS lists but this device lacks stay in what it sends.
++   Changes: Record changes merge transactionally with coupled fields kept together; a fresh device merges before pushing; originals the NAS lists but this device lacks stay in what it sends. The Finder tidy record travels through the ordinary snapshot merge.
   Systema Push a changed merged snapshot, retrying once when the receiver reports a newer snapshot.
     Shows: Sync distinguishes success, partial photo uploads, failure, a second refusal (not finished) and a lost reply (not confirmed).
     Changes: Sync history advances only after accepted writes; idle sync creates no snapshot.
