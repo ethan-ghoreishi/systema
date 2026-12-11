@@ -5,7 +5,7 @@ reason: Keep both visits in Stop extraction and recovery. Fold legs using held
   or paid rides that meet the departure buffer. Stop extraction keeps the
   baseline heading rule.
 proposedBy: agent
-createdAt: 2026-12-11T16:50:27.231Z
+createdAt: 2026-12-11T19:19:36.697Z
 status: works
 presentation:
   title: Follow Stops and record visits
@@ -64,9 +64,10 @@ truth:
       differs: Stop extraction reads the same level-1 city headings as the Plan filter
         and city prompts, qualified ones included, and both visits to a
         returning city; a lower heading naming a city stays in its level-1
-        block. Re-pasting a missing city can restore an unassigned Stop with its
-        original visit and Moment link when the saved heading identifies its
-        city.
+        block. Without a Route section, places one level under day headings are
+        extracted when a block has no other places. Re-pasting a missing city
+        can restore an unassigned Stop with its original visit and Moment link
+        when the saved heading identifies its city.
       status: works
   rules: []
   involves: []
@@ -151,7 +152,7 @@ Actual visits are recorded while the planned order remains distinct.
 ## Variations
 
 - **Add a place by hand** — The new place joins the leg the planned route ends in (places kept off the route don't count), the only leg, or a leg chosen beside the box — repeated cities are labelled by leg — and sits with that leg's places. With several legs and no route it stays unassigned until chosen. _(Works now)_
-- **Extract or review Stops from the saved plan** — Stop extraction reads the same level-1 city headings as the Plan filter and city prompts, qualified ones included, and both visits to a returning city; a lower heading naming a city stays in its level-1 block. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
+- **Extract or review Stops from the saved plan** — Stop extraction reads the same level-1 city headings as the Plan filter and city prompts, qualified ones included, and both visits to a returning city; a lower heading naming a city stays in its level-1 block. Without a Route section, places one level under day headings are extracted when a block has no other places. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
 
 ## Rules
 

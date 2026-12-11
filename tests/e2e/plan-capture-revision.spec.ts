@@ -1154,6 +1154,23 @@ test('the city paste keeps its target and saved base through concurrent edits', 
   await page.getByRole('button', { name: 'Discard draft and load saved plan' }).click();
   await expect(editor).toHaveValue(newest);
   expect(await tripState(page, stale.trip)).toEqual(afterSync);
+  // Review 8: a city paste applied while an Edit plan draft waits leaves that
+  // draft to reopen, against the plan it was written on.
+  const kept = newest.replace('A second sync', 'Kept through a paste');
+  await editor.fill(kept);
+  await page.goto(`/#/trip/${stale.trip}/stops`);
+  await page.goto(`/#/trip/${stale.trip}/plan`);
+  await page.getByRole('button', { name: 'Paste revised plan' }).click();
+  const tiranaAnswer = `${newest.slice(newest.indexOf('# Tirana'))}\nRevised by a paste`;
+  await sheet.getByLabel('Plan text', { exact: true }).fill(tiranaAnswer);
+  await sheet.getByLabel('Which plan does this answer replace?').selectOption({ label: "Tirana's plan" });
+  await sheet.getByRole('button', { name: 'Review Stops', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Apply plan' }).click();
+  await expect(sheet).toHaveCount(0);
+  expect((await tripState(page, stale.trip)).planText).toContain('Revised by a paste');
+  await page.getByRole('button', { name: 'Edit plan' }).click();
+  await expect(editor).toHaveValue(kept);
+  await expect(page.getByRole('alert')).toContainText('The saved plan changed');
 
   // Places imported before the trip had legs, from a plan with no city
   // heading, keep no leg and no city: a named answer keeps the visited one.

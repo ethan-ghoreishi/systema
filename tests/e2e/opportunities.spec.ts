@@ -326,15 +326,22 @@ test('a Finder preview preserves literal quotes and refuses an unmarked clipboar
 }) => {
   await page.goto('/');
   const [header, row] = readFileSync(FIXTURE, 'utf8').split('\n');
-  const copy = `\t${header.replaceAll(',', '\t')}\n1\t${row.replaceAll(',', '\t')}"Check"`;
+  // JupyterLab's Tab view: each line of the file whole, after its row number.
+  const copy = `\t${header}\n1\t${row}"""Check"""`;
+  // Its Comma view cannot show which TAB was a cell's: refused, not guessed at.
+  const commaView = `\t${header.replaceAll(',', '\t')}\n1\t${row.replaceAll(',', '\t')}"Check"`;
   await page.getByRole('button', { name: 'Add a finder search' }).click();
   const sheet = page.locator('dialog[open]');
   await sheet.getByText('Or paste the table').click();
   const table = sheet.getByLabel('Finder table');
   const read = sheet.getByRole('button', { name: 'Read the table' });
+  await table.fill(commaView);
+  await read.click();
+  await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
+  await expect(sheet.locator('.finder-row')).toHaveCount(0);
   await table.fill(`${copy}\nTruncated city`);
   await read.click();
-  await expect(sheet.getByRole('alert')).toContainText(/Line 3.*no row number.*Tab view/);
+  await expect(sheet.getByRole('alert')).toContainText(/Line 3.*no row number/);
   await expect(sheet.locator('.finder-row')).toHaveCount(0);
   await table.fill(`\t${header}\n1\t${row}\n2\t${row.split(',').slice(0, 18).join(',')}`);
   await read.click();

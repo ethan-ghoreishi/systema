@@ -358,44 +358,15 @@ const RESULT_COLUMNS = COLUMNS.slice(0, COLUMNS.indexOf('Notes') + 1);
 
 /**
  * JupyterLab's Comma view, copied: a TAB-led header, then a row number, a TAB
- * and the cells' literal text on every line. A TAB inside a cell looks just
- * like the TAB between two cells, so a row is taken only at the header's full
- * width and with the time the search checked it in the Checked column. The
- * search writes that time on every result, so a shifted row is refused rather
- * than stored. A plain TAB copy, with no TAB before its header, is read as
- * before (finderTable).
+ * and the cells. A TAB inside a cell looks just like the TAB between two cells,
+ * and nothing in a row can tell them apart, so the copy is refused for the Tab
+ * view, which shows each line of the file whole. A plain TAB copy, with no TAB
+ * before its header, is read as before (finderTable).
  */
-function numberedTsv(src: string): string[][] | undefined {
-  const lines = src.split('\n');
-  const at = lines.findIndex((line) => line.startsWith('\t') && isHeader(line.split('\t')));
-  if (at < 0) return;
-  const head = lines[at].split('\t').map((cell) => cell.trim()).slice(1);
-  const checked = head.findIndex((c) => column(c) === 'Checked');
-  const rows = lines.slice(at + 1, lines.findLastIndex((line) => !!line.trim()) + 1);
-  const body: string[][] = [];
-  for (const [i, line] of rows.entries()) {
-    const caption = /^(\d+) rows? [×x] (\d+) columns?$/.exec(line.trim());
-    if (i === rows.length - 1 && caption && +caption[1] === i && +caption[2] === head.length)
-      continue;
-    const number = /^\d+\t/.exec(line);
-    if (!number) {
-      throw new OptionParseError(
-        `Line ${at + i + 2} of that copy has no row number. Pick the .csv file the search saved, or copy it from JupyterLab’s Tab view.`,
-      );
-    }
-    const cells = line.slice(number[0].length).split('\t').map((cell) => cell.trim());
-    if (cells.length !== head.length)
-      throw new OptionParseError(
-        `Line ${at + i + 2} of that copy has ${cells.length} cells; the header has ${head.length}. Pick the .csv file the search saved, or copy it from JupyterLab’s Tab view.`,
-      );
-    if (checked >= 0 && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(cells[checked]))
-      throw new OptionParseError(
-        `Line ${at + i + 2} of that copy has “${cells[checked]}” where the search writes the time it Checked the fares, so a cell may hold a TAB. Pick the .csv file the search saved, or copy it from JupyterLab’s Tab view.`,
-      );
-    body.push(cells);
-  }
-  return [head, ...body];
-}
+const COMMA_VIEW =
+  'That is a copy of JupyterLab’s Comma view, which cannot show whether a TAB belongs to a cell, so it is not read. Copy the table from JupyterLab’s Tab view, or pick the .csv file the search saved.';
+const isCommaView = (src: string) =>
+  src.split('\n').some((line) => line.startsWith('\t') && isHeader(line.split('\t')));
 
 /**
  * The table and its header, as cells under the columns they belong to.
@@ -411,8 +382,9 @@ function numberedTsv(src: string): string[][] | undefined {
 function finderTable(text: string): { head: string[]; body: string[][] } {
   const pasted = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const file = fromTabView(pasted);
-  const numbered = file == null ? numberedTsv(pasted) : undefined;
-  let [head, ...body]: [string[]?, ...string[][]] = numbered ?? [];
+  if (file == null && isCommaView(pasted)) throw new OptionParseError(COMMA_VIEW);
+  let head: string[] | undefined;
+  let body: string[][] = [];
   for (const delimiter of file == null ? ['\t', ','] : [',']) {
     if (head) break;
     const { rows, tabs } = tableRows(file ?? pasted, delimiter, file != null);
@@ -442,9 +414,9 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
       `That table has two columns called “${twice}”${as.length > 1 ? ` (written ${as.map((c) => `“${c}”`).join(' and ')})` : ''}, so it cannot be told which is meant. Pick the .csv file the search saved.`,
     );
   }
-  // A numbered view shows a header and rows cut to the same width as a whole
+  // The Tab view shows a header and rows cut to the same width as a whole
   // table, so one is read only with every column a search writes.
-  if ((numbered || file != null) && head.includes('Out') && head.includes('Back')) {
+  if (file != null && head.includes('Out') && head.includes('Back')) {
     const missing = RESULT_COLUMNS.filter((c) => !head!.includes(c));
     if (missing.length)
       throw new OptionParseError(
@@ -453,11 +425,11 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   }
   // A notebook's caption under the table ("3 rows × 24 columns") is not a
   // row of it. Anything else is, and has to line up (see parseFinderCsv).
-  if (!numbered && file == null)
+  if (file == null)
     body = body.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)));
   const width = head.length;
   const startsWithNumber = (r: string[]) => /^\d+$/.test(r[0]);
-  if (!numbered && body.some((r) => r.length === width + 1)) {
+  if (body.some((r) => r.length === width + 1)) {
     if (!body.every((r) => startsWithNumber(r) && r.length <= width + 1))
       throw new OptionParseError(
         'The rows of that table are not all as wide as its header, so its columns cannot be lined up. Pick the .csv file the search saved.',
@@ -466,7 +438,7 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   }
   const city = head.indexOf('City');
   for (const [i, r] of body.entries())
-    if (r.length > width || (!numbered && city === 0 && startsWithNumber(r)))
+    if (r.length > width || (city === 0 && startsWithNumber(r)))
       throw new OptionParseError(
         `Row ${i + 1} of that table does not line up with its header. Pick the .csv file the search saved.`,
       );

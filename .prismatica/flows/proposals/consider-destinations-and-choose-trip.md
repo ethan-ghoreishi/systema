@@ -1,10 +1,11 @@
 ---
 id: consider-destinations-and-choose-trip
 proposalType: update
-reason: Require complete numbered Finder copies, file results by exact city and
-  country, and claim a previous visit only for a destination with no country.
+reason: Accept JupyterLab's Tab view and the saved CSV, refuse a TAB-led copy of
+  cells, file results by exact city and country, and claim a previous visit only
+  for a destination with no country.
 proposedBy: agent
-createdAt: 2026-12-11T18:29:36.042Z
+createdAt: 2026-12-11T19:19:36.697Z
 status: works
 presentation:
   title: Compare options and choose a trip
@@ -20,12 +21,12 @@ truth:
       action: Add a destination manually, or pick or paste Finder results with
         optional search settings, and select rows.
       shows: The preview shows supported CSV and clipboard fields with literal quotes.
-        Both numbered views need the complete results header and reject clipped
-        records. The Comma view takes a row only at the header's full width with
-        the search's Checked time in place, so a tab inside a cell cannot shift
-        a field. Numbered Tab view preserves quoted multiline Notes and names
-        the physical line with invalid quoting. The Comma view offers the saved
-        CSV or Tab view for damaged rows. Existing clean options are marked.
+        JupyterLab's numbered Tab view needs the complete results header,
+        rejects clipped records, preserves quoted multiline Notes and names the
+        physical line with invalid quoting. A TAB-led copy of cells
+        (JupyterLab's Comma view, or pandas to_clipboard) is refused whole for
+        the Tab view or the saved CSV, since a TAB inside a cell cannot be told
+        from a boundary. Existing clean options are marked.
       changes: Import files selected rows under the clean destination with the same
         city and country, a blank country being its own. Row order never changes
         where rows go, and no destination gains or lends a country. Repeating a
@@ -33,7 +34,7 @@ truth:
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T16:48:17.730Z
+        at: 2026-12-11T19:19:36.697Z
     - actor: Traveller
       action: Open a destination, edit research or options (a link alone is enough to
         start one) and compare by fare or by estimate.
@@ -111,7 +112,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Require complete numbered Finder copies, file results by exact city and country, and claim a previous visit only for a destination with no country.
+**Reason:** Accept JupyterLab's Tab view and the saved CSV, refuse a TAB-led copy of cells, file results by exact city and country, and claim a previous visit only for a destination with no country.
 
 ## Goal
 
@@ -128,7 +129,7 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
-   - Shows: The preview shows supported CSV and clipboard fields with literal quotes. Both numbered views need the complete results header and reject clipped records. The Comma view takes a row only at the header's full width with the search's Checked time in place, so a tab inside a cell cannot shift a field. Numbered Tab view preserves quoted multiline Notes and names the physical line with invalid quoting. The Comma view offers the saved CSV or Tab view for damaged rows. Existing clean options are marked.
+   - Shows: The preview shows supported CSV and clipboard fields with literal quotes. JupyterLab's numbered Tab view needs the complete results header, rejects clipped records, preserves quoted multiline Notes and names the physical line with invalid quoting. A TAB-led copy of cells (JupyterLab's Comma view, or pandas to_clipboard) is refused whole for the Tab view or the saved CSV, since a TAB inside a cell cannot be told from a boundary. Existing clean options are marked.
    - Changes: Import files selected rows under the clean destination with the same city and country, a blank country being its own. Row order never changes where rows go, and no destination gains or lends a country. Repeating a search refreshes matching options and keeps their IDs and notes.
 
 2. **Traveller** Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.

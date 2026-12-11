@@ -239,6 +239,44 @@ function readsAsRendered(markdown: string): boolean {
   return !html && shown.length === read.length && shown.every((s, i) => s === read[i]);
 }
 
+/** Raw HTML can open a tag that wraps or hides the blocks after it. */
+function hasHtml(markdown: string): boolean {
+  let html = false;
+  marked.walkTokens(marked.lexer(markdown), (t) => {
+    if (t.type === 'html') html = true;
+  });
+  return html;
+}
+
+/** The page as it shows, cut where each level-1 heading starts: before the first, then one per heading. */
+function shownBlocks(markdown: string): string[] {
+  const html = marked.parse(markdown, { async: false }) as string;
+  const parts = html.split(/(?=<h1>)/);
+  return html.startsWith('<h1>') ? ['', ...parts] : parts;
+}
+
+const ENTITY: Record<string, string> = {
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  amp: '&',
+};
+
+/** Each heading's text as the page shows it (emphasis, entities, image text), or null if unsure. */
+function shownHeadings(html: string): string[] | null {
+  const texts = [...html.matchAll(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/g)].map((m) =>
+    m[1]
+      .replace(/<img\b[^>]*\balt="([^"]*)"[^>]*>/g, ' $1 ')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
+      .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+      .replace(/&(lt|gt|quot|apos|nbsp|amp);/g, (_, n: string) => ENTITY[n]),
+  );
+  return texts.some((t) => /&[A-Za-z][A-Za-z0-9]*;/.test(t)) ? null : texts;
+}
+
 /**
  * Put one city's plan into the trip plan without touching any other byte:
  * replace that city's one `# City` block, or insert one in itinerary order
@@ -248,9 +286,12 @@ function readsAsRendered(markdown: string): boolean {
  * - the city is on one leg and has at most one block;
  * - the renderer and the reader agree on every level-1 heading, before and after;
  * - nothing that could show as a heading, in the block replaced or the
- *   answer, names another trip city;
+ *   answer, names another trip city, read raw or as the page shows it;
+ * - neither holds raw HTML, which could wrap or hide the blocks after it;
  * - the answer has at most one `# heading`, and it names this city;
- * - read again, the result is the old blocks with only this one replaced or added.
+ * - read again, the result is the old blocks with only this one replaced or added,
+ *   and every other part of the page shows exactly as before (a link
+ *   definition can reach across blocks).
  * Words before the answer's heading move under it; a headingless answer gets
  * `# City`.
  */
@@ -288,6 +329,8 @@ export function replaceCityBlock(
     )
   )
     throw new Error('A heading could belong to another city. Review the whole trip');
+  if (hasHtml(removed) || hasHtml(pasted))
+    throw new Error('HTML in this city’s plan could change how others show. Review the whole trip');
 
   const nl = /\r\n|\n/.exec(planText || pasted)?.[0] ?? '\n';
   let block = `# ${city.trim()}${nl}${nl}${pasted}`;
@@ -300,8 +343,9 @@ export function replaceCityBlock(
 
   const parts = plan.blocks.map((b) => planText.slice(b.start, b.end));
   let pre = plan.pre;
+  let at = old ? plan.blocks.indexOf(old) : -1;
   if (old) {
-    parts[plan.blocks.indexOf(old)] = block + (removed.match(/(?:\r?\n[ \t]*)*$/)?.[0] ?? '');
+    parts[at] = block + (removed.match(/(?:\r?\n[ \t]*)*$/)?.[0] ?? '');
   } else {
     // The k-th block of a city is its k-th visit; insert before the first later visit.
     const position = new Map<string, number>();
@@ -314,7 +358,7 @@ export function replaceCityBlock(
     });
     const me = order.findIndex((name) => key(name) === mine);
     const next = visit.findIndex((i) => i > me);
-    const at = next < 0 ? parts.length : next;
+    at = next < 0 ? parts.length : next;
     const before = at ? parts[at - 1] : pre;
     const gap = !before || before.endsWith(nl + nl) ? '' : before.endsWith(nl) ? nl : nl + nl;
     if (at) parts[at - 1] += gap;
@@ -332,6 +376,19 @@ export function replaceCityBlock(
     throw new Error(
       'This answer would change where another block starts or ends. Review the whole trip',
     );
+  const before = shownBlocks(planText);
+  const after = shownBlocks(result);
+  const others = (shown: string[]) => shown.filter((_, i) => i !== at + 1);
+  const kept = old ? others(before) : before;
+  if (after.length !== kept.length + 1 || others(after).some((html, i) => html !== kept[i]))
+    throw new Error(
+      'This answer would change how another part of the plan shows. Review the whole trip',
+    );
+  const shown = [...(old ? [before[at + 1]] : []), after[at + 1]].map(shownHeadings);
+  if (shown.some((texts) => !texts))
+    throw new Error('A city heading here may not read as it shows. Review the whole trip');
+  if (shown.flat().some((text) => citiesIn(text!, order).some((name) => name !== mine)))
+    throw new Error('A heading could belong to another city. Review the whole trip');
   return result;
 }
 

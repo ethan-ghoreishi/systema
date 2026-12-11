@@ -411,7 +411,9 @@
     previousText={original}
     mode={editing === 'planText' ? 'edit' : 'answer'}
     onSaved={() => {
-      remember(draftKey, null);
+      // Only Edit plan's own revision settles its draft: a paste leaves it to
+      // reopen against the plan it was written on.
+      if (editing === 'planText') remember(draftKey, null);
       editing = null;
     }}
     onClose={() => (revising = false)}

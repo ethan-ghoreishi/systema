@@ -481,9 +481,11 @@ function extractFromBlock(sections: Section[], city: string | undefined): StopCa
     }
   }
 
-  // Fallback: deepest-level headings that don't look like plan sections.
+  // Fallback: deepest-level headings that don't look like plan sections, and
+  // last, places one level under day headings (### Day 1, then #### Prater).
   if (out.length === 0) {
-    for (const depth of [3, 2]) {
+    const dayDepths = sections.filter((s) => DAY_HEAD.test(s.text)).map((s) => s.depth);
+    for (const depth of [3, 2, ...(dayDepths.length ? [Math.min(...dayDepths) + 1] : [])]) {
       const cands = sections
         .filter((s) => s.depth === depth && !NON_STOP.test(s.text) && !DAY_HEAD.test(s.text))
         .map((s) => ({ ...toCandidate(s.text, s.body), city }));

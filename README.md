@@ -77,17 +77,15 @@ subscription.**
   called the usual allowance) and tick the trips worth
   comparing. The same table pastes from the file, the notebook or a spreadsheet
   without saying which: a notebook's row numbers, which a copy leaves without a
-  heading, are lined up rather than read as a column. Both JupyterLab copy
-  views preserve the file's fields, including literal quotes. For a note with
-  a line break, use the saved CSV or JupyterLab's Tab view. The Comma view
-  cannot tell an unnumbered continuation from a damaged row, so the preview
-  names the line and asks for the CSV or Tab view. A stray tab in a comma cell
-  or malformed quoting in a numbered Tab-view row is refused before import.
-  Both numbered views need the complete results header (City through Notes),
-  so a header and rows clipped to the same width are refused. A Comma-view
-  row must fill every column of the header, an empty Notes cell included, and
-  carry the search's Checked time in that column; otherwise a tab inside a
-  cell could shift a field, so the row is refused. Complete rows from an
+  heading, are lined up rather than read as a column. From JupyterLab, copy
+  the **Tab** view: it shows each line of the file whole after its row number,
+  so it keeps the file's fields, literal quotes and notes with a line break. A
+  stray tab or malformed quoting in a Tab-view row is refused before import,
+  and the copy needs the complete results header (City through Notes), so a
+  header and rows clipped to the same width are refused. The **Comma** view
+  is refused whole: its cells cannot show whether a TAB belongs to a cell, so
+  no check could stop a field shifting. A pandas `to_clipboard` copy has the
+  same shape and is refused too; use the saved CSV. Complete rows from an
   unfinished search still count towards the preview's skipped rows.
 
   On Home, **Earlier Finder imports** opens destinations whose names once
@@ -325,13 +323,20 @@ subscription.**
      whole-trip review when the answer names another city or has several
      blocks, when the trip returns to the selected city or its plan has two
      blocks, when any heading in the replaced block or the answer (at any
-     level, underlined, quoted or in HTML) names another city, or when the
-     rendered page would show a level-1 heading the plan is not read by.
+     level, underlined, quoted, or once rendered, so emphasis or an entity
+     cannot hide a name) names another city, when either holds raw HTML, or
+     when the rendered page would show a level-1 heading the plan is not read
+     by or any other part of the page would show differently (a link
+     definition can reach across blocks). Applying a paste leaves an Edit plan
+     draft in place, to reopen against the plan it was written on.
      Reading is unchanged: a city's plan is every `# heading` that contains
      its name, so older headings such as **A morning in Verona**,
      **Verona2027** or **VERONAWEEKEND** stay in the Plan filter, city prompt,
      plan check and Stop extraction, and a returning city's blocks are read
      together. A lower heading that names a city stays part of its `#` block.
+     Without a Route section, Stop extraction takes `###` places, or failing
+     that `##`, or failing that the places one level under day headings
+     (`### Day 1`, then `#### Prater`).
      A recovered Stop can keep its visit and Moment link even when its
      original city heading was recorded before the trip had legs.
      **Edit plan** saves formatting verbatim when the extracted places are
