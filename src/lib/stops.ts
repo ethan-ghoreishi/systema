@@ -449,10 +449,11 @@ const ROUTE_HEAD = /^(?:(?:the|walking)\s+)?(?:route|stops|day-by-day|walk)\b/i;
  * directly inside a Route or a day, at whatever level, and carries everything
  * nested under it up to the next place — so the same place reads the same
  * wherever it sits. Every route-ish section counts, so two full plans pasted
- * together both contribute, and a standalone day can sit beside a Route. When
- * no Route holds a place (only an overview, a list or empty days), the block
- * reads as before: deeper non-section headings are places, each with its own
- * text, and a day's places carry theirs. Each candidate is tagged with `city`.
+ * together both contribute, and a standalone day can sit beside a Route. A
+ * Route with no heading inside it, or whose days hold no places (dividers),
+ * reads flat as before: a ### outside a day is preferred over ##, other
+ * headings read their own text, and a day's places carry theirs. Each
+ * candidate is tagged with `city`.
  */
 function extractFromBlock(sections: Section[], city: string | undefined): StopCandidate[] {
   // Each heading's nearest enclosing heading.
@@ -494,7 +495,8 @@ function extractFromBlock(sections: Section[], city: string | undefined): StopCa
     };
   } else {
     const flat = sections.filter((s) => !NON_STOP.test(s.text) && !isDay(s));
-    const depth = flat.some((s) => s.depth === 3 && !grouped(s)) ? 3 : 2;
+    // A ### outside a day sets the level, as on main; a day's places read beside it.
+    const depth = flat.some((s) => s.depth === 3 && !isDay(parent.get(s))) ? 3 : 2;
     isPlace = (s) => flat.includes(s) && (s.depth === depth || grouped(s));
   }
   const places = new Set(sections.filter(isPlace));

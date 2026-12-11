@@ -9,8 +9,8 @@ import {
   cityOfHeading,
   plansByCity,
 } from '../../src/lib/headings';
-import { extractStopsFromPlan, guideBackfill, newStopCandidates } from '../../src/lib/stops';
-import { revisedStop, samePlanPlaces, scopePool } from '../../src/lib/plan-revision';
+import { cityIds, extractStopsFromPlan, guideBackfill, newStopCandidates } from '../../src/lib/stops';
+import { revisedStop, samePlanPlaces, scopedCandidates, scopePool } from '../../src/lib/plan-revision';
 import type { City, Stop } from '../../src/lib/db';
 
 const replaceCityBlock = (...args: Parameters<typeof composeCityBlock>) => composeCityBlock(...args).text;
@@ -307,6 +307,37 @@ it("reads a returning city's day-nested places in every consumer", () => {
   expect(extractStopsFromPlan(underOverview, names).map((c) => c.name)).toEqual(['Overview']);
   for (const [from, to] of [['Prater\nWheel', 'Prater Park\nWheel'], ['Wheel tickets', 'Night tickets']])
     expect(samePlanPlaces(underOverview, underOverview.replace(from, to), cities)).toBe(false);
+
+  // Review 13: days used as dividers between a Route's own places read as on
+  // main. A ### outside a day sets the level, so the Route heading (or Stops,
+  // which cleans to "s") is never invented as a place.
+  const legs = [{ id: 'v', name: 'Vienna' }, { id: 't', name: 'Tirana' }] as City[];
+  const legNames = legs.map((c) => c.name);
+  const fromMain = [
+    { id: 'b', name: 'Belvedere', cityId: 'v' }, { id: 'p', name: 'Prater', cityId: 'v' },
+    { id: 's', name: 'Skanderbeg Square', cityId: 't' },
+  ] as Stop[];
+  const dividers = '# Vienna\n## Route\nTwo easy days on foot.\n### Day 1\nRingstrasse side.\n### Belvedere\nUpper palace\n' +
+    '### Day 2\nLeopoldstadt.\n### Prater\nWheel\nBook ahead: Wheel tickets\n# Tirana\n## Route\n### Skanderbeg Square\nCentre';
+  for (const text of [dividers, dividers.replaceAll('## Route', '## Stops')]) {
+    const read = extractStopsFromPlan(text, legNames);
+    expect(read.map((c) => [c.name, c.city])).toEqual([['Belvedere', 'Vienna'], ['Prater', 'Vienna'], ['Skanderbeg Square', 'Tirana']]);
+    expect(read[0].notes).toBe('Upper palace');
+    expect(scopedCandidates(read, 'Vienna').map((c) => c.name)).toEqual(['Belvedere', 'Prater']);
+    expect(newStopCandidates(text, fromMain, legNames, cityIds(legs))).toEqual([]);
+    expect(guideBackfill(text, fromMain, legNames, cityIds(legs))).toEqual([{ id: 'p', patch: { bookAhead: 'Wheel tickets' } }]);
+    // The Route's intro is formatting; a place's own text is a route change.
+    expect(samePlanPlaces(text, text.replace('Two easy days', 'Three easy days'), legs)).toBe(true);
+    expect(samePlanPlaces(text, text.replace('Wheel\n', 'Big wheel\n'), legs)).toBe(false);
+  }
+  const plain = '## Route\n### Day 1\n### Belvedere\nUpper palace\n### Prater\nWheel';
+  expect(extractStopsFromPlan(plain).map((c) => [c.name, c.city])).toEqual([['Belvedere', undefined], ['Prater', undefined]]);
+  // Siblings: a standalone day beside the dividers, and a Route-level place
+  // that keeps its nested Visit details.
+  expect(extractStopsFromPlan(`${plain}\n## Day 3\n### Augarten\nPorcelain`).map((c) => c.name)).toEqual(['Belvedere', 'Prater', 'Augarten']);
+  const details = plain.replace('Upper palace', 'Upper palace\n##### Visit details\nAnchor: Upper palace');
+  expect(extractStopsFromPlan(details).map((c) => c.name)).toEqual(['Belvedere', 'Prater']);
+  expect(extractStopsFromPlan(details)[0]).toMatchObject({ guide: { anchor: 'Upper palace' } });
 
   // A trip extracted before this reading: the previous fallback read a day's
   // place without its nested details, and missed a place a level down. The

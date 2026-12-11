@@ -353,9 +353,10 @@ subscription.**
      such as a **Visit details** heading with its anchor, booking, location
      and tasks. It keeps their written order
      and leaves headings in sections such as **Cultural insight moments**
-     out of the route. When no Route holds a place (only an overview, a
-     list, or days with nothing under them), the flat fallback prefers
-     `###` over `##` and reads each place's own text, as before.
+     out of the route. A Route with no heading inside it, or whose days
+     hold no places (days used only as dividers), reads flat as before: a
+     `###` outside a day is preferred over `##`, and the Route heading is
+     never a place beside them.
      A recovered Stop can keep its visit and Moment link even when its
      original city heading was recorded before the trip had legs.
      **Edit plan** saves formatting verbatim when the extracted places are
