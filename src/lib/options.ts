@@ -350,6 +350,9 @@ function numberedTsv(src: string): string[][] | undefined {
       );
     }
     const cells = line.slice(number[0].length).split('\t').map((cell) => cell.trim());
+    // Some clipboard copies omit the final empty Notes cell.
+    if (cells.length === head.length - 1 && column(head[head.length - 1]) === 'Notes')
+      cells.push('');
     if (cells.length !== head.length)
       throw new OptionParseError(
         `Line ${at + i + 2} of that copy has ${cells.length} cells; the header has ${head.length}. Pick the .csv file the search saved, or copy it from JupyterLab’s Tab view.`,

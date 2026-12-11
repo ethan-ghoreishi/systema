@@ -501,7 +501,7 @@
             </p>
           {/if}
           <div class="cluster cluster--wrap">
-            <button class="btn btn--ghost btn--sm" onclick={copyResearchPrompt}
+            <button class="btn btn--ghost btn--sm" disabled={!$tripsQ || !$citiesQ} onclick={copyResearchPrompt}
               >Copy a prompt</button
             >
             <button class="btn btn--ghost btn--sm" onclick={() => (pasting = true)}

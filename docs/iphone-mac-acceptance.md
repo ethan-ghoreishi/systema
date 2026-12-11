@@ -133,15 +133,26 @@ no time — it starts folded and needs one tap.
 - If the disposable preview has numbered destinations, open **Earlier Finder
   imports** on Home and tap one. Its research and options should still open
   under their original record.
-- In **ZZ Verona and Tirana → Plan**, open **Paste revised plan** and paste
-  `# Verona`, `## Route` and `### Arena` on separate lines. **Review Stops**
-  should wait until you choose **Verona's plan**. Review and apply. The other
-  city's entries stay in place.
-- On the iPhone, in **ZZ Verona and Tirana → Stops**, type **Arena** in **Add a
-  stop**, choose **Verona** beside it and tap **+**; then **Pyramid**, with
-  **Tirana**. Tap the **Verona** heading to fold it (its heading shows how many
-  places it holds). Open **Pyramid**, tap **Find in Google Maps**, come back to
-  ZZ Systema and tap **Done**: Verona is still folded. Tap it again to unfold.
+- In **ZZ Verona and Tirana → Plan**, open **Paste plan** and paste this
+  starter itinerary. Choose **The whole trip's plan**, review and apply.
+
+  ```md
+  # Verona
+  ## Route
+  ### Arena
+  # Tirana
+  ## Route
+  ### Pyramid
+  ```
+
+- Open **Paste revised plan**. Paste `# Verona`, `## Route`, `### Arena` and
+  `See it at dusk.` on separate lines. Check that **Review Stops** waits until
+  you choose **Verona's plan**. Review and apply. **Pyramid** still appears in
+  Tirana's plan and Stops.
+- On the iPhone, in **ZZ Verona and Tirana → Stops**, tap the **Verona** heading
+  to fold it. The heading shows how many places it holds. Open **Pyramid**, tap
+  **Find in Google Maps**, return to ZZ Systema and tap **Done**. Verona is still
+  folded. Tap it again to unfold.
 - **Plan → Tickets and documents**: tap the heading to fold it, and again to
   open it.
 - **Plan → Before you go**: under the derived lines, tap **Add your own**, type

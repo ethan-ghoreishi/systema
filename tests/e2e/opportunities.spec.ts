@@ -1920,6 +1920,12 @@ test('Finder chosen badges, removal warnings and research links use the destinat
 });
 
 test('earlier Finder destinations stay usable and repeat imports refresh the clean destination', async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => { (window as any).copiedPrompt = text; } },
+    }),
+  );
+  const copiedPrompt = () => page.evaluate(() => (window as any).copiedPrompt as string);
   await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'));
   await page.goto('/');
   const copy = `\t${HEAD}\n7\t${ROWS.split('\n')[2]}`;
@@ -1964,6 +1970,8 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await earlier.locator('a[href="#/opp/fr1"]').click();
   await expect(page.getByText('Old bridge')).toBeVisible();
   expect(await snapshot()).toEqual(before);
+  await page.getByRole('button', { name: 'Copy a prompt' }).click();
+  expect(await copiedPrompt()).toContain('I have been to Nantes before');
   await page.getByRole('button', { name: 'Write it' }).click();
   await page.getByRole('textbox').fill('Old bridge, opened in 1900');
   await page.getByRole('button', { name: 'Done', exact: true }).click();
@@ -1973,6 +1981,8 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
 
   await page.goto('/#/opp/fr2');
   await expect(page.getByText('Sunday market')).toBeVisible();
+  await page.getByRole('button', { name: 'Copy a prompt' }).click();
+  expect(await copiedPrompt()).toContain('There is no confirmed previous visit to Nantes');
   await expect(page.locator('.opt')).toHaveCount(1);
   await expect(page.locator('.opt-diff', { hasText: 'Chosen' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Choose this' }).click();

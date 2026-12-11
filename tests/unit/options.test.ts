@@ -993,6 +993,9 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   refuse(`${singleLineCommaView}\n4\tTruncated city`, /Line 4.*cells/);
   refuse(`${singleLineCommaView}\n4\t3 rows × 7 columns`, /Line 4.*cells/);
   const incomplete = commaView.split('\n')[1].split('\t');
+  const commaHeader = commaView.split('\n')[0];
+  expect(fields([commaHeader, incomplete.slice(0, -1).join('\t')].join('\n'))).toEqual(saved.slice(0, 1));
+  refuse([commaHeader, incomplete.slice(0, -2).join('\t')].join('\n'), /Line 2.*cells/);
   const outbound = cells(header).findIndex((c) => c === 'Out');
   for (const width of [outbound + 1, outbound + 2])
     refuse(`${singleLineCommaView}\n${incomplete.slice(0, width).join('\t')}`, /Line 4.*cells/);
