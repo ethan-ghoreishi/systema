@@ -317,8 +317,8 @@ subscription.**
      On a multi-city trip, choose a city or **The whole trip's plan** before
      reviewing a paste. The Research prompt's **Paste Verona plan** already
      selects Verona. A one-city revision replaces just that city's `# Verona`
-     block, or adds one if it has none, and leaves every other byte of the saved
-     Markdown and every other city's Stops as they were. A headerless answer
+     block, or adds one if it has none, and leaves every other city's text and
+     Stops as they were (an added block may get a blank line before it). A headerless answer
      gets a city heading. The review refuses, keeps the draft and offers
      whole-trip review when the answer names another city or has several
      blocks, when the trip returns to the selected city or its plan has two

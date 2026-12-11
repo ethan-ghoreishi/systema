@@ -45,9 +45,10 @@ truth:
         Reopening Edit plan after a saved-plan change brings back the draft
         against its original base and offers to load the new saved plan.
       changes: A city paste replaces only that city's one level-1 block, or adds a
-        missing one, and keeps every other byte of the saved text. Edit plan
-        keeps the submitted text. Formatting that yields the same places leaves
-        Stops as saved. Route changes require whole-trip review.
+        missing one, and keeps every other city's text as it was; an added block
+        may get a blank line before it. Edit plan keeps the submitted text.
+        Formatting that yields the same places leaves Stops as saved. Route
+        changes require whole-trip review.
       assumes: []
       evidence:
         method: inferred
@@ -144,7 +145,7 @@ _nothing extra required_
 
 2. **Traveller** Run the prompt outside Systema. Paste the answer through the Research prompt’s city action or the Plan tab’s Paste revised plan. You can also use Edit plan on the Plan tab or Review Stops from plan on the Stops tab.
    - Shows: A Plan-tab paste for a multi-city trip asks for one city or the whole trip. The Research city action supplies its city. The review names the scope. A city's plan is every level-1 heading that contains its name, read the same way by the Plan filter, city prompts, plan needs, Stop extraction and revision scope; a returning city's blocks are read together, and a lower heading naming a city stays in its level-1 block. The one-city review refuses and keeps the draft, offering whole-trip review, when a heading at any level in the answer or the replaced block names another city, when the rendered page shows a level-1 heading the plan is not read by, or when the city has several blocks or visits. Reopening Edit plan after a saved-plan change brings back the draft against its original base and offers to load the new saved plan.
-   - Changes: A city paste replaces only that city's one level-1 block, or adds a missing one, and keeps every other byte of the saved text. Edit plan keeps the submitted text. Formatting that yields the same places leaves Stops as saved. Route changes require whole-trip review.
+   - Changes: A city paste replaces only that city's one level-1 block, or adds a missing one, and keeps every other city's text as it was; an added block may get a blank line before it. Edit plan keeps the submitted text. Formatting that yields the same places leaves Stops as saved. Route changes require whole-trip review.
 
 3. **Traveller** Decide each ambiguous place, review the other matches and apply the plan.
    - Shows: Apply checks the saved plan, Stops and legs and validates the reviewed matches. A refusal keeps the draft.
