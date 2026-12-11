@@ -1204,8 +1204,7 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
   await expect(sheet.getByLabel('Plan text (for copying)')).toHaveValue(whole);
   await expect(sheet.getByLabel('Plan text (for copying)')).not.toBeEditable();
   await sheet.getByRole('button', { name: 'Cancel' }).click();
-  await checkRepeatedPlan(page, false);
-  await checkRepeatedPlan(page, true);
+  await checkRepeatedPlan(page);
 });
 
 test('re-pasting a lost city brings its kept-off-route places back with their visits', async ({
@@ -1446,18 +1445,15 @@ test('the city paste keeps its target and saved base through concurrent edits', 
 
 // A single read and write fixture reaches the Plan filter, city prompt,
 // Stop extractor and derived needs before and after a scoped change.
-async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst: boolean) {
+async function checkRepeatedPlan(page: import('@playwright/test').Page) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
-  const viennaA = '# A morning in Vienna\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket';
-  const flatRoute = '## Route\n### Prater\nWheel';
-  // Review 11: the day's place one level down or a level skipped, its details nested under it.
-  const level = dayFirst ? 4 : 3;
-  const separateDay = `## Day 2\n${'#'.repeat(level)} Hofburg\nPalace\n${'#'.repeat(level + 1)} Visit details\n` +
+  // Qualified headings: one visit read flat, the other through its Route, whose
+  // place keeps its nested details.
+  const viennaA = '# A morning in Vienna\n### Belvedere\nGarden side\n### Naschmarkt\nMarket';
+  const viennaB = '# ViennaWeekend, day two\n## Route\n### Prater\nWheel\n### Hofburg\nPalace\n#### Visit details\n' +
     'Anchor: Courtyard\nBook ahead: Treasury tickets\nLocation: 48.2065, 16.3655\n- [ ] Sisi rooms';
-  const viennaB = '# ViennaWeekend, day two\n' +
-    (dayFirst ? [separateDay, flatRoute] : [flatRoute, separateDay]).join('\n');
   const { trip, legs, added, hofburg } = await page.evaluate(async (planText) => {
     const load = (p: string) => import(/* @vite-ignore */ p);
     const { db } = await load('/src/lib/db.ts');
@@ -1483,7 +1479,7 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
       [s.notes, s.guide, s.bookAhead, s.lat, s.lng, s.checklist.map((i: any) => i.text)]);
     return { trip, legs: cities.map((c: any) => c.id), added, hofburg };
   }, `${viennaA}\n# Salzburg\n## Route\n### Fortress\nAbove the river\n${viennaB}\n# Tours\n## Route\n### Cathedral\n`);
-  const details = [`Palace\n\n${'#'.repeat(level + 1)} Visit details`, { anchor: 'Courtyard' },
+  const details = ['Palace\n\n#### Visit details', { anchor: 'Courtyard' },
     'Treasury tickets', 48.2065, 16.3655, ['Sisi rooms']];
   expect(added).toBe(0);
   expect(hofburg).toEqual([details, details]);
@@ -1535,7 +1531,7 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
   await page.getByRole('button', { name: 'Edit plan' }).click();
   const editor = page.getByLabel('Itinerary (Markdown)');
   const salzburgDone = (await tripState(page, trip)).planText;
-  // A changed detail nested under a day's place is a route change, never formatting.
+  // A changed detail nested under a Route place is a route change, never formatting.
   await editor.fill(salzburgDone.replace('Treasury tickets', 'Crown tickets'));
   await expect(page.getByRole('button', { name: 'Review Stops for whole trip' })).toBeVisible();
   await editor.fill(salzburgDone.replace('Hofburg', 'Augarten'));
@@ -1581,7 +1577,7 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
   expect(route).toEqual([
     ['Belvedere', legs[0], 'Vienna'], ['Naschmarkt', legs[0], 'Vienna'],
     ['Fortress', legs[1], 'Salzburg'], ['Mirabell', legs[1], 'Salzburg'],
-    ...(dayFirst ? ['Hofburg', 'Prater'] : ['Prater', 'Hofburg']).map((name) => [name, legs[2], 'Vienna']),
+    ...['Prater', 'Hofburg'].map((name) => [name, legs[2], 'Vienna']),
     ['Cathedral', legs[3], 'Tours'],
   ]);
   const written = await page.evaluate(async (trip) => {

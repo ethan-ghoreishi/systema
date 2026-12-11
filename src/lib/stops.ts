@@ -442,72 +442,59 @@ function resolveCity(headingText: string, knownCities: string[]): string | undef
   return cityOfHeading(headingText, knownCities) ?? (headingText.trim() || undefined);
 }
 
-const ROUTE_HEAD = /^(?:(?:the|walking)\s+)?(?:route|stops|day-by-day|walk)\b/i;
-
 /**
- * Pull stops out of one city block (or the whole doc). A place is a heading
- * directly inside a Route or a day, at whatever level, and carries everything
- * nested under it up to the next place — so the same place reads the same
- * wherever it sits. Every route-ish section counts, so two full plans pasted
- * together both contribute, and a standalone day can sit beside a Route. A
- * Route with no heading inside it, or whose days hold no places (dividers),
- * reads flat as before: a ### outside a day is preferred over ##, other
- * headings read their own text, and a day's places carry theirs. Each
- * candidate is tagged with `city`.
+ * Pull stops out of one city block (or the whole doc). Scans EVERY route-ish
+ * section — so two full plans pasted together both contribute — and falls back
+ * to deeper non-section headings. Each candidate is tagged with `city`.
  */
 function extractFromBlock(sections: Section[], city: string | undefined): StopCandidate[] {
-  // Each heading's nearest enclosing heading.
-  const parent = new Map<Section, Section>();
-  const open: Section[] = [];
-  for (const s of sections) {
-    while (open.length && open.at(-1)!.depth >= s.depth) open.pop();
-    if (open.length) parent.set(s, open.at(-1)!);
-    open.push(s);
-  }
-  const ancestors = (s: Section) => {
-    const up: Section[] = [];
-    for (let p = parent.get(s); p; p = parent.get(p)) up.push(p);
-    return up;
-  };
-  const isRoute = (s?: Section) => !!s && s.depth <= 2 && ROUTE_HEAD.test(s.text);
-  const isDay = (s?: Section) => !!s && DAY_HEAD.test(s.text);
-  const grouped = (s: Section) => !isDay(s) && (isRoute(parent.get(s)) || isDay(parent.get(s)));
-  const routeOf = (s: Section) => ancestors(s).find((a) => isRoute(a));
-  // A Route without days holds a place when a heading sits directly inside it.
-  // One with days holds a place inside a day or at their child level, as main
-  // read it. A Route of only an overview, a list or empty days reads flat.
-  const placeInRoute = (s: Section) => {
-    const r = routeOf(s);
-    if (!r || isDay(s)) return false;
-    const days = sections.filter((d) => isDay(d) && routeOf(d) === r).map((d) => d.depth);
-    if (!days.length) return parent.get(s) === r;
-    return isDay(parent.get(s)) || s.depth === Math.min(...days) + 1;
-  };
+  const out: StopCandidate[] = [];
 
-  let isPlace: (s: Section) => boolean;
-  if (sections.some(placeInRoute)) {
-    isPlace = (s) => {
-      const up = ancestors(s);
-      if (routeOf(s)) return grouped(s);
-      // A standalone day can sit beside a Route. Days inside other sections stay there.
-      const top = up.at(-1);
-      return grouped(s) && top?.depth === 2 && isDay(top) && !NON_STOP.test(s.text);
-    };
-  } else {
-    const flat = sections.filter((s) => !NON_STOP.test(s.text) && !isDay(s));
-    // A ### outside a day sets the level, as on main; a day's places read beside it.
-    const depth = flat.some((s) => s.depth === 3 && !isDay(parent.get(s))) ? 3 : 2;
-    isPlace = (s) => flat.includes(s) && (s.depth === depth || grouped(s));
-  }
-  const places = new Set(sections.filter(isPlace));
-  return sections.flatMap((s, i) => {
-    if (!places.has(s)) return [];
-    let body = s.body;
-    if (grouped(s))
-      for (let j = i + 1; sections[j]?.depth > s.depth && !places.has(sections[j]); j += 1)
-        body += `\n\n${'#'.repeat(sections[j].depth)} ${sections[j].text}\n${sections[j].body}`;
-    return [{ ...toCandidate(s.text, body), city }];
+  const routeIdxs: number[] = [];
+  sections.forEach((s, i) => {
+    if (s.depth <= 2 && /^(?:(?:the|walking)\s+)?(?:route|stops|day-by-day|walk)\b/i.test(s.text))
+      routeIdxs.push(i);
   });
+
+  for (const routeIdx of routeIdxs) {
+    const routeDepth = sections[routeIdx].depth;
+    const inner: Section[] = [];
+    for (let i = routeIdx + 1; i < sections.length; i += 1) {
+      if (sections[i].depth <= routeDepth) break;
+      inner.push(sections[i]);
+    }
+    // If the route is grouped by day headings with stops nested one level
+    // deeper, keep only the deeper (actual stop) level.
+    const dayDepths = inner.filter((s) => DAY_HEAD.test(s.text)).map((s) => s.depth);
+    const stopLevel = dayDepths.length ? Math.min(...dayDepths) + 1 : null;
+    for (const [index, s] of inner.entries()) {
+      if (
+        DAY_HEAD.test(s.text) ||
+        (stopLevel === null && s.depth !== routeDepth + 1) ||
+        (stopLevel !== null && s.depth !== stopLevel)
+      )
+        continue;
+      let body = s.body;
+      for (let j = index + 1; j < inner.length && inner[j].depth > s.depth; j += 1)
+        body += `\n\n${'#'.repeat(inner[j].depth)} ${inner[j].text}\n${inner[j].body}`;
+      out.push({ ...toCandidate(s.text, body), city });
+    }
+  }
+
+  // Fallback: deepest-level headings that don't look like plan sections.
+  if (out.length === 0) {
+    for (const depth of [3, 2]) {
+      const cands = sections
+        .filter((s) => s.depth === depth && !NON_STOP.test(s.text) && !DAY_HEAD.test(s.text))
+        .map((s) => ({ ...toCandidate(s.text, s.body), city }));
+      if (cands.length) {
+        out.push(...cands);
+        break;
+      }
+    }
+  }
+
+  return out;
 }
 
 /**

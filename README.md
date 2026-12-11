@@ -347,16 +347,11 @@ subscription.**
      **Verona2027** or **VERONAWEEKEND** stay in the Plan filter, city prompt,
      plan check and Stop extraction, and a returning city's blocks are read
      together. A lower heading that names a city stays part of its `#` block.
-     Stop extraction reads each heading directly inside **Route** or a day
-     heading as a place, at whatever level, whether the day sits inside
-     Route or alongside it. Such a place keeps everything nested under it,
-     such as a **Visit details** heading with its anchor, booking, location
-     and tasks. It keeps their written order
-     and leaves headings in sections such as **Cultural insight moments**
-     out of the route. A Route with no heading inside it, or whose days
-     hold no places (days used only as dividers), reads flat as before: a
-     `###` outside a day is preferred over `##`, and the Route heading is
-     never a place beside them.
+     Within each block, Stop extraction reads places exactly as before: the
+     headings directly inside **Route** (or the level below its days), each
+     with everything nested under it, and otherwise each `###` (else `##`)
+     heading that is not a day or a plan section. A place written only under
+     a day outside **Route** stays plan text: add it on the Stops tab.
      A recovered Stop can keep its visit and Moment link even when its
      original city heading was recorded before the trip had legs.
      **Edit plan** saves formatting verbatim when the extracted places are
