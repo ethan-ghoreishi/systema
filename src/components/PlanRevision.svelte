@@ -4,7 +4,6 @@
   import { extractStopsFromPlan, legLabel } from '../lib/stops';
   import { replaceCityBlock } from '../lib/headings';
   import {
-    mayMatch,
     planChoices,
     planCityId,
     planRetained,
@@ -223,7 +222,7 @@
                   <option value={UNDECIDED} disabled>Choose…</option>
                 {/if}
                 <option value="">Add as a new place</option>
-                {#each (deciding ? pool.filter( (s) => choices[i].includes(s.id), ) : pool).filter( (s) => mayMatch(c, s, scope), ) as s (s.id)}
+                {#each (deciding ? pool.filter((s) => choices[i].includes(s.id)) : pool) as s (s.id)}
                   <option value={s.id}>{recordLabel(s)} · keep this record</option>
                 {/each}
               </select>

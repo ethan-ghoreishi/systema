@@ -601,11 +601,16 @@ test('while travelling, finished cities and documents start folded and a choice 
     await updateTrip(dateOnly, { outbound: { day: '2027-03-12', tz: 'Europe/London' } });
     const tight = await make('2027-03-12T10:00');
     const departure = { at: '2027-03-12T10:00', tz: 'Europe/London', hub: 'STN', mode: 'flight' as const,
-      transferAt: '09:00', transferArr: '09:50', bufferMin: 60 };
+      transferAt: '09:00', transferArr: '09:50', transferRef: 'COACH', bufferMin: 60 };
     await updateTrip(tight, { outbound: departure });
     const first = (await db.cities.where('tripId').equals(tight).sortBy('order'))[0];
     await db.cities.update(first.id, { tz: 'Europe/London', exit: departure });
-    return { trip: await make('2027-03-14T10:00'), untimed: await make(), dateOnly, tight };
+    const planned = await make('2027-03-12T10:00');
+    const ride = { ...departure, transferAt: '08:00', transferArr: '08:30', transferRef: undefined };
+    await updateTrip(planned, { outbound: ride });
+    const leg = (await db.cities.where('tripId').equals(planned).sortBy('order'))[0];
+    await db.cities.update(leg.id, { tz: 'Europe/London', exit: ride });
+    return { trip: await make('2027-03-14T10:00'), untimed: await make(), dateOnly, tight, planned };
   });
   const group = (city: string) => page.locator('details.stop-group', { hasText: city });
   const docs = page
@@ -623,6 +628,25 @@ test('while travelling, finished cities and documents start folded and a choice 
   await page.goto(`/#/trip/${ids.dateOnly}/plan`);
   await expect(ready).toHaveJSProperty('open', true);
   await page.clock.setFixedTime(new Date('2027-03-12T09:20:00Z'));
+  await page.goto(`/#/trip/${ids.planned}/plan`);
+  await expect(docs).toHaveJSProperty('open', true);
+  await expect(ready).toHaveJSProperty('open', true);
+  await page.goto(`/#/trip/${ids.planned}/stops`);
+  await expect(group('Verona')).toHaveJSProperty('open', true);
+  // The same timed rides now have a held return ticket for the other direction.
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const trip = (await db.trips.get(id))!;
+    await db.trips.update(id, { outbound: { ...trip.outbound, coveredBy: 'transfer-uk:back' },
+      homeward: { ...trip.homeward, transferRef: 'RETURN' } });
+    const leg = (await db.cities.where('tripId').equals(id).sortBy('order'))[0];
+    await db.cities.update(leg.id, { exit: { ...leg.exit, coveredBy: `transfer-in:${leg.id}` },
+      entry: { ...leg.entry, transferRef: 'RETURN' } });
+  }, ids.planned);
+  await expect(group('Verona')).toHaveJSProperty('open', false);
+  await page.goto(`/#/trip/${ids.planned}/plan`);
+  await expect(docs).toHaveJSProperty('open', false);
+  await expect(ready).toHaveJSProperty('open', false);
   await page.goto(`/#/trip/${ids.tight}/plan`);
   await expect(docs).toHaveJSProperty('open', true);
   await expect(ready).toHaveJSProperty('open', true);
@@ -790,13 +814,13 @@ test('a fold follows the trip start and the time now, and only your choice overr
     const { addStop } = await import('/src/lib/stops.ts');
     const id = await createTrip('custom');
     await updateTrip(id, {
-      outbound: { at: '2027-03-20T10:00', tz: 'Europe/London', hub: 'STN', transferAt: '06:00' },
+      outbound: { at: '2027-03-20T10:00', tz: 'Europe/London', hub: 'STN', transferAt: '06:00', transferRef: 'COACH' },
     });
     const porto = await addCity(id, 'Porto', 'EUR', {
       tz: 'Europe/Lisbon',
       arrival: '2027-03-20T12:30',
       departure: '2027-03-22T10:00',
-      exit: { mode: 'flight', transferAt: '06:00' },
+      exit: { mode: 'flight', transferAt: '06:00', transferRef: 'COACH' },
     });
     const lisbon = await addCity(id, 'Lisbon', 'EUR', {
       tz: 'Europe/Lisbon',

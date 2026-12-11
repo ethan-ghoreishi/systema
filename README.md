@@ -90,7 +90,10 @@ subscription.**
   its research, compare its options, or choose a trip. Existing links still
   open that entry. New results go to a clean destination for the city and
   country. Paste the results again to refresh its options with their existing
-  IDs and notes.
+  IDs and notes. Each earlier entry has its own link and import number, even
+  when two source rows had the same number. A completed trip linked to an
+  earlier entry counts as a visit for another entry with the same city and
+  known country. Choosing an option still belongs to its original entry.
   A table that can't be
   lined up is refused — as is one with two headings for one column (`Out date`
   and `Out Date`) or a time no clock shows. A blank return day stays unknown. The search's price map and its older calendar exports
@@ -221,8 +224,12 @@ subscription.**
   folds away again once the trip is under way (from the same start as **Tickets
   and documents**), and a fold of your own wins. Adding a line shows the list
   until you next come back to the app or the trip starts; a reword under way
-  keeps its line in view. A tick, skip, restore, delete or reword aimed at a line moved to a different
-  section or removed elsewhere is refused. The wording and section identify
+  keeps its line in view. A timed ride can bring the start forward once the
+  booking is held or paid and the ride allows the departure buffer. A timed
+  return alone supplies no start. A tick, skip, restore, delete or reword aimed at a line moved to a different
+  section or removed elsewhere is refused. This includes rules that cease to
+  apply when the legs change. Finish or cancel a reword before editing a
+  second line, including when the first line changes on another device. The wording and section identify
   your line, so an identical replacement in the same section looks the same.
   Each tick and edit is made to the trip as stored, so two quick ticks, or a
   sync landing between them, never undo each other. A line already on the list
@@ -304,7 +311,11 @@ subscription.**
      heading. If the answer names another city, has several blocks, or the
      trip returns to the selected city, keep the draft and correct it or choose
      whole-trip review. All visits remain visible in the Plan filter and city
-     prompt, including older headings such as **A morning in Verona**.
+     prompt, including older headings such as **A morning in Verona** or
+     **Verona2027**. City boundaries follow rendered Markdown headings,
+     including underlined titles. If the boundary is uncertain, use whole-trip
+     review. A recovered Stop can keep its visit and Moment link even when
+     its original city heading was recorded before the trip had legs.
      **Edit plan** saves formatting verbatim when the extracted places are
      the same. For changes to the route, use **Review Stops for whole trip**.
      **Review Stops from plan** on the Stops tab uses the saved text. Apply

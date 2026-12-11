@@ -5,6 +5,7 @@
   import { recall, remember } from '../lib/ui-memory';
   import {
     GROUPS,
+    bookedRide,
     GROUP_LABEL,
     PREP_DRAFTS,
     ownPrepSuggestions,
@@ -20,6 +21,7 @@
     type PrepGroup,
     type PrepItem,
   } from '../lib/prep';
+  import type { Need } from '../lib/needs';
   import { tripDisplayName } from '../lib/trip-shape';
 
   /**
@@ -39,7 +41,7 @@
    * the list itself opens the week before and folds away once you have left,
    * unless you have opened or folded it yourself.
    */
-  let { trip, cities }: { trip: Trip; cities: City[] } = $props();
+  let { trip, cities, needs }: { trip: Trip; cities: City[]; needs: Need[] } = $props();
 
   let now = $state(Date.now());
   $effect(() => watchClock((t) => (now = t)));
@@ -47,7 +49,8 @@
   const tripsQ = liveQuery(() => db.trips.toArray());
   const suggestions = $derived(ownPrepSuggestions($tripsQ ?? [], trip.id));
 
-  const due = $derived(prepIsDue(trip, cities, now));
+  const booked = $derived(bookedRide(needs, 'transfer-uk:out'));
+  const due = $derived(prepIsDue(trip, cities, now, booked));
   const all = $derived(prepItems(trip, cities));
   const items = $derived(all.filter((i) => !i.skipped));
   const aside = $derived(all.filter((i) => i.skipped));
@@ -110,7 +113,7 @@
   // you next come back to the app or the trip starts; then the list folds as
   // it would have. A reword under way keeps its line in view.
   let added = $state(false);
-  const underway = $derived(tripUnderway(trip, cities, now));
+  const underway = $derived(tripUnderway(trip, cities, now, booked));
   let wasUnderway = untrack(() => underway);
   $effect(() => {
     if (underway && !wasUnderway) added = false;
@@ -234,7 +237,7 @@
                 <button
                   class="btn btn--ghost btn--sm"
                   aria-label={`Reword ${item.label}`}
-                  disabled={editingSave}
+                  disabled={editing !== null || editingSave}
                   onclick={() => {
                     editing = item.key;
                     editGroup = item.group;

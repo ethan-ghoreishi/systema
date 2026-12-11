@@ -1,9 +1,10 @@
 ---
 id: follow-stops-and-record-visits
 proposalType: update
-reason: A booked ride advances the default fold when it satisfies the departure buffer.
+reason: Fold a leg early only when the ride is held or paid and its timing meets
+  the departure buffer.
 proposedBy: agent
-createdAt: 2026-12-11T01:14:47.983Z
+createdAt: 2026-12-11T11:13:24.495Z
 status: works
 presentation:
   title: Follow Stops and record visits
@@ -20,13 +21,15 @@ truth:
         counts. A leg with a later leg to follow folds at its own departure or
         when you set off for a booked ride that meets the departure buffer. A
         suspect or too-tight ride leaves the fold tied to departure. Untimed
-        legs stay open by default. Reordering opens every group.
+        legs stay open by default. Reordering opens every group. A planned ride
+        leaves the list open until departure. A confirmed return ticket covering
+        the ride counts as booked.
       changes: The chosen view, and any fold or unfold the traveller makes, are
         remembered locally for the session, across opening a Stop and returning.
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T01:14:33.181Z
+        at: 2026-12-11T11:13:24.301Z
     - actor: Traveller
       action: Open directions for a Stop with a pin.
       shows: Google Maps opens for the destination.
@@ -101,7 +104,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** A booked ride advances the default fold when it satisfies the departure buffer.
+**Reason:** Fold a leg early only when the ride is held or paid and its timing meets the departure buffer.
 
 ## Goal
 
@@ -118,7 +121,7 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Open the list or map, choose a city and open a Stop.
-   - Shows: On a multi-leg route, each leg has a heading with stop and visited counts. A leg with a later leg to follow folds at its own departure or when you set off for a booked ride that meets the departure buffer. A suspect or too-tight ride leaves the fold tied to departure. Untimed legs stay open by default. Reordering opens every group.
+   - Shows: On a multi-leg route, each leg has a heading with stop and visited counts. A leg with a later leg to follow folds at its own departure or when you set off for a booked ride that meets the departure buffer. A suspect or too-tight ride leaves the fold tied to departure. Untimed legs stay open by default. Reordering opens every group. A planned ride leaves the list open until departure. A confirmed return ticket covering the ride counts as booked.
    - Changes: The chosen view, and any fold or unfold the traveller makes, are remembered locally for the session, across opening a Stop and returning.
 
 2. **Traveller** Open directions for a Stop with a pin.

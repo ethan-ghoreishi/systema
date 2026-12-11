@@ -668,7 +668,7 @@ test("an explicitly scoped revision preserves every other city's plan and Stops"
     // Three cities. Barcelona and Porto are as the traveller left them.
     const plan3 =
       'Overview.  \n\n\n# Bologna\n## Route\n### Archiginnasio\nAnatomy theatre\n### Neptune\nFountain\n' +
-      '# Barcelona\n## Route\n### Sagrada\nBasilica\n- [ ] Find the side door\n### Park\nGaudí\n### Born\nQuarter\n### Picasso\nMuseum\n### Montjuïc\nHill\n' +
+      '\nBarcelona\n=========\n## Route\n### Sagrada\nBasilica\n- [ ] Find the side door\n### Park\nGaudí\n### Born\nQuarter\n### Picasso\nMuseum\n### Montjuïc\nHill\n' +
       '# Porto\n## Route\n### Ribeira\nRiver\n### Livraria\nBooks';
     const trip = await seed(plan3, ['Bologna', 'Barcelona', 'Porto']);
     const [, bc, po] = (await legsOf(trip)).map((c: any) => c.id);
@@ -724,7 +724,9 @@ test("an explicitly scoped revision preserves every other city's plan and Stops"
       await st.updateStop((await find(vsv, name)).id, { cityId: v1 });
     await st.updateStop((await find(vsv, 'Prater')).id, { cityId: v2 });
     await st.addStop(vsv, 'Café Central', v2);
-    const viennaHofburg = (await find(vsv, 'Hofburg', null)).id;
+    const hofburg = await find(vsv, 'Hofburg', null);
+    const viennaHofburg = hofburg.id;
+    await db.stops.update(hofburg.id, { planSource: { ...hofburg.planSource, city: 'Day 2 in Vienna2027' } });
 
     const answer = '# Salzburg\n## Route\n### Fortress\nFunicular\n### Hofburg\nNot the Vienna one';
     const r = await review(vsv, answer, 'Salzburg');
@@ -752,8 +754,8 @@ test("an explicitly scoped revision preserves every other city's plan and Stops"
   const untouched = (rows: any[]) => rows.filter((s) => [out.bc, out.po].includes(s.cityId));
   expect(withoutOrder(untouched(out.one.stops))).toEqual(withoutOrder(untouched(out.prior)));
   expect(out.one.text.split('# Bologna')[0]).toBe(out.original.split('# Bologna')[0]);
-  expect(out.one.text.slice(out.one.text.indexOf('# Barcelona'))).toBe(
-    out.original.slice(out.original.indexOf('# Barcelona')),
+  expect(out.one.text.slice(out.one.text.indexOf('Barcelona\n========='))).toBe(
+    out.original.slice(out.original.indexOf('Barcelona\n=========')),
   );
   expect(out.one.stops.find((s: any) => s.id === out.neptune)).toMatchObject({
     notes: 'My own note', visited: true, visitedAt: 1500,
@@ -914,6 +916,8 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
   await selection.selectOption({ label: "Verona's plan" });
   for (const answer of [
     '# Tirana\n## Route\n### Pyramid',
+    '   # Tirana\n## Route\n### Market',
+    'Tirana\n=====\n## Route\n### Market',
     '# VERONA / tirana\n## Route\n### Arena',
     '# Verona\n## Route\n### Arena\n# Verona again\n## Castelvecchio',
   ]) {
@@ -988,6 +992,11 @@ test('re-pasting a lost city brings its kept-off-route places back with their vi
       cities,
     );
   }, ids.trip);
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const stop = (await db.stops.get(id))!;
+    await db.stops.update(id, { cityId: null, planSource: { ...stop.planSource!, city: 'Day 1 in Tirana' } });
+  }, ids.pyramid);
   const lost = await tripState(page, ids.trip);
   expect(lost.planText).not.toContain('# Tirana');
   expect(lost.raw.filter((s: any) => s.cityId === ids.tirana).every((s: any) => s.offPlan)).toBe(
@@ -1007,15 +1016,15 @@ test('re-pasting a lost city brings its kept-off-route places back with their vi
   await expect(sheet.locator('.revision-scope')).toHaveText(
     "Replaces Tirana's plan; Verona stays as it is.",
   );
-  await expect(sheet.getByText('Keeps your record · Tirana · visited')).toBeVisible();
+  await expect(sheet.getByText('Keeps your record · visited', { exact: true })).toBeVisible();
   await sheet.getByRole('button', { name: 'Apply plan' }).click();
   await expect(sheet).toHaveCount(0);
   const back = await tripState(page, ids.trip);
   const was = (id: string) => lost.raw.find((s: any) => s.id === id);
-  const tiranaNow = back.raw.filter((s: any) => s.cityId === ids.tirana);
+  const tiranaNow = back.raw.filter((s: any) => s.cityId === ids.tirana || s.id === ids.pyramid);
   // The same records, on the route, with their visit, note and booking.
   expect(tiranaNow.map((s: any) => [s.id, s.name, !!s.offPlan])).toEqual(
-    ['Skanderbeg Square', 'Pyramid', "Bunk'Art"].map((n) => {
+    ['Skanderbeg Square', "Bunk'Art", 'Pyramid'].map((n) => {
       const s = lost.raw.find((r: any) => r.name === n);
       return [s.id, n, false];
     }),
@@ -1160,7 +1169,7 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page) {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
   const viennaA = '# A morning in Vienna\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket';
-  const viennaB = '# Vienna, day two\n## Prater\nWheel\n## Hofburg\nPalace';
+  const viennaB = '# Vienna2027, day two\n## Prater\nWheel\n## Hofburg\nPalace';
   const { trip, legs } = await page.evaluate(async (planText) => {
     const load = (p: string) => import(/* @vite-ignore */ p);
     const { db } = await load('/src/lib/db.ts');

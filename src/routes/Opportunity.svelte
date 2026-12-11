@@ -55,12 +55,12 @@
    */
   let { id }: { id: string } = $props();
 
-  const oppQ = liveQuery(async () => (await db.opportunities.get(id)) ?? null);
+  const oppsQ = liveQuery(() => db.opportunities.toArray());
   const tripsQ = liveQuery(() => db.trips.toArray());
   const citiesQ = liveQuery(() => db.cities.toArray());
   // Live, because a figure quoted from the ledger has to move with the ledger.
   const factsQ = liveQuery(() => measuredFacts());
-  const opp = $derived($oppQ);
+  const opp = $derived($oppsQ && ($oppsQ.find((entry) => entry.id === id) ?? null));
   const trips = $derived($tripsQ ?? []);
   const facts = $derived($factsQ ?? null);
 
@@ -88,15 +88,17 @@
   );
   const visited = $derived(
     !!opp &&
-      trips.some(
-        (t) =>
-          t.status === 'done' &&
-          ((!opp.country && !NUMBERED.test(opp.city)) || t.opportunityId === opp.id) &&
-          ($citiesQ ?? []).some(
-            (c) =>
-              c.tripId === t.id && finderCity(c.name).toLowerCase() === finderCity(opp.city).toLowerCase(),
-          ),
-      ),
+      trips.some((trip) => {
+        if (trip.status !== 'done') return false;
+        const city = finderCity(opp.city).toLowerCase();
+        if (!($citiesQ ?? []).some((leg) => leg.tripId === trip.id && finderCity(leg.name).toLowerCase() === city))
+          return false;
+        const source = $oppsQ?.find((entry) => entry.id === trip.opportunityId);
+        if (!source) return !trip.opportunityId && !opp.country && !NUMBERED.test(opp.city);
+        return source.id === opp.id || (!!opp.country?.trim() &&
+          finderCity(source.city).toLowerCase() === city &&
+          source.country?.trim().toLowerCase() === opp.country.trim().toLowerCase());
+      }),
   );
 
   let status = $state('');

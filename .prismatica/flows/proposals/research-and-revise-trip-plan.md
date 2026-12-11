@@ -1,10 +1,10 @@
 ---
 id: research-and-revise-trip-plan
 proposalType: update
-reason: Choose one city or the whole trip. Retain plan structure, legacy
-  headings and personal history.
+reason: Use rendered Markdown boundaries and the recorded city of an unassigned
+  Stop at review and Apply.
 proposedBy: agent
-createdAt: 2026-12-11T01:14:47.983Z
+createdAt: 2026-12-11T11:13:24.495Z
 status: works
 presentation:
   title: Research and revise a plan
@@ -26,7 +26,7 @@ truth:
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T01:14:33.181Z
+        at: 2026-12-11T11:13:24.262Z
     - actor: Traveller
       action: Run the prompt outside Systema. Paste the answer through the Research
         prompt’s city action or the Plan tab’s Paste revised plan. You can also
@@ -38,13 +38,16 @@ truth:
         a deliberate whole-trip review. The draft stays available. The Plan
         filter and city prompts include every block for a returning city and
         recognise legacy headings. Review Stops from plan reads the saved text.
+        Underlined and indented city headings use the same Markdown
+        interpretation as the Plan. Uncertain boundaries require whole-trip
+        review.
       changes: A city paste replaces only its existing block, or adds a missing one.
         Edit plan keeps the submitted text. Formatting that yields the same
         places leaves Stops as saved. Route changes require whole-trip review.
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T01:14:33.181Z
+        at: 2026-12-11T11:13:24.262Z
     - actor: Traveller
       action: Decide each ambiguous place, review the other matches and apply the plan.
       shows: Apply checks the saved plan, Stops and legs and validates the reviewed
@@ -53,11 +56,12 @@ truth:
         their text, relative order, fields and route state. Matching retains
         personal edits, visit history, checklists, photos, bookings and Moment
         links. Re-pasting a missing city can put its original places back on the
-        route.
+        route. A Stop imported before legs existed can be recovered with its
+        original visit and links when its heading identifies the city.
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T01:14:33.181Z
+        at: 2026-12-11T11:13:24.262Z
   endsWith: The revised plan and Stops are saved together with personal records retained.
   variations: []
   rules:
@@ -113,7 +117,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Choose one city or the whole trip. Retain plan structure, legacy headings and personal history.
+**Reason:** Use rendered Markdown boundaries and the recorded city of an unassigned Stop at review and Apply.
 
 ## Goal
 
@@ -134,12 +138,12 @@ _nothing extra required_
    - Changes: Copy saves only the answers changed on this screen over the currently stored trip. The app makes no AI request.
 
 2. **Traveller** Run the prompt outside Systema. Paste the answer through the Research prompt’s city action or the Plan tab’s Paste revised plan. You can also use Edit plan on the Plan tab or Review Stops from plan on the Stops tab.
-   - Shows: A Plan-tab paste for a multi-city trip asks for one city or the whole trip. The Research city action supplies its city. The review names the scope. Multiple visits or conflicting headings require corrected text or a deliberate whole-trip review. The draft stays available. The Plan filter and city prompts include every block for a returning city and recognise legacy headings. Review Stops from plan reads the saved text.
+   - Shows: A Plan-tab paste for a multi-city trip asks for one city or the whole trip. The Research city action supplies its city. The review names the scope. Multiple visits or conflicting headings require corrected text or a deliberate whole-trip review. The draft stays available. The Plan filter and city prompts include every block for a returning city and recognise legacy headings. Review Stops from plan reads the saved text. Underlined and indented city headings use the same Markdown interpretation as the Plan. Uncertain boundaries require whole-trip review.
    - Changes: A city paste replaces only its existing block, or adds a missing one. Edit plan keeps the submitted text. Formatting that yields the same places leaves Stops as saved. Route changes require whole-trip review.
 
 3. **Traveller** Decide each ambiguous place, review the other matches and apply the plan.
    - Shows: Apply checks the saved plan, Stops and legs and validates the reviewed matches. A refusal keeps the draft.
-   - Changes: The revision and reviewed Stops save together. Other cities retain their text, relative order, fields and route state. Matching retains personal edits, visit history, checklists, photos, bookings and Moment links. Re-pasting a missing city can put its original places back on the route.
+   - Changes: The revision and reviewed Stops save together. Other cities retain their text, relative order, fields and route state. Matching retains personal edits, visit history, checklists, photos, bookings and Moment links. Re-pasting a missing city can put its original places back on the route. A Stop imported before legs existed can be recovered with its original visit and links when its heading identifies the city.
 
 ## Ends with
 

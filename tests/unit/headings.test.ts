@@ -152,6 +152,21 @@ describe('replaceCityBlock — paste one city at a time', () => {
     expect(() => replaceCityBlock(plan, 'Venice', '### Basilica', names)).toThrow(/possible block/);
   });
 
+  it('uses rendered city boundaries and preserves the original neighbouring Markdown', () => {
+    const names = ['Verona', 'Tirana'];
+    const other = 'Tirana\r\n======\r\n## Route\r\n### Pyramid  \r\n';
+    const base = 'Overview\r\n\r\n  # Verona\r\nold\r\n\r\n' + other;
+    const draft = 'Intro\n\nVerona\n======\n## Route\n### Arena\n~~~~\n~~~\n# example\n~~~~';
+    const saved = replaceCityBlock(base, 'Verona', draft, names);
+    expect(saved).toBe('Overview\r\n\r\nVerona\n======\nIntro\n\n## Route\n### Arena\n~~~~\n~~~\n# example\n~~~~\r\n\r\n' + other);
+    expect(extractSections(saved).map((h) => h.text)).toEqual(['Verona', 'Route', 'Arena', 'Tirana', 'Route', 'Pyramid']);
+    for (const wrong of ['   # Tirana', 'Tirana\n===', '> # Tirana', '<h1>Tirana</h1>', '# Verona\n````\n```'])
+      expect(() => replaceCityBlock(base, 'Verona', wrong, names)).toThrow();
+    expect(cityBlock('# Tirana2027\nPyramid', 'Tirana', names)).toContain('Pyramid');
+    expect(replaceCityBlock('# Tirana2027\nPyramid', 'Tirana', 'new', names)).toBe('# Tirana\n\nnew');
+    expect(() => replaceCityBlock('# Verona / Tirana2027\nPyramid', 'Verona', 'new', names)).toThrow();
+  });
+
   it('counts a city inside a longer one it names once', () => {
     expect(citiesNamed('Bologna Centrale at dawn', ['Bologna', 'Bologna Centrale'])).toEqual([
       'Bologna Centrale',

@@ -32,7 +32,8 @@
   } from '../../lib/moments';
   import { hasPin, mapsLink } from '../../lib/maps';
   import { legLeft, tripEndIso } from '../../lib/trip-shape';
-  import { watchClock } from '../../lib/prep';
+  import { tripNeeds } from '../../lib/needs';
+  import { bookedRide, watchClock } from '../../lib/prep';
   import PhotoGallery from '../PhotoGallery.svelte';
   import PhotoPicker from '../PhotoPicker.svelte';
   import MomentCapture from '../MomentCapture.svelte';
@@ -80,6 +81,7 @@
   }
 
   const stopsQ = liveQuery(() => db.stops.where('tripId').equals(trip.id).sortBy('order'));
+  const expensesQ = liveQuery(() => db.expenses.where('tripId').equals(trip.id).toArray());
   const citiesQ = liveQuery(() => db.cities.where('tripId').equals(trip.id).sortBy('order'));
   const photosQ = liveQuery(() => db.photos.where('tripId').equals(trip.id).toArray());
   const momentsQ = liveQuery(() => db.moments.where('tripId').equals(trip.id).sortBy('at'));
@@ -88,6 +90,7 @@
   const stops = $derived($stopsQ ?? []);
   const plannedStops = $derived(stops.filter((s) => !s.offPlan));
   const cities = $derived($citiesQ ?? []);
+  const needs = $derived(tripNeeds(trip, cities, $expensesQ ?? [], []));
   const allPhotos = $derived($photosQ ?? []);
   const history = $derived(visitedPlaces(stops, cities));
   const visitNumber = $derived(new Map(history.timed.map((s, i) => [s.id, i + 1])));
@@ -130,7 +133,7 @@
         rows,
         stops: placed.length,
         visited: placed.filter((s) => s.visited).length,
-        left: !!leg && legLeft(leg, cities, now),
+        left: !!leg && legLeft(leg, cities, now, bookedRide(needs, `transfer-out:${leg.id}`)),
       };
     });
   });

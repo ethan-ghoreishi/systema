@@ -1,8 +1,4 @@
-/**
- * Pure Markdown heading parsing. Used for the Plan tab's auto contents list and
- * (later) the optional deterministic "split plan into stops by heading" helper.
- * No AI, no library — just heading lines, skipping fenced code blocks.
- */
+import { marked } from 'marked';
 
 export interface Heading {
   depth: number; // 1–6
@@ -36,57 +32,71 @@ export interface Section extends Heading {
   body: string;
 }
 
-/**
- * Split the document into heading-delimited sections, each carrying the text
- * that follows it (up to the next heading). Fenced code is ignored for
- * heading detection but kept in bodies.
- */
-export function extractSections(markdown: string): Section[] {
-  const lines = markdown.split(/\r?\n/);
+/** Use the renderer's block grammar, retaining offsets into the original (possibly CRLF) paste. */
+function readHeadings(markdown: string) {
+  const tokens = marked.lexer(markdown);
+  const starts = [0, ...Array.from(markdown.matchAll(/\r\n?|\n/g), (m) => m.index + m[0].length)];
+  const headings: (Heading & { start: number; bodyStart: number })[] = [];
   const used = new Set<string>();
-  const out: Section[] = [];
-  let current: Section | null = null;
-  let buf: string[] = [];
-
-  let inFence = false;
-  let fenceMarker = '';
-
-  const flush = () => {
-    if (current) {
-      current.body = buf.join('\n').trim();
-      out.push(current);
+  let line = 0;
+  let openFence = false;
+  let uncertain = tokens.map((t) => t.raw).join('') !== markdown.replace(/\r\n?/g, '\n');
+  for (const token of tokens) {
+    const lines = token.raw.split('\n');
+    if (token.type === 'heading') {
+      const text = token.text.trim();
+      headings.push({
+        depth: token.depth,
+        text,
+        slug: slugify(text, used),
+        start: starts[line],
+        bodyStart: starts[line + token.raw.trimEnd().split('\n').length] ?? markdown.length,
+      });
+      // A link target, for example, can name a different city from its visible label.
+      if (
+        token.depth === 1 &&
+        (token.tokens?.some((t) => t.type !== 'text') || /&[#\w]+;/.test(text))
+      )
+        uncertain = true;
     }
-    buf = [];
-  };
-
-  for (const line of lines) {
-    const fence = line.match(/^\s*(```|~~~)/);
-    if (fence) {
-      const marker = fence[1];
-      if (!inFence) {
-        inFence = true;
-        fenceMarker = marker;
-      } else if (marker === fenceMarker) {
-        inFence = false;
-        fenceMarker = '';
-      }
-      buf.push(line);
-      continue;
+    if (token.type === 'code') {
+      const fence = /^ {0,3}(`{3,}|~{3,})/.exec(lines[0])?.[1];
+      if (
+        fence &&
+        !lines
+          .slice(1)
+          .some((s) => new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`).test(s))
+      )
+        openFence = true;
     }
-
-    const m = !inFence && line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
-    if (m) {
-      flush();
-      const depth = m[1].length;
-      const text = m[2].trim();
-      current = { depth, text, slug: slugify(text, used), body: '' };
-    } else {
-      buf.push(line);
-    }
+    marked.walkTokens([token], (child) => {
+      if (
+        child.type === 'html' ||
+        child.type === 'def' ||
+        (child !== token && child.type === 'heading' && child.depth === 1)
+      )
+        uncertain = true;
+    });
+    line += lines.length - 1;
   }
-  flush();
+  return { headings, openFence, uncertain };
+}
 
-  return out;
+export function extractHeadings(markdown: string): Heading[] {
+  return readHeadings(markdown).headings.map(({ depth, text, slug }) => ({ depth, text, slug }));
+}
+
+export function extractSections(markdown: string): Section[] {
+  const { headings } = readHeadings(markdown);
+  return headings.map(({ depth, text, slug, bodyStart }, i) => ({
+    depth,
+    text,
+    slug,
+    body: markdown
+      .slice(bodyStart, headings[i + 1]?.start)
+      .trim()
+      .replace(/\r\n?/g, '\n'),
+  }));
 }
 
 export interface PlanSegment {
@@ -94,30 +104,19 @@ export interface PlanSegment {
   text: string;
 }
 
-/** Split on level-1 (`# City`) headings: what precedes them, and each block. */
 function splitByH1(markdown: string) {
-  const segments: PlanSegment[] = [];
-  let start = 0;
-  let city: string | undefined;
-  let pre = markdown;
-  let fenceMarker: string | undefined;
-  for (const row of markdown.matchAll(/[^\n]*(?:\n|$)/g)) {
-    const line = row[0].replace(/\r?\n$/, '');
-    const fence = line.match(/^\s*(```|~~~)/)?.[1];
-    if (fence) {
-      if (!fenceMarker) fenceMarker = fence;
-      else if (fenceMarker === fence) fenceMarker = undefined;
-      continue;
-    }
-    const h1 = !fenceMarker && line.match(/^#\s+(.+?)\s*#*\s*$/);
-    if (!h1) continue;
-    if (city !== undefined) segments.push({ city, text: markdown.slice(start, row.index) });
-    else pre = markdown.slice(0, row.index);
-    city = h1[1].trim();
-    start = row.index;
-  }
-  if (city !== undefined) segments.push({ city, text: markdown.slice(start) });
-  return { pre, segments, openFence: !!fenceMarker };
+  const { headings, openFence, uncertain } = readHeadings(markdown);
+  const cities = headings.filter((h) => h.depth === 1);
+  return {
+    pre: markdown.slice(0, cities[0]?.start),
+    segments: cities.map((h, i) => ({
+      city: h.text,
+      text: markdown.slice(h.start, cities[i + 1]?.start),
+      headerLength: h.bodyStart - h.start,
+    })),
+    openFence,
+    uncertain,
+  };
 }
 
 /**
@@ -131,10 +130,10 @@ export function splitPlanByCity(markdown: string): PlanSegment[] {
   if (segments.length === 0) return [];
   // Don't lose any content that appeared before the first city heading.
   if (pre.trim()) segments[0].text = pre + segments[0].text;
-  return segments.map((s) => ({ ...s, text: s.text.trimEnd() }));
+  return segments.map((s) => ({ city: s.city, text: s.text.trimEnd() }));
 }
 
-const nameCharacter = /[\p{L}\p{M}\p{N}]/u;
+const nameCharacter = /[\p{L}\p{M}]/u;
 const namesByLength = (cities: string[]) =>
   [...new Set(cities.map((city) => city.trim()).filter(Boolean))].sort(
     (a, b) => b.length - a.length,
@@ -218,15 +217,22 @@ export function replaceCityBlock(
   order: string[],
 ): string {
   const key = (name: string) => name.trim().toLowerCase();
+  if (!pasted.trim()) throw new Error('Paste a city plan before applying');
   const mine = key(city);
   const legs = order.filter((name) => key(name) === mine);
   if (legs.length !== 1)
-    throw new Error(legs.length ? 'This city has several visits. Review the whole trip' : 'This city is no longer on the trip');
+    throw new Error(
+      legs.length
+        ? 'This city has several visits. Review the whole trip'
+        : 'This city is no longer on the trip',
+    );
 
   const plan = splitByH1(planText);
   const answer = splitByH1(pasted);
   const owns = (heading: string) => citiesNamed(heading, order).map(key);
   const existing = plan.segments.filter((s) => owns(s.city).includes(mine));
+  if (plan.uncertain || answer.uncertain)
+    throw new Error('This Markdown has an uncertain city boundary. Review the whole trip');
   if (plan.openFence || answer.openFence)
     throw new Error('Close the open code block before applying a city plan');
   if (existing.length > 1 || existing.some((s) => owns(s.city).length !== 1))
@@ -239,8 +245,8 @@ export function replaceCityBlock(
   const nl = (planText || pasted).includes('\r\n') ? '\r\n' : '\n';
   let block: string;
   if (first) {
-    const headerLength = first.text.indexOf('\n') + 1;
-    block = headerLength
+    const headerLength = first.headerLength;
+    block = /[\r\n]$/.test(first.text.slice(0, headerLength))
       ? first.text.slice(0, headerLength) + answer.pre + first.text.slice(headerLength)
       : first.text + (answer.pre ? nl + answer.pre : '');
   } else {
@@ -248,55 +254,35 @@ export function replaceCityBlock(
   }
   block = block.replace(/(?:\r?\n[ \t]*)+$/, '');
 
-  if (existing.length) {
-    const old = existing[0];
+  // Record the intended raw blocks first. Re-lexing the join catches interactions
+  // across a splice, such as the previous paragraph becoming part of a Setext heading.
+  const parts = plan.segments.map((s) => ({ city: s.city, text: s.text }));
+  let pre = plan.pre;
+  const old = existing[0];
+  if (old) {
     const separator = old.text.match(/(?:\r?\n[ \t]*)+$/)?.[0] ?? '';
-    return plan.pre + plan.segments.map((s) => s === old ? block + separator : s.text).join('');
+    parts[plan.segments.indexOf(old)] = { city: first?.city ?? city, text: block + separator };
+  } else {
+    const later = order.slice(order.findIndex((name) => key(name) === mine) + 1).map(key);
+    const next = parts.findIndex((s) =>
+      later.includes(headingCity(s.city, order)?.toLowerCase() ?? ''),
+    );
+    const at = next < 0 ? parts.length : next;
+    const before = at ? parts[at - 1].text : pre;
+    const gap = !before || before.endsWith(nl + nl) ? '' : before.endsWith(nl) ? nl : nl + nl;
+    if (at) parts[at - 1].text += gap;
+    else pre += gap;
+    parts.splice(at, 0, { city: first?.city ?? city, text: block + (next < 0 ? nl : nl + nl) });
   }
-
-  const later = order.slice(order.findIndex((name) => key(name) === mine) + 1).map(key);
-  const after = plan.segments.findIndex((s) => {
-    const owners = owns(s.city);
-    return owners.length === 1 && later.includes(owners[0]);
-  });
-  const at = after < 0 ? plan.segments.length : after;
-  const before = plan.pre + plan.segments.slice(0, at).map((s) => s.text).join('');
-  const separator = !before || before.endsWith(nl + nl) ? '' : before.endsWith(nl) ? nl : nl + nl;
-  return before + separator + block + nl + (after < 0 ? '' : nl) +
-    plan.segments.slice(at).map((s) => s.text).join('');
-}
-
-/** Extract ATX (`#`-style) headings, ignoring anything inside fenced code. */
-export function extractHeadings(markdown: string): Heading[] {
-  const lines = markdown.split(/\r?\n/);
-  const used = new Set<string>();
-  const out: Heading[] = [];
-
-  let inFence = false;
-  let fenceMarker = '';
-
-  for (const line of lines) {
-    const fence = line.match(/^\s*(```|~~~)/);
-    if (fence) {
-      const marker = fence[1];
-      if (!inFence) {
-        inFence = true;
-        fenceMarker = marker;
-      } else if (marker === fenceMarker) {
-        inFence = false;
-        fenceMarker = '';
-      }
-      continue;
-    }
-    if (inFence) continue;
-
-    const m = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
-    if (m) {
-      const depth = m[1].length;
-      const text = m[2].trim();
-      out.push({ depth, text, slug: slugify(text, used) });
-    }
-  }
-
-  return out;
+  const result = pre + parts.map((s) => s.text).join('');
+  const read = splitByH1(result);
+  if (
+    read.uncertain ||
+    read.openFence ||
+    read.pre !== pre ||
+    read.segments.length !== parts.length ||
+    read.segments.some((s, i) => s.city !== parts[i].city || s.text !== parts[i].text)
+  )
+    throw new Error('This Markdown changes a city boundary. Review the whole trip');
+  return result;
 }

@@ -188,9 +188,13 @@ describe('getting yourself ready', () => {
     const transfer = {
       tz: 'Europe/London',
       at: '2026-12-11T06:30',
-      transferAt: '07:00',
+      transferAt: '07:00', transferRef: 'COACH',
       mode: 'flight' as const,
     };
+    const returnOnly = trip({ outbound: undefined, startDate: '' });
+    const home = leg({ arrival: undefined });
+    expect(prepIsDue(returnOnly, [home], NOW)).toBe(false);
+    expect(tripUnderway(returnOnly, [home], utc('2026-12-13T00:00Z'))).toBe(false);
     const at = utc('2026-12-11T00:00Z');
     const first = leg({ departure: transfer.at, tz: transfer.tz, exit: transfer });
     const next = leg({ id: 'c2', name: 'Lisbon', order: 1 });
@@ -209,7 +213,7 @@ describe('getting yourself ready', () => {
   it('starts the trip, and leaves a city, with its booked ride to the airport', () => {
     const at = (wall: string) => Date.parse(`${wall}:00Z`); // London is UTC in December
     const coach = trip({
-      outbound: { at: '2026-12-11T10:00', tz: 'Europe/London', hub: 'STN', transferAt: '06:00' },
+      outbound: { at: '2026-12-11T10:00', tz: 'Europe/London', hub: 'STN', transferAt: '06:00', transferRef: 'COACH' },
     });
     expect(tripUnderway(coach, [leg()], at('2026-12-11T05:59'))).toBe(false);
     expect(tripUnderway(coach, [leg()], at('2026-12-11T06:30'))).toBe(true);
@@ -225,7 +229,7 @@ describe('getting yourself ready', () => {
     const faro = leg({
       departure: '2026-12-12T10:00',
       tz: 'Europe/London',
-      exit: { mode: 'flight', transferAt: '06:00' },
+      exit: { mode: 'flight', transferAt: '06:00', transferRef: 'COACH' },
     });
     const next = leg({ id: 'c2', name: 'Lisbon', order: 1 });
     expect(legLeft(faro, [faro, next], at('2026-12-12T05:59'))).toBe(false);

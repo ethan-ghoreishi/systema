@@ -132,7 +132,8 @@ no time — it starts folded and needs one tap.
   disposable, so these destinations go with it.
 - If the disposable preview has numbered destinations, open **Earlier Finder
   imports** on Home and tap one. Its research and options should still open
-  under their original record.
+  under their original record. If two entries share the same city, country and
+  source row number, their import numbers distinguish the two links.
 - In **ZZ Verona and Tirana → Plan**, open **Paste plan** and paste this
   starter itinerary. Choose **The whole trip's plan**, review and apply.
 
@@ -177,11 +178,12 @@ not establish native iPhone or live NAS behaviour.
 | Guarantee | Named evidence |
 | --- | --- |
 | Plan and Research use explicit scope. Apply preserves other cities and refuses a stale review. Legacy headings and every repeated visit remain readable. | `an explicitly scoped revision preserves every other city's plan and Stops`, `both paste routes honour explicit scope and keep the plan structure`, `the city paste keeps its target and saved base through concurrent edits` |
-| Re-pasting a missing city restores its Stops and links. | `re-pasting a lost city brings its kept-off-route places back with their visits` |
-| Finder copies preserve quotes and supported multiline cells. Truncated or unmarked numbered rows are refused before preview. | `reads a finder copy with a row number and tab before each comma line`, `a Finder preview preserves literal quotes and refuses an unmarked clipboard line` |
-| Earlier imports keep their original destinations, research, options and links. New imports refresh the clean destination on repetition. | `earlier Finder destinations stay usable and repeat imports refresh the clean destination`, `Finder chosen badges, removal warnings and research links use the destination and option pair` |
-| Preparation writes keep bookings separate and protect drafts, including through sync and delayed saves. | `a personal line in Before you go can be edited and never settles a booking`, `a personal line is changed only while its words are on the list` |
-| Travel folds follow recorded dates and use rides that satisfy the departure buffer. Explicit choices survive navigation. | `while travelling, finished cities and documents start folded and a choice survives opening a stop`, `a fold follows the trip start and the time now, and only your choice overrides it` |
+| Underlined and indented headings delimit cities. Fenced examples stay literal. An uncertain boundary leaves the draft available. | `uses rendered city boundaries and preserves the original neighbouring Markdown`, `both paste routes honour explicit scope and keep the plan structure` |
+| Re-pasting a missing city restores its Stops and links, including a visit recorded under a qualified heading before legs existed. | `re-pasting a lost city brings its kept-off-route places back with their visits` |
+| Finder copies preserve quotes and supported multiline cells. Truncated rows in either numbered view and unmarked rows are refused before preview. | `reads a finder copy with a row number and tab before each comma line`, `a Finder preview preserves literal quotes and refuses an unmarked clipboard line` |
+| Earlier imports with identical row numbers open separately. Visit evidence follows a recorded city and country across entries. Each option stays with its original destination. New imports refresh the clean destination on repetition. | `earlier Finder destinations stay usable and repeat imports refresh the clean destination`, `Finder chosen badges, removal warnings and research links use the destination and option pair` |
+| Preparation writes keep bookings separate and protect drafts, including a reword orphaned by sync. Rules are checked against the current legs on every tick, skip and restore. | `a personal line in Before you go can be edited and never settles a booking`, `a personal line is changed only while its words are on the list` |
+| Travel folds follow recorded dates and use booked or paid rides that satisfy the departure buffer. A planned coach or a lone return supplies no earlier start. Explicit choices survive navigation. | `while travelling, finished cities and documents start folded and a choice survives opening a stop`, `a fold follows the trip start and the time now, and only your choice overrides it` |
 | Prompt outputs use current saved facts and literal active answers. Foreground sync updates the open prompt. | `every prompt on an open screen describes the party from the trip size now`, `returning to the app pulls another device leg change into an open prompt` |
 
 The browser tests use isolated records. The physical iPhone and JupyterLab

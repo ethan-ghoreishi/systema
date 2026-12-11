@@ -3,7 +3,7 @@ import { cityIds, extractStopsFromPlan, planItem, stopChoices, type StopCandidat
 import { same } from './sync';
 import { newId } from './ids';
 import { updateTrip } from './trips';
-import { replaceCityBlock } from './headings';
+import { headingCity, replaceCityBlock } from './headings';
 import { researchCities } from './prompt';
 
 const key = (name: string) => name.trim().toLocaleLowerCase();
@@ -32,7 +32,7 @@ function stopScope(s: Stop, cities: City[], cityKey: string): 'in' | 'free' | 'o
   }
   const city = s.planSource?.city;
   if (!city) return 'free';
-  return key(city) === cityKey ? 'in' : 'out';
+  return key(headingCity(city, cityNames(cities)) ?? '') === cityKey ? 'in' : 'out';
 }
 
 /** The places a revision may match: all of them, or those of its cities and the free ones. */
@@ -69,17 +69,6 @@ export function planCityId(candidate: StopCandidate, cities: City[]): string | n
 }
 
 /**
- * Whether a revision may take an existing place as this candidate. In a
- * scoped revision a place with no leg belongs to the city its plan source
- * names, and only that city's candidates may take it; one whose source names
- * no city (see stopScope) may be taken by any.
- */
-export function mayMatch(c: StopCandidate, s: Stop, scope: RevisionScope): boolean {
-  const city = s.planSource?.city;
-  return !scope || !!s.cityId || !city || key(city) === key(c.city ?? '');
-}
-
-/**
  * The existing places each candidate could be, by the same rule legacy import
  * uses (stopChoices). An existing place keeps its own leg, even in a city the
  * trip returns to. A place that is the only choice for an earlier candidate is
@@ -95,8 +84,8 @@ export function planChoices(
   const legs = cityIds(cities);
   const pool = scopePool(stops, cities, scope);
   return candidates.map((c) => {
-    const own = pool.filter((s) => mayMatch(c, s, scope));
-    const ids = stopChoices(c, own, legs, used).map((s) => s.id);
+    if (scope && key(c.city ?? '') !== key(scope)) return [];
+    const ids = stopChoices(c, pool, legs, used).map((s) => s.id);
     if (ids.length === 1) used.add(ids[0]);
     return ids;
   });
@@ -253,14 +242,6 @@ export async function savePlanRevision(
   if (matches.some((id) => id && !pool.some((s) => s.id === id)))
     throw new Error(
       'A matched place belongs to a city this plan leaves as it is. Review the matches',
-    );
-  const stray = candidates.findIndex((c, i) => {
-    const s = stops.find((x) => x.id === matches[i]);
-    return s && !mayMatch(c, s, scope);
-  });
-  if (stray >= 0)
-    throw new Error(
-      `“${candidates[stray].name}” can't keep a place from ${stops.find((s) => s.id === matches[stray])?.planSource?.city}'s plan. Review the matches`,
     );
   const previous = scopedCandidates(
     extractStopsFromPlan(

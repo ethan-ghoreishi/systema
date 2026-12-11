@@ -336,6 +336,10 @@ test('a Finder preview preserves literal quotes and refuses an unmarked clipboar
   await read.click();
   await expect(sheet.getByRole('alert')).toContainText(/Line 3.*no row number.*Tab view/);
   await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  await table.fill(`\t${header}\n1\t${row}\n2\t${row.split(',').slice(0, 18).join(',')}`);
+  await read.click();
+  await expect(sheet.getByRole('alert')).toContainText(/Line 3.*cells/);
+  await expect(sheet.locator('.finder-row')).toHaveCount(0);
   await table.fill(copy);
   await read.click();
   await expect(sheet.locator('.finder-row')).toContainText('Testhaven');
@@ -735,6 +739,7 @@ test('a personal line in Before you go can be edited and never settles a booking
   await expect(own('Print the passes')).toBeChecked();
   await expect(before.getByText('“Print the boarding pass” was changed elsewhere')).toBeVisible();
   await expect(before.getByLabel('Reword this line')).toHaveValue('Print both boarding passes');
+  await expect(before.getByRole('button', { name: 'Reword Print the passes' })).toBeDisabled();
   await before.getByRole('button', { name: 'Add as a new line' }).click();
   await expect(own('Print both boarding passes')).not.toBeChecked();
   await expect(before.getByLabel('Reword this line')).toHaveCount(0);
@@ -813,6 +818,19 @@ test('a personal line is changed only while its words are on the list', async ({
     };
     // This screen drew "Pack"; another reworded it to "Pack camera".
     const stale = (await db.trips.get('mine'))!;
+    const city = { id: 'prep-leg', tripId: 'mine', name: 'Faro', currency: 'EUR', order: 0,
+      sleep: 'hotel' as const, arrival: '2027-03-12', departure: '2027-03-15' };
+    await db.cities.put(city);
+    const hadRule = prep.prepItems(stale, [city]).some((item) => item.key === 'home:leaving');
+    await db.cities.update(city.id, { departure: city.arrival });
+    const beforeRules = await read();
+    const staleRules = await Promise.all([
+      refused(() => prep.setPrepDone(stale, 'home:leaving', true)),
+      refused(() => prep.setPrepSkipped(stale, 'home:leaving', true)),
+      refused(() => prep.setPrepSkipped(stale, 'home:leaving', false)),
+    ]);
+    const afterRules = await read();
+    await db.cities.delete(city.id);
     await prep.renameOwnPrep(stale, 'Pack', 'Pack camera');
     const tick = await refused(() => prep.setPrepDone(stale, 'own:Pack', true));
     const skip = await refused(() => prep.setPrepSkipped(stale, 'own:Pack', true));
@@ -843,10 +861,14 @@ test('a personal line is changed only while its words are on the list', async ({
       del,
       afterStale,
       added: await read(),
+      hadRule, staleRules, beforeRules, afterRules,
       replacementWrites,
       afterReplacement,
     };
   });
+  expect(out.hadRule).toBe(true);
+  expect(out.staleRules).toEqual(Array(3).fill(expect.stringContaining('no longer')));
+  expect(out.afterRules).toEqual(out.beforeRules);
   expect(out.tick).toBe('“Pack” is no longer on the list');
   expect(out.skip).toBe('“Pack” is no longer on the list');
   expect(out.del).toBe('“Pack” is no longer on the list');
@@ -1936,7 +1958,7 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
     const option = parseFinderCsv(csv).rows[0].option;
     const rows = ['fr1','fr2','be','control'].map((id, order) => ({
       id,
-      city: id === 'control' ? 'Faro' : `${31 + order}\tNantes`,
+      city: id === 'control' ? 'Faro' : '31\tNantes',
       country: ['France', 'France', 'Belgium', 'Portugal'][order],
       research: ['Old bridge', 'Sunday market', 'Belgian notes', 'Other place'][order],
       options: [{ ...option, id: 'shared', note: `Note ${order}` }],
@@ -1964,6 +1986,7 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   const before = await snapshot();
   await earlier.locator('summary').click();
   await expect(earlier.getByRole('link')).toHaveCount(3);
+  expect(new Set(await earlier.getByRole('link').allTextContents()).size).toBe(3);
   await expect(earlier.getByRole('link', { name: /Nantes.*France/ })).toHaveCount(2);
   await expect(earlier.getByRole('link', { name: /Nantes.*Belgium/ })).toHaveCount(1);
   await expect(earlier.getByRole('link', { name: /Faro/ })).toHaveCount(0);
@@ -1982,7 +2005,7 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await page.goto('/#/opp/fr2');
   await expect(page.getByText('Sunday market')).toBeVisible();
   await page.getByRole('button', { name: 'Copy a prompt' }).click();
-  expect(await copiedPrompt()).toContain('There is no confirmed previous visit to Nantes');
+  expect(await copiedPrompt()).toContain('I have been to Nantes before');
   await expect(page.locator('.opt')).toHaveCount(1);
   await expect(page.locator('.opt-diff', { hasText: 'Chosen' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Choose this' }).click();
@@ -2015,6 +2038,12 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await importCopy('Add 1');
   const first = (await snapshot()).destinations.find((o) => o.city === 'Nantes')!;
   expect(first.country).toBe('France');
+  for (const [id, expected] of [[first.id, 'I have been to Nantes before'], ['be', 'There is no confirmed previous visit to Nantes']]) {
+    await page.goto(`/#/opp/${id}`);
+    await page.getByRole('button', { name: 'Copy a prompt' }).click();
+    expect(await copiedPrompt()).toContain(expected);
+  }
+  await page.goto('/');
   await page.evaluate(async (id) => {
     const { db } = await import('/src/lib/db.ts');
     const row = (await db.opportunities.get(id))!;

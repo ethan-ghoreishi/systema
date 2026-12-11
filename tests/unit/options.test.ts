@@ -988,7 +988,7 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   refuse(copy.replace(',OK,', ',O\tK,'), /tab inside a cell/);
   refuse(
     `${copy}5\tTruncated city\n`,
-    /Row 4 of that table \(Truncated city\) has no outbound date/,
+    /Line 6.*cells/,
   );
   refuse(`${singleLineCommaView}\n4\tTruncated city`, /Line 4.*cells/);
   refuse(`${singleLineCommaView}\n4\t3 rows × 7 columns`, /Line 4.*cells/);
@@ -999,6 +999,9 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   const outbound = cells(header).findIndex((c) => c === 'Out');
   for (const width of [outbound + 1, outbound + 2])
     refuse(`${singleLineCommaView}\n${incomplete.slice(0, width).join('\t')}`, /Line 4.*cells/);
+  for (const width of [3, outbound + 1, cells(header).indexOf('Back') + 1])
+    refuse(`${copy}5\t${first.split(',').slice(0, width).join(',')}\n`, /Line 6.*cells/);
+  refuse(`${copy}5\t3 rows × 24 columns\n`, /Line 6.*cells/);
   const unfinished = [...incomplete];
   unfinished[outbound + 1] = '';
   expect(parseFinderCsv(`${singleLineCommaView}\n${unfinished.join('\t')}`).skipped).toBe(1);

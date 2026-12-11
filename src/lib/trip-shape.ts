@@ -610,10 +610,10 @@ export function setOffAt(
  * airport or station, when you leave for that, else its own departure — and a
  * later leg follows. An untimed leg is never taken to be over.
  */
-export function legLeft(leg: City, cities: City[], now = Date.now()): boolean {
+export function legLeft(leg: City, cities: City[], now = Date.now(), booked = !!leg.exit?.transferRef?.trim()): boolean {
   const at = timedInstant(leg.departure, leg.tz);
   if (at == null || !cities.some((c) => c.order > leg.order)) return false;
-  const ride = leg.exit?.transferAt?.trim()
+  const ride = booked && leg.exit?.transferAt?.trim()
     ? planTiming(at, leg.departure!, leg.tz, leg.exit, leg.exit.mode)
     : undefined;
   return setOffAt(at, ride) <= now;

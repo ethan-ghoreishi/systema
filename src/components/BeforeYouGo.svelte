@@ -1,6 +1,6 @@
 <script lang="ts">
   import { liveQuery } from 'dexie';
-  import { db, type City, type Photo, type Trip } from '../lib/db';
+  import type { City, Photo, Trip } from '../lib/db';
   import { documentsFor, tripDocLinks, tripDocuments } from '../lib/attachments';
   import {
     STATE_WORD,
@@ -8,7 +8,6 @@
     outstanding,
     setCheckedIn,
     tripIsOver,
-    tripNeeds,
     type Need,
   } from '../lib/needs';
   import { focusOpener } from '../lib/ui-memory';
@@ -16,7 +15,7 @@
   import BookNeed from './BookNeed.svelte';
   import Icon from './Icon.svelte';
   import PersonalPrep from './PersonalPrep.svelte';
-  import { prepItems, watchClock } from '../lib/prep';
+  import { prepItems } from '../lib/prep';
 
   /**
    * What is still unresolved before this trip — worked out, not ticked.
@@ -30,17 +29,8 @@
    * Under them, in the same card, the traveller's own list (PersonalPrep): the
    * card shows while either half has something to say.
    */
-  let { trip, cities }: { trip: Trip; cities: City[] } = $props();
-
-  const expensesQ = liveQuery(() => db.expenses.where('tripId').equals(trip.id).toArray());
-  const stopsQ = liveQuery(() => db.stops.where('tripId').equals(trip.id).toArray());
-
-  // Once a minute: only check-in appears on a clock, and it appears calmly.
-  let now = $state(Date.now());
-  $effect(() => watchClock((t) => (now = t)));
-
+  let { trip, cities, needs, now }: { trip: Trip; cities: City[]; needs: Need[]; now: number } = $props();
   const over = $derived(tripIsOver(trip, cities, now));
-  const needs = $derived(tripNeeds(trip, cities, $expensesQ ?? [], $stopsQ ?? [], now));
   const todo = $derived(outstanding(needs));
   const done = $derived(needs.filter((n) => n.done));
   // On a ticket nobody has bought yet: not a second thing to sort out, but
@@ -180,7 +170,7 @@
       {/if}
     {/if}
 
-    <PersonalPrep {trip} {cities} />
+    <PersonalPrep {trip} {cities} {needs} />
   </section>
 {/if}
 

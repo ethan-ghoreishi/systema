@@ -217,24 +217,24 @@ function fromTabView(src: string): string | null {
   const lines = src.split('\n');
   const at = lines.findIndex((l) => l.trim());
   if (at < 0 || !/^\t[^\t]+$/.test(lines[at])) return null;
-  const file = lines.slice(at).map((line, i) => {
+  const file = lines.slice(at, lines.findLastIndex((line) => line !== '') + 1).map((line, i) => {
     if (i === 0) return line.slice(1);
     const number = /^\d+\t/.exec(line);
-    if (!number && line.trim())
+    if (!number)
       throw new OptionParseError(
-        `Line ${i + 1} of that copy has no row number in front of it, so it cannot be told which row it belongs to. Pick the .csv file the search saved.`,
+        `Line ${at + i + 1} of that copy has no row number in front of it, so it cannot be told which row it belongs to. Pick the .csv file the search saved.`,
       );
-    return number ? line.slice(number[0].length) : line;
+    return line.slice(number[0].length);
   });
   if (file.some((line) => line.includes('\t'))) throw new OptionParseError(TAB_IN_CELL);
-  return file.join('\n');
+  return '\n'.repeat(at) + file.join('\n') + '\n';
 }
 
 /**
  * Read a saved delimited table, including cells framed by quotes. The raw
  * numbered clipboard view has its own row boundary and bypasses quoting.
  */
-function tableRows(src: string, delimiter: string): { rows: string[][]; tabs: number } {
+function tableRows(src: string, delimiter: string, numberedCsv = false): { rows: string[][]; tabs: number } {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
@@ -245,6 +245,18 @@ function tableRows(src: string, delimiter: string): { rows: string[][]; tabs: nu
     row.push(cell.trim());
     cell = '';
     fresh = true;
+  };
+  let line = 1;
+  let start = 1;
+  const endRow = () => {
+    endCell();
+    if (numberedCsv && rows.length && row.length !== rows[0].length)
+      throw new OptionParseError(
+        `Line ${start} of that copy has ${row.length} cells; the header has ${rows[0].length}. Pick the .csv file the search saved.`,
+      );
+    if (!numberedCsv || rows.length || row.some(Boolean)) rows.push(row);
+    row = [];
+    start = line + 1;
   };
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
@@ -263,21 +275,19 @@ function tableRows(src: string, delimiter: string): { rows: string[][]; tabs: nu
       fresh = false;
     } else if (ch === delimiter) endCell();
     else if (ch === '\n') {
-      endCell();
-      rows.push(row);
-      row = [];
+      endRow();
     } else {
       cell += ch;
       fresh = false;
     }
+    if (ch === '\n') line += 1;
   }
   if (quoted)
     throw new OptionParseError(
       'A quotation mark in that table is never closed, so its rows cannot be told apart. Pick the .csv file the search saved instead.',
     );
-  endCell();
-  rows.push(row);
-  return { rows: rows.filter((r) => r.some((c) => c)), tabs };
+  if (cell || row.length || !src.endsWith('\n')) endRow();
+  return { rows: numberedCsv ? rows : rows.filter((r) => r.some((c) => c)), tabs };
 }
 
 /** What a notebook shows for nothing. */
@@ -380,7 +390,7 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   let [head, ...body]: [string[]?, ...string[][]] = numbered ?? [];
   for (const delimiter of file == null ? ['\t', ','] : [',']) {
     if (head) break;
-    const { rows, tabs } = tableRows(file ?? pasted, delimiter);
+    const { rows, tabs } = tableRows(file ?? pasted, delimiter, file != null);
     const at = rows.findIndex(isHeader);
     if (at < 0) continue;
     // Read with commas, a TAB is never the file's: refused, never stored.
@@ -409,7 +419,7 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   }
   // A notebook's caption under the table ("3 rows × 24 columns") is not a
   // row of it. Anything else is, and has to line up (see parseFinderCsv).
-  if (!numbered)
+  if (!numbered && file == null)
     body = body.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)));
   const width = head.length;
   const startsWithNumber = (r: string[]) => /^\d+$/.test(r[0]);

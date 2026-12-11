@@ -1,4 +1,5 @@
 import { db, type City, type Trip } from './db';
+import type { Need } from './needs';
 import { tripDepartures } from './readiness';
 import { setOffAt, tripHotelNights, tripShape, tripStartDayInstant } from './trip-shape';
 import { HOME_TZ, instantToWall, timedInstant } from './tz';
@@ -309,6 +310,10 @@ export function ownPrepSuggestions(trips: Trip[], tripId: string): string[] {
   return [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([text]) => text);
 }
 
+export function bookedRide(needs: Need[], key: string): boolean {
+  return needs.some((n) => n.key === key && (n.state === 'booked' || n.state === 'paid'));
+}
+
 /** How long before leaving this starts being worth looking at. */
 export const PREP_WINDOW_DAYS = 7;
 
@@ -317,10 +322,10 @@ export const PREP_WINDOW_DAYS = 7;
  * the same eight the night before are the difference between eating on the
  * plane and not.
  */
-export function prepIsDue(trip: Trip, cities: City[], now = Date.now()): boolean {
+export function prepIsDue(trip: Trip, cities: City[], now = Date.now(), booked?: boolean): boolean {
   if (trip.status === 'done') return false;
   if (trip.status === 'active') return true;
-  const start = tripStart(trip, cities);
+  const start = tripStart(trip, cities, booked);
   return start != null && start > now - 86_400_000 && start - now < PREP_WINDOW_DAYS * 86_400_000;
 }
 
@@ -330,16 +335,15 @@ export function prepIsDue(trip: Trip, cities: City[], now = Date.now()): boolean
  * otherwise from the trip's first day in the zone that supplied it. A later
  * leg's timed departure is never taken for the start of a trip already begun.
  */
-function tripStart(trip: Trip, cities: City[]): number | undefined {
+function tripStart(trip: Trip, cities: City[], booked = !!trip.outbound?.transferRef?.trim()): number | undefined {
   const deps = tripDepartures(trip, cities);
   const out = deps.find((d) => d.key === 'outbound');
-  if (out) return setOffAt(out.at, out);
-  const day = tripStartDayInstant(trip, cities);
-  return day ?? deps[0]?.at;
+  if (out) return booked ? setOffAt(out.at, out) : out.at;
+  return tripStartDayInstant(trip, cities);
 }
 
-export function tripUnderway(trip: Trip, cities: City[], now = Date.now()): boolean {
-  const start = tripStart(trip, cities);
+export function tripUnderway(trip: Trip, cities: City[], now = Date.now(), booked?: boolean): boolean {
+  const start = tripStart(trip, cities, booked);
   return start != null && start <= now;
 }
 
@@ -372,13 +376,18 @@ const prepOf = (trip: Trip) => ({
  * sync landing between them, would otherwise each write back a list missing
  * the other's change. A refusal throws a message meant for the screen.
  */
-async function writePrep(trip: Trip, change: (prep: Prep) => void): Promise<void> {
-  await db.transaction('rw', db.trips, async () => {
+async function writePrep(trip: Trip, change: (prep: Prep) => void, ruleKey?: string): Promise<void> {
+  await db.transaction('rw', [db.trips, db.cities], async () => {
     const stored = await db.trips.get(trip.id);
     if (!stored)
       throw new Error(
         'This trip has been deleted, here or on another device, so nothing was saved',
       );
+    if (ruleKey && !ruleKey.startsWith('own:')) {
+      const cities = await db.cities.where('tripId').equals(stored.id).toArray();
+      if (!prepItems(stored, cities).some((item) => item.key === ruleKey))
+        throw new Error('This line is no longer on the list');
+    }
     const prep = prepOf(stored);
     change(prep);
     await db.trips.update(trip.id, { prep, updatedAt: Date.now() });
@@ -428,7 +437,7 @@ export async function setPrepDone(
   await writePrep(trip, (prep) => {
     current(prep, trip, key, group);
     prep.done = value ? [...new Set([...prep.done, key])] : prep.done.filter((k) => k !== key);
-  });
+  }, key);
 }
 
 /** Put a line aside as not applying to this trip, or bring it back. */
@@ -443,7 +452,7 @@ export async function setPrepSkipped(
     prep.skipped = value
       ? [...new Set([...prep.skipped, key])]
       : prep.skipped.filter((k) => k !== key);
-  });
+  }, key);
 }
 
 /**

@@ -1,10 +1,10 @@
 ---
 id: consider-destinations-and-choose-trip
 proposalType: update
-reason: New imports use a clean destination. Earlier Finder records keep their
-  original identities.
+reason: Validate both numbered copies. Distinguish earlier entries and recognise
+  completed visits to the same known city and country.
 proposedBy: agent
-createdAt: 2026-12-11T01:14:47.983Z
+createdAt: 2026-12-11T11:13:24.495Z
 status: works
 presentation:
   title: Compare options and choose a trip
@@ -21,14 +21,16 @@ truth:
         optional search settings, and select rows.
       shows: The preview shows the supported CSV or clipboard fields with literal
         quotes. A damaged numbered Comma-view row names the line and offers the
-        saved CSV or Tab view. Existing clean options are marked.
+        saved CSV or Tab view. Existing clean options are marked. Both numbered
+        views reject clipped records before preview. Quoted multiline Notes
+        remain readable in the saved CSV and Tab view.
       changes: Import files selected rows under the clean city and recorded country.
         Repeating a search refreshes matching options and keeps their IDs and
         notes.
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T01:14:33.181Z
+        at: 2026-12-11T11:13:24.275Z
     - actor: Traveller
       action: Open a destination, edit research or options (a link alone is enough to
         start one) and compare by fare or by estimate.
@@ -43,7 +45,7 @@ truth:
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T01:14:33.181Z
+        at: 2026-12-11T11:13:24.275Z
     - actor: Traveller
       action: Choose an option.
       shows: A linked trip appears with known facts and a list of details still to
@@ -54,14 +56,16 @@ truth:
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T01:14:33.181Z
+        at: 2026-12-11T11:13:24.275Z
   endsWith: A linked trip is available for planning without losing the research
     behind the choice.
   variations:
     - name: Open earlier Finder imports
       differs: Home shows clean labels and recorded countries. Each link opens the
         original destination for research, comparison and choosing. Opening the
-        list keeps destinations and trips as saved.
+        list keeps destinations and trips as saved. Import numbers distinguish
+        identical source rows. A completed linked trip with a matching city leg
+        confirms a visit across entries for the same known city and country.
       status: works
   rules: []
   involves: []
@@ -101,7 +105,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** New imports use a clean destination. Earlier Finder records keep their original identities.
+**Reason:** Validate both numbered copies. Distinguish earlier entries and recognise completed visits to the same known city and country.
 
 ## Goal
 
@@ -118,7 +122,7 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
-   - Shows: The preview shows the supported CSV or clipboard fields with literal quotes. A damaged numbered Comma-view row names the line and offers the saved CSV or Tab view. Existing clean options are marked.
+   - Shows: The preview shows the supported CSV or clipboard fields with literal quotes. A damaged numbered Comma-view row names the line and offers the saved CSV or Tab view. Existing clean options are marked. Both numbered views reject clipped records before preview. Quoted multiline Notes remain readable in the saved CSV and Tab view.
    - Changes: Import files selected rows under the clean city and recorded country. Repeating a search refreshes matching options and keeps their IDs and notes.
 
 2. **Traveller** Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.
@@ -135,7 +139,7 @@ A linked trip is available for planning without losing the research behind the c
 
 ## Variations
 
-- **Open earlier Finder imports** — Home shows clean labels and recorded countries. Each link opens the original destination for research, comparison and choosing. Opening the list keeps destinations and trips as saved. _(Works now)_
+- **Open earlier Finder imports** — Home shows clean labels and recorded countries. Each link opens the original destination for research, comparison and choosing. Opening the list keeps destinations and trips as saved. Import numbers distinguish identical source rows. A completed linked trip with a matching city leg confirms a visit across entries for the same known city and country. _(Works now)_
 
 ## Rules
 

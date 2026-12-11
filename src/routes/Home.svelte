@@ -359,12 +359,12 @@
       <details class="opt-work">
         <summary class="section-title">Earlier Finder imports ({earlier.length})</summary>
         <div class="trip-list">
-          {#each earlier as opp (opp.id)}
+          {#each earlier as opp, i (opp.id)}
             <a class="card trip-card" href={`#/opp/${opp.id}`}>
               <span class="trip-card-name">
                 {finderCity(opp.city)}{#if opp.country}<small>, {opp.country}</small>{/if}
               </span>
-              <span class="trip-card-meta">Row {opp.city.split('\t')[0]} · {opp.options.length}
+              <span class="trip-card-meta">Import {i + 1} · Row {opp.city.split('\t')[0]} · {opp.options.length}
                 {opp.options.length === 1 ? 'option' : 'options'}</span>
             </a>
           {/each}

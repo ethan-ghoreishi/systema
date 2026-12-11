@@ -14,7 +14,8 @@
   import PlanRevision from '../PlanRevision.svelte';
   import { samePlanPlaces } from '../../lib/plan-revision';
   import TripDocuments from '../TripDocuments.svelte';
-  import { tripUnderway, watchClock } from '../../lib/prep';
+  import { tripNeeds } from '../../lib/needs';
+  import { bookedRide, tripUnderway, watchClock } from '../../lib/prep';
   import { safeLink } from '../../lib/options';
   import { tripDepartures } from '../../lib/readiness';
   import { shortDateSpan, tripEndIso, tripStartIso } from '../../lib/trip-shape';
@@ -22,6 +23,7 @@
 
   let { trip }: { trip: Trip } = $props();
 
+  const expensesQ = liveQuery(() => db.expenses.where('tripId').equals(trip.id).toArray());
   const citiesQ = liveQuery(() => db.cities.where('tripId').equals(trip.id).sortBy('order'));
   const cities = $derived($citiesQ ?? []);
 
@@ -168,10 +170,11 @@
   let docsChoice = $state<Record<string, boolean>>({});
   let now = $state(Date.now());
   $effect(() => watchClock((t) => (now = t)));
+  const needs = $derived(tripNeeds(trip, cities, $expensesQ ?? [], $stopsQ ?? [], now));
   const docsOpen = $derived(
     docsChoice[docsKey] ??
       recall<boolean | null>(docsKey, null) ??
-      !tripUnderway(trip, cities, now),
+      !tripUnderway(trip, cities, now, bookedRide(needs, 'transfer-uk:out')),
   );
   function docsToggled(e: Event) {
     const o = (e.currentTarget as HTMLDetailsElement).open;
@@ -232,7 +235,7 @@
 
   {#if trip.status !== 'done'}
     <NextDeparture {trip} {cities} />
-    <BeforeYouGo {trip} {cities} />
+    <BeforeYouGo {trip} {cities} {needs} {now} />
     {@render documents()}
   {/if}
 
