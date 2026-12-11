@@ -1,10 +1,10 @@
 ---
 id: sync-devices-and-resolve-conflicts
 proposalType: update
-reason: Foreground sync updates open screens and carries the Finder tidy record
-  with destination and trip changes.
+reason: Returning to the app schedules the existing sync once the minimum
+  interval has elapsed.
 proposedBy: agent
-createdAt: 2026-12-10T20:09:10.468Z
+createdAt: 2026-12-11T01:14:47.983Z
 status: works
 presentation:
   title: Sync devices and review conflicts
@@ -28,13 +28,11 @@ truth:
         devices without a tap.
       changes: Record changes merge transactionally with coupled fields kept together;
         a fresh device merges before pushing; originals the NAS lists but this
-        device lacks stay in what it sends. The Finder tidy record travels
-        through the ordinary snapshot merge.
+        device lacks stay in what it sends.
       assumes: []
       evidence:
-        method: test
-        at: 2026-12-10T20:08:34.152Z
-        note: returning to the app pulls another device leg change into an open prompt
+        method: inferred
+        at: 2026-12-11T01:14:33.181Z
     - actor: Systema
       action: Push a changed merged snapshot, retrying once when the receiver reports
         a newer snapshot.
@@ -105,7 +103,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Foreground sync updates open screens and carries the Finder tidy record with destination and trip changes.
+**Reason:** Returning to the app schedules the existing sync once the minimum interval has elapsed.
 
 ## Goal
 
@@ -123,7 +121,7 @@ A configured device starts automatic or manual sync, including when the app retu
 
 1. **Systema** Validate the remote snapshot, upload eligible photos and documents, download verified originals and merge against shared history.
    - Shows: Settings reports progress, connection failures, partial photo success and originals still to arrive; open screens show merged changes from other devices without a tap.
-   - Changes: Record changes merge transactionally with coupled fields kept together; a fresh device merges before pushing; originals the NAS lists but this device lacks stay in what it sends. The Finder tidy record travels through the ordinary snapshot merge.
+   - Changes: Record changes merge transactionally with coupled fields kept together; a fresh device merges before pushing; originals the NAS lists but this device lacks stay in what it sends.
 
 2. **Systema** Push a changed merged snapshot, retrying once when the receiver reports a newer snapshot.
    - Shows: Sync distinguishes success, partial photo uploads, failure, a second refusal (not finished) and a lost reply (not confirmed).
@@ -153,7 +151,7 @@ _none stated_
 
 _not specified_
 
-**Kept as the current Flow has it (not mentioned by this proposal):** nothing
+**Kept as the current Flow has it (not mentioned by this proposal):** presentation
 
 **Removes from the current Flow:** nothing
 

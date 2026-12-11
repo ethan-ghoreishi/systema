@@ -1,11 +1,10 @@
 ---
 id: consider-destinations-and-choose-trip
 proposalType: update
-reason: Finder copies preserve literal fields and refuse ambiguous line
-  boundaries. The tidy records actual moves and keeps research entries whole.
-  Chosen actions use the destination and option together.
+reason: New imports use a clean destination. Earlier Finder records keep their
+  original identities.
 proposedBy: agent
-createdAt: 2026-12-10T20:09:10.468Z
+createdAt: 2026-12-11T01:14:47.983Z
 status: works
 presentation:
   title: Compare options and choose a trip
@@ -20,19 +19,16 @@ truth:
     - actor: Traveller
       action: Add a destination manually, or pick or paste Finder results with
         optional search settings, and select rows.
-      shows: The preview shows selected rows and their literal text, including search
-        notes. The Comma view requires one numbered line per row. For an
-        unmarked line it names the line and asks for the saved CSV or JupyterLab
-        Tab view, which both carry multiline cells. Malformed rows do not reach
-        import. Rows already listed are marked.
-      changes: Local opportunities and options are created or refreshed without
-        duplicates.
+      shows: The preview shows the supported CSV or clipboard fields with literal
+        quotes. A damaged numbered Comma-view row names the line and offers the
+        saved CSV or Tab view. Existing clean options are marked.
+      changes: Import files selected rows under the clean city and recorded country.
+        Repeating a search refreshes matching options and keeps their IDs and
+        notes.
       assumes: []
       evidence:
-        method: test
-        at: 2026-12-10T20:08:34.152Z
-        note: a Finder preview preserves literal quotes and refuses an unmarked
-          clipboard line
+        method: inferred
+        at: 2026-12-11T01:14:33.181Z
     - actor: Traveller
       action: Open a destination, edit research or options (a link alone is enough to
         start one) and compare by fare or by estimate.
@@ -46,34 +42,26 @@ truth:
         figures its inputs no longer match.
       assumes: []
       evidence:
-        method: test
-        at: 2026-12-10T20:08:34.152Z
-        note: Finder chosen badges, removal warnings and research links use the
-          destination and option pair
+        method: inferred
+        at: 2026-12-11T01:14:33.181Z
     - actor: Traveller
       action: Choose an option.
       shows: A linked trip appears with known facts and a list of details still to
         add.
       changes: Trip and cities are created; quotes remain separate from payments, and
-        research and alternatives remain.
+        research and alternatives remain. A new trip uses the clean city name
+        and links to the original destination and option.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-28T02:03:03.986Z
-        commit: a85f557a5cb5dca5173e640b577515611d468d6b
+        method: inferred
+        at: 2026-12-11T01:14:33.181Z
   endsWith: A linked trip is available for planning without losing the research
     behind the choice.
   variations:
-    - name: Tidy numbered destinations
-      differs: Home offers a confirmed tidy of numbered destinations and proven late
-        trip links. Records join within the same non-blank country, using the
-        oldest destination. The tidy keeps each distinct option ID and note,
-        gives a colliding version its own ID, and preserves whole research
-        entries. It records the actual moves as part of the same write. A late
-        choice is relinked only when the record identifies one surviving option.
-        When the evidence is missing or conflicting, the trip link and travel
-        details stay as saved. Replaying a pre-tidy restore or sync on a device
-        with the record adds no duplicates.
+    - name: Open earlier Finder imports
+      differs: Home shows clean labels and recorded countries. Each link opens the
+        original destination for research, comparison and choosing. Opening the
+        list keeps destinations and trips as saved.
       status: works
   rules: []
   involves: []
@@ -113,7 +101,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Finder copies preserve literal fields and refuse ambiguous line boundaries. The tidy records actual moves and keeps research entries whole. Chosen actions use the destination and option together.
+**Reason:** New imports use a clean destination. Earlier Finder records keep their original identities.
 
 ## Goal
 
@@ -130,8 +118,8 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
-   - Shows: The preview shows selected rows and their literal text, including search notes. The Comma view requires one numbered line per row. For an unmarked line it names the line and asks for the saved CSV or JupyterLab Tab view, which both carry multiline cells. Malformed rows do not reach import. Rows already listed are marked.
-   - Changes: Local opportunities and options are created or refreshed without duplicates.
+   - Shows: The preview shows the supported CSV or clipboard fields with literal quotes. A damaged numbered Comma-view row names the line and offers the saved CSV or Tab view. Existing clean options are marked.
+   - Changes: Import files selected rows under the clean city and recorded country. Repeating a search refreshes matching options and keeps their IDs and notes.
 
 2. **Traveller** Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.
    - Shows: Each option shows its fare per person as quoted, then a separately labelled estimate built from recorded history and allowances; incomplete, stale, tied and blocked options and changed assumptions are said plainly, and the figures behind a fare/estimate reversal are available. Chosen badges and removal warnings apply to the exact destination and option pair.
@@ -139,7 +127,7 @@ _nothing extra required_
 
 3. **Traveller** Choose an option.
    - Shows: A linked trip appears with known facts and a list of details still to add.
-   - Changes: Trip and cities are created; quotes remain separate from payments, and research and alternatives remain.
+   - Changes: Trip and cities are created; quotes remain separate from payments, and research and alternatives remain. A new trip uses the clean city name and links to the original destination and option.
 
 ## Ends with
 
@@ -147,7 +135,7 @@ A linked trip is available for planning without losing the research behind the c
 
 ## Variations
 
-- **Tidy numbered destinations** — Home offers a confirmed tidy of numbered destinations and proven late trip links. Records join within the same non-blank country, using the oldest destination. The tidy keeps each distinct option ID and note, gives a colliding version its own ID, and preserves whole research entries. It records the actual moves as part of the same write. A late choice is relinked only when the record identifies one surviving option. When the evidence is missing or conflicting, the trip link and travel details stay as saved. Replaying a pre-tidy restore or sync on a device with the record adds no duplicates. _(Works now)_
+- **Open earlier Finder imports** — Home shows clean labels and recorded countries. Each link opens the original destination for research, comparison and choosing. Opening the list keeps destinations and trips as saved. _(Works now)_
 
 ## Rules
 
@@ -157,7 +145,7 @@ _none stated_
 
 _not specified_
 
-**Kept as the current Flow has it (not mentioned by this proposal):** nothing
+**Kept as the current Flow has it (not mentioned by this proposal):** presentation
 
 **Removes from the current Flow:** nothing
 

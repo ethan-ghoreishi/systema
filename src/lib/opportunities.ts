@@ -12,7 +12,7 @@ import {
 import { destTransferByCity, hotelNightCost, ukTransferByAirport } from './insights';
 import { currencyForCountry } from './currencies';
 import { scenarioPattern, type StopoverScenario } from './trip-shape';
-import { canonical, same } from './sync';
+import { same } from './sync';
 import { isIsoDay, suggestTz, HOME_TZ } from './tz';
 import {
   accommodationUndecided,
@@ -109,6 +109,10 @@ export async function deleteOpportunity(id: string): Promise<void> {
   await db.opportunities.delete(id);
 }
 
+// The old clipboard bug left a row number followed by a tab in the city.
+export const NUMBERED = /^\d+\t/;
+export const finderCity = (city: string) => city.replace(NUMBERED, '').trim() || city;
+
 const destinationName = (value?: string) => value?.trim().toLowerCase() ?? '';
 
 function destinationFor(
@@ -117,7 +121,7 @@ function destinationFor(
   context: ParsedRow[],
 ): Opportunity | undefined {
   const city = destinationName(row.city);
-  const candidates = opps.filter((o) => destinationName(o.city) === city);
+  const candidates = opps.filter((o) => !NUMBERED.test(o.city) && destinationName(o.city) === city);
   const country = destinationName(row.country);
   const exact = candidates.find((o) => destinationName(o.country) === country);
   if (exact) return exact;
@@ -212,25 +216,6 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
   return result;
 }
 
-// ---- Tidying numbered duplicates ----
-
-/**
- * Digits then a TAB at the start of a destination: the row number a copy from
- * JupyterLab's Tab view left in front of the city before the importer read it
- * (see finderTable). Every import of such a copy filed each row as a new place.
- */
-export const NUMBERED = /^\d+\t/;
-const cleanCity = (city: string) => city.replace(NUMBERED, '').trim();
-
-/**
- * An option that came from a numbered record holding the same id as one here
- * with different content keeps both: this one under the first id derived from
- * its record that is free or already holds it — `X~record`, `X~record~2`… — so
- * a record that comes back (a sync, a restore) finds each of its options again.
- */
-const movedId = (optionId: string, recordId: string, n = 1) =>
-  `${optionId}~${recordId}${n > 1 ? `~${n}` : ''}`;
-
 export function chosenOption(trip: Trip, destination: Opportunity): TripOption | undefined {
   return trip.opportunityId === destination.id
     ? destination.options.find((option) => option.id === trip.optionId)
@@ -240,199 +225,6 @@ export function chosenOption(trip: Trip, destination: Opportunity): TripOption |
 /** A legacy trip can record only the destination, with no choice of option. */
 export function linkedDestination(trip: Trip, destination: Opportunity): boolean {
   return trip.optionId ? !!chosenOption(trip, destination) : trip.opportunityId === destination.id;
-}
-
-const ENTRY_BREAK = '\n\n⁂\n\n';
-const TIDY_RECEIPT = 'finder-tidy:';
-
-interface TidyReceipt {
-  destination: string;
-  city: string;
-  country: string;
-  research: string[];
-  sources: { id: string; options: [original: string, kept: string, content: string][] }[];
-}
-
-/** Record evidence separately from user text and preserve the existing record shapes. */
-export async function tidyReceipts(): Promise<TidyReceipt[]> {
-  const rows = await db.kv.where('key').startsWith(TIDY_RECEIPT).toArray();
-  return rows.flatMap(({ value }) => {
-    const r = value as Partial<TidyReceipt> | null;
-    return r &&
-      typeof r.destination === 'string' &&
-      typeof r.city === 'string' &&
-      typeof r.country === 'string' &&
-      Array.isArray(r.research) &&
-      r.research.every((entry) => typeof entry === 'string') &&
-      Array.isArray(r.sources) &&
-      r.sources.every(
-        (source) =>
-          source &&
-          typeof source.id === 'string' &&
-          Array.isArray(source.options) &&
-          source.options.every(
-            (pair) =>
-              Array.isArray(pair) &&
-              pair.length === 3 &&
-              pair.every((id) => typeof id === 'string'),
-          ),
-      )
-      ? [r as TidyReceipt]
-      : [];
-  });
-}
-
-function researchEntries(o: Opportunity, history: TidyReceipt[]): string[] {
-  if (!o.research?.trim()) return [];
-  const matches = history.filter(
-    (r) => r.destination === o.id && r.research.join(ENTRY_BREAK) === o.research,
-  );
-  const proved = matches[0]?.research;
-  return proved && matches.every((r) => same(r.research, proved)) ? proved : [o.research];
-}
-
-const place = (o: Opportunity) => ({
-  city: destinationName(cleanCity(o.city)),
-  country: destinationName(o.country),
-});
-
-function homeOf(
-  sourceId: string,
-  optionId: string,
-  opps: Opportunity[],
-  history: TidyReceipt[],
-  seen = new Set<string>(),
-): { opportunityId: string; optionId: string } | undefined {
-  if (seen.has(sourceId)) return;
-  const sightings = history.flatMap(({ destination, city, country, sources }) =>
-    sources
-      .filter((source) => source.id === sourceId)
-      .map((source) => ({ destination, city, country, source })),
-  );
-  if (sightings.some(({ source }) => !source.options.some(([from]) => from === optionId))) return;
-  const moves = sightings.flatMap(({ destination, city, country, source }) =>
-    source.options
-      .filter(([from]) => from === optionId)
-      .map(([, kept, content]) => ({ destination, city, country, kept, content })),
-  );
-  if (!moves.length || !moves.every((m) => same(m, moves[0]))) return;
-  const { destination, city, country, kept } = moves[0];
-  const current = opps.find((o) => o.id === destination);
-  if (!current) return homeOf(destination, kept, opps, history, new Set([...seen, sourceId]));
-  if (same(place(current), { city, country }) && current.options.some((o) => o.id === kept))
-    return { opportunityId: destination, optionId: kept };
-}
-
-function lateChoice(trip: Trip, opps: Opportunity[], history: TidyReceipt[]) {
-  if (!trip.opportunityId || !trip.optionId || opps.some((o) => o.id === trip.opportunityId))
-    return;
-  return homeOf(trip.opportunityId, trip.optionId, opps, history);
-}
-
-export function tidyNeeded(opps: Opportunity[], trips: Trip[], history: TidyReceipt[]): boolean {
-  return opps.some((o) => NUMBERED.test(o.city)) || trips.some((t) => lateChoice(t, opps, history));
-}
-
-export interface TidyPlan {
-  put: Opportunity[];
-  remove: string[];
-  trips: { id: string; opportunityId: string; optionId?: string }[];
-  receipts: TidyReceipt[];
-}
-
-/** Build the tidy and its evidence from the same opportunity and trip records. */
-export function tidyPlan(
-  opps: Opportunity[],
-  trips: Trip[],
-  history: TidyReceipt[],
-  now = Date.now(),
-): TidyPlan {
-  const plan: TidyPlan = { put: [], remove: [], trips: [], receipts: [] };
-  const processed = new Set<string>();
-  const movedDestinations = new Map<string, string>();
-  for (const numbered of opps.filter((o) => NUMBERED.test(o.city))) {
-    if (processed.has(numbered.id)) continue;
-    const destination = place(numbered);
-    const [survivor, ...rest] = (
-      destination.country ? opps.filter((o) => same(place(o), destination)) : [numbered]
-    ).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-    for (const o of [survivor, ...rest]) processed.add(o.id);
-    const options = [...survivor.options];
-    const research = new Set(researchEntries(survivor, history));
-    const sources: TidyReceipt['sources'] = [];
-    const reserved = new Set(
-      history
-        .filter((r) => r.destination === survivor.id)
-        .flatMap((r) => r.sources.flatMap((s) => s.options.map(([, kept]) => kept))),
-    );
-    for (const other of rest) {
-      const ids: TidyReceipt['sources'][number]['options'] = [];
-      for (const option of other.options) {
-        let id = option.id;
-        for (let n = 1; ; n += 1) {
-          const held = options.find((o) => o.id === id);
-          if (held && same(held, { ...option, id })) break;
-          if (!held && !reserved.has(id)) {
-            options.push({ ...option, id });
-            break;
-          }
-          id = movedId(option.id, other.id, n);
-        }
-        ids.push([option.id, id, canonical(option)]);
-      }
-      for (const entry of researchEntries(other, history)) research.add(entry);
-      sources.push({ id: other.id, options: ids });
-      plan.remove.push(other.id);
-      movedDestinations.set(other.id, survivor.id);
-    }
-    const receipt = { destination: survivor.id, ...destination, research: [...research], sources };
-    if (sources.length && !history.some((r) => same(r, receipt))) plan.receipts.push(receipt);
-    plan.put.push({
-      ...survivor,
-      city: cleanCity(survivor.city),
-      ...(research.size ? { research: [...research].join(ENTRY_BREAK) } : {}),
-      options,
-      updatedAt: now,
-    });
-  }
-  const after = [
-    ...opps.filter((o) => !plan.remove.includes(o.id) && !plan.put.some((p) => p.id === o.id)),
-    ...plan.put,
-  ];
-  const evidence = [...history, ...plan.receipts];
-  for (const trip of trips) {
-    const before = opps.find((o) => o.id === trip.opportunityId);
-    if (before && !trip.optionId) {
-      const opportunityId = movedDestinations.get(before.id);
-      if (opportunityId) plan.trips.push({ id: trip.id, opportunityId });
-      continue;
-    }
-    // A destination that still existed must actually have held the chosen option.
-    if (before && !chosenOption(trip, before)) continue;
-    const home = lateChoice(trip, after, evidence);
-    if (home) plan.trips.push({ id: trip.id, ...home });
-  }
-  return plan;
-}
-
-/** Tidy numbered duplicates and save the basis for late repairs in one transaction. */
-export async function tidyDestinations(): Promise<{
-  merged: number;
-  renamed: number;
-  relinked: number;
-}> {
-  return db.transaction('rw', db.opportunities, db.trips, db.kv, async () => {
-    const plan = tidyPlan(
-      await db.opportunities.toArray(),
-      await db.trips.toArray(),
-      await tidyReceipts(),
-    );
-    await db.opportunities.bulkPut(plan.put);
-    await db.opportunities.bulkDelete(plan.remove);
-    for (const { id, ...patch } of plan.trips) await db.trips.update(id, patch);
-    await db.kv.bulkAdd(plan.receipts.map((value) => ({ key: TIDY_RECEIPT + newId(), value })));
-    return { merged: plan.remove.length, renamed: plan.put.length, relinked: plan.trips.length };
-  });
 }
 
 // ---- Choosing one ----
@@ -563,14 +355,15 @@ export async function chooseOption(opp: Opportunity, selection: TripOption): Pro
       throw new Error('This option changed. Review the current details before choosing it again.');
     if (accommodationUndecided(option))
       throw new Error('Choose where you will sleep in Edit first.');
+    const city = finderCity(opp.city);
     const arriveAt = option.outRoute.at(-1);
     const leavesFrom = option.backRoute[0];
     const openJaw = arriveAt && leavesFrom && arriveAt !== leavesFrom;
     const scenario = openJaw ? undefined : option.scenario;
     const toFill: string[] = [];
     const allCities = await db.cities.toArray();
-    const currency = currencySeen(opp.city, allCities, opp.country);
-    if (!currency) toFill.push(`the currency for ${opp.city}`);
+    const currency = currencySeen(city, allCities, opp.country);
+    if (!currency) toFill.push(`the currency for ${city}`);
     const tripId = await createTrip(presetForOption({ ...option, scenario }));
     // The fares are per person for the party the search priced; starting the
     // trip with a different number would make its own figures disagree with the
@@ -644,7 +437,7 @@ export async function chooseOption(opp: Opportunity, selection: TripOption): Pro
         tripId,
         scenario as StopoverScenario,
         { name: stopoverName, currency: currencySeen(stopoverName, allCities) },
-        { name: opp.city, currency },
+        { name: city, currency },
       );
       const legs = await db.cities.where('tripId').equals(tripId).sortBy('order');
       const [first, second] = legs;
@@ -661,7 +454,7 @@ export async function chooseOption(opp: Opportunity, selection: TripOption): Pro
           departure: leaving,
           ...(entry && pattern.order !== 'stopover-first' ? { entry } : {}),
           exit: { ...destLeg.exit, ...homeExit },
-          ...(suggestTz(opp.city, currency) ? { tz: suggestTz(opp.city, currency) } : {}),
+          ...(suggestTz(city, currency) ? { tz: suggestTz(city, currency) } : {}),
         });
       if (stopLeg)
         await db.cities.update(stopLeg.id, {
@@ -684,7 +477,7 @@ export async function chooseOption(opp: Opportunity, selection: TripOption): Pro
       await recomputeTripDerived(tripId);
     } else {
       const night = (option.paidNights ?? 0) > 0 || /hotel/i.test(option.overnight ?? '');
-      await addCity(tripId, opp.city, currency, {
+      await addCity(tripId, city, currency, {
         arrival: landing,
         ...(entry ? { entry } : {}),
         ...(!openJaw ? { departure: leaving, exit: homeExit } : {}),
@@ -696,7 +489,7 @@ export async function chooseOption(opp: Opportunity, selection: TripOption): Pro
               : /airport sleep/i.test(option.overnight ?? '')
                 ? 'airport'
                 : 'none',
-        ...(suggestTz(opp.city, currency) ? { tz: suggestTz(opp.city, currency) } : {}),
+        ...(suggestTz(city, currency) ? { tz: suggestTz(city, currency) } : {}),
       });
       if (openJaw) await addCity(tripId, leavesFrom, '', { departure: leaving, exit: homeExit });
       if (night) toFill.push('where you are staying');

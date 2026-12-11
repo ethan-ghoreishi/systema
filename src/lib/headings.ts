@@ -95,40 +95,29 @@ export interface PlanSegment {
 }
 
 /** Split on level-1 (`# City`) headings: what precedes them, and each block. */
-function splitByH1(markdown: string): { pre: string; segments: PlanSegment[] } {
-  const lines = markdown.split(/\r?\n/);
+function splitByH1(markdown: string) {
   const segments: PlanSegment[] = [];
-  let current: PlanSegment | null = null;
-  const pre: string[] = [];
-
-  let inFence = false;
-  let fenceMarker = '';
-
-  for (const line of lines) {
-    const fence = line.match(/^\s*(```|~~~)/);
+  let start = 0;
+  let city: string | undefined;
+  let pre = markdown;
+  let fenceMarker: string | undefined;
+  for (const row of markdown.matchAll(/[^\n]*(?:\n|$)/g)) {
+    const line = row[0].replace(/\r?\n$/, '');
+    const fence = line.match(/^\s*(```|~~~)/)?.[1];
     if (fence) {
-      const marker = fence[1];
-      if (!inFence) {
-        inFence = true;
-        fenceMarker = marker;
-      } else if (marker === fenceMarker) {
-        inFence = false;
-        fenceMarker = '';
-      }
+      if (!fenceMarker) fenceMarker = fence;
+      else if (fenceMarker === fence) fenceMarker = undefined;
+      continue;
     }
-
-    const h1 = !inFence && line.match(/^#\s+(.+?)\s*#*\s*$/);
-    if (h1) {
-      if (current) segments.push(current);
-      current = { city: h1[1].trim(), text: line };
-    } else if (current) {
-      current.text += `\n${line}`;
-    } else {
-      pre.push(line);
-    }
+    const h1 = !fenceMarker && line.match(/^#\s+(.+?)\s*#*\s*$/);
+    if (!h1) continue;
+    if (city !== undefined) segments.push({ city, text: markdown.slice(start, row.index) });
+    else pre = markdown.slice(0, row.index);
+    city = h1[1].trim();
+    start = row.index;
   }
-  if (current) segments.push(current);
-  return { pre: pre.join('\n'), segments };
+  if (city !== undefined) segments.push({ city, text: markdown.slice(start) });
+  return { pre, segments, openFence: !!fenceMarker };
 }
 
 /**
@@ -141,8 +130,8 @@ export function splitPlanByCity(markdown: string): PlanSegment[] {
   const { pre, segments } = splitByH1(markdown);
   if (segments.length === 0) return [];
   // Don't lose any content that appeared before the first city heading.
-  if (pre.trim()) segments[0].text = `${pre}\n${segments[0].text}`;
-  return segments;
+  if (pre.trim()) segments[0].text = pre + segments[0].text;
+  return segments.map((s) => ({ ...s, text: s.text.trimEnd() }));
 }
 
 const nameCharacter = /[\p{L}\p{M}\p{N}]/u;
@@ -181,7 +170,11 @@ export function headingCity(heading: string, cityNames: string[]): string | unde
     (name) =>
       lower.startsWith(name.toLowerCase()) && !nameCharacter.test(label.charAt(name.length)),
   );
-  if (!city) return;
+  // Older saved plans can name the city later in a heading.
+  if (!city) {
+    const named = citiesNamed(label, names);
+    return named.length === 1 ? named[0] : undefined;
+  }
   const qualifier = label.slice(city.length);
   const hasOther = citiesNamed(qualifier, names, label !== label.toUpperCase()).some(
     (other) => other.toLowerCase() !== city.toLowerCase(),
@@ -198,7 +191,7 @@ export function cityBlock(planText: string, city: string, cityNames: string[]): 
   const blocks = splitByH1(planText).segments.filter(
     (s) => headingCity(s.city, cityNames)?.toLowerCase() === k,
   );
-  return blocks.length ? blocks.map((s) => s.text).join('\n\n') : undefined;
+  return blocks.length ? blocks.map((s) => s.text.trimEnd()).join('\n\n') : undefined;
 }
 
 /**
@@ -217,74 +210,60 @@ export function plansByCity(planText: string, cityNames: string[]): PlanSegment[
   return out;
 }
 
-/**
- * Put one city's plan into the trip plan: replacing that city's `# City`
- * block if there is one (see headingCity), else inserting it in itinerary
- * order (`order`: the legs' city names). The pasted text is made to start
- * with a `# City` heading for that city and no other, so the city filter and
- * stop extraction always find it. Everything pasted is this city's: words
- * before its heading go under it, and any other `#` heading in it stays as a
- * bold line — never a heading a Stop could be read from — so the plan keeps
- * one block per city and loses nothing pasted. Anything else in the plan —
- * other cities, an overview above them, a block that is no city's — is kept.
- */
+/** Replace one block without reserialising any of the surrounding Markdown. */
 export function replaceCityBlock(
   planText: string,
   city: string,
   pasted: string,
   order: string[],
 ): string {
-  const name = city.trim();
-  const { pre, segments } = splitByH1(pasted.trim());
-  const [first, ...rest] = segments;
-  // A heading that is not this city's own stays as words, not as a section.
-  const bold = (line: string) => `**${line.replace(/^#\s+/, '').replace(/\s*#*\s*$/, '')}**`;
-  const demote = (s: PlanSegment) => {
-    const text = s.text.trim();
-    const nl = text.indexOf('\n');
-    return nl < 0 ? bold(text) : `${bold(text.slice(0, nl))}${text.slice(nl)}`;
-  };
-  let block = `# ${name}\n\n${pre.trim()}`;
-  if (first) {
-    const text = first.text.trim();
-    const nl = text.indexOf('\n');
-    const line = nl < 0 ? text : text.slice(0, nl);
-    const body = nl < 0 ? '' : text.slice(nl + 1);
-    const named = citiesNamed(first.city, order);
-    const own = headingCity(first.city, order)?.toLowerCase() === name.toLowerCase();
-    const head = own ? line : named.length ? `# ${name}` : `# ${name} — ${first.city}`;
-    // A heading naming a city, but not as this one's, stays as a line of it.
-    const moved = !own && named.length ? bold(line) : '';
-    const lead = pre.trim();
-    block =
-      lead || moved
-        ? [head, lead, moved, body.trim()].filter(Boolean).join('\n\n')
-        : `${head}\n${body}`.trim();
-  }
-  block = [block, ...rest.map(demote)].join('\n\n').trim();
+  const key = (name: string) => name.trim().toLowerCase();
+  const mine = key(city);
+  const legs = order.filter((name) => key(name) === mine);
+  if (legs.length !== 1)
+    throw new Error(legs.length ? 'This city has several visits. Review the whole trip' : 'This city is no longer on the trip');
 
   const plan = splitByH1(planText);
-  const key = (heading: string) => headingCity(heading, order)?.toLowerCase();
-  const target = name.toLowerCase();
-  const rank = (heading: string) => {
-    const k = key(heading);
-    const i = order.findIndex((c) => c.trim().toLowerCase() === k);
-    return i < 0 ? Infinity : i;
-  };
-  const mine = order.findIndex((c) => c.trim().toLowerCase() === target);
-  const out = plan.segments.filter((s) => key(s.city) !== target).map((s) => s.text.trim());
-  // Where the city has a block, its answer takes the first one's place, so a
-  // trip returning to a city keeps its order; a city new to the plan goes in
-  // itinerary order.
-  const was = plan.segments.findIndex((s) => key(s.city) === target);
-  const at =
-    was >= 0
-      ? was
-      : plan.segments
-          .filter((s) => key(s.city) !== target)
-          .findIndex((s) => rank(s.city) > (mine < 0 ? Infinity : mine));
-  out.splice(at < 0 ? out.length : at, 0, block);
-  return [plan.pre.trim(), ...out].filter(Boolean).join('\n\n') + '\n';
+  const answer = splitByH1(pasted);
+  const owns = (heading: string) => citiesNamed(heading, order).map(key);
+  const existing = plan.segments.filter((s) => owns(s.city).includes(mine));
+  if (plan.openFence || answer.openFence)
+    throw new Error('Close the open code block before applying a city plan');
+  if (existing.length > 1 || existing.some((s) => owns(s.city).length !== 1))
+    throw new Error('This city has more than one possible block. Review the whole trip');
+
+  const [first] = answer.segments;
+  if (answer.segments.length > 1 || (first && owns(first.city).join() !== mine))
+    throw new Error(`Use one heading for ${city}, or review the whole trip`);
+
+  const nl = (planText || pasted).includes('\r\n') ? '\r\n' : '\n';
+  let block: string;
+  if (first) {
+    const headerLength = first.text.indexOf('\n') + 1;
+    block = headerLength
+      ? first.text.slice(0, headerLength) + answer.pre + first.text.slice(headerLength)
+      : first.text + (answer.pre ? nl + answer.pre : '');
+  } else {
+    block = `# ${city}${nl}${nl}${answer.pre}`;
+  }
+  block = block.replace(/(?:\r?\n[ \t]*)+$/, '');
+
+  if (existing.length) {
+    const old = existing[0];
+    const separator = old.text.match(/(?:\r?\n[ \t]*)+$/)?.[0] ?? '';
+    return plan.pre + plan.segments.map((s) => s === old ? block + separator : s.text).join('');
+  }
+
+  const later = order.slice(order.findIndex((name) => key(name) === mine) + 1).map(key);
+  const after = plan.segments.findIndex((s) => {
+    const owners = owns(s.city);
+    return owners.length === 1 && later.includes(owners[0]);
+  });
+  const at = after < 0 ? plan.segments.length : after;
+  const before = plan.pre + plan.segments.slice(0, at).map((s) => s.text).join('');
+  const separator = !before || before.endsWith(nl + nl) ? '' : before.endsWith(nl) ? nl : nl + nl;
+  return before + separator + block + nl + (after < 0 ? '' : nl) +
+    plan.segments.slice(at).map((s) => s.text).join('');
 }
 
 /** Extract ATX (`#`-style) headings, ignoring anything inside fenced code. */

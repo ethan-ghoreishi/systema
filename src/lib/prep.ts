@@ -320,10 +320,8 @@ export const PREP_WINDOW_DAYS = 7;
 export function prepIsDue(trip: Trip, cities: City[], now = Date.now()): boolean {
   if (trip.status === 'done') return false;
   if (trip.status === 'active') return true;
-  const departure = tripDepartures(trip, cities)[0];
-  if (!departure) return false;
-  const first = setOffAt(departure.at, departure);
-  return first > now - 86_400_000 && first - now < PREP_WINDOW_DAYS * 86_400_000;
+  const start = tripStart(trip, cities);
+  return start != null && start > now - 86_400_000 && start - now < PREP_WINDOW_DAYS * 86_400_000;
 }
 
 /**

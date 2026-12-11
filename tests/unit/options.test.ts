@@ -38,7 +38,6 @@ import {
 import type { City, Expense, Trip } from '../../src/lib/db';
 import { readFileSync } from 'node:fs';
 import type { Opportunity, TripOption } from '../../src/lib/db';
-import { tidyNeeded, tidyPlan, type TidyPlan } from '../../src/lib/opportunities';
 
 // Real Cheap-Trip Finder output (outputs/trips_*.csv), header and all.
 const HEAD =
@@ -991,7 +990,15 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
     `${copy}5\tTruncated city\n`,
     /Row 4 of that table \(Truncated city\) has no outbound date/,
   );
-  refuse(`${singleLineCommaView}\n4\tTruncated city`, /\(Truncated city\) has no outbound date/);
+  refuse(`${singleLineCommaView}\n4\tTruncated city`, /Line 4.*cells/);
+  refuse(`${singleLineCommaView}\n4\t3 rows × 7 columns`, /Line 4.*cells/);
+  const incomplete = commaView.split('\n')[1].split('\t');
+  const outbound = cells(header).findIndex((c) => c === 'Out');
+  for (const width of [outbound + 1, outbound + 2])
+    refuse(`${singleLineCommaView}\n${incomplete.slice(0, width).join('\t')}`, /Line 4.*cells/);
+  const unfinished = [...incomplete];
+  unfinished[outbound + 1] = '';
+  expect(parseFinderCsv(`${singleLineCommaView}\n${unfinished.join('\t')}`).skipped).toBe(1);
   refuse(`${file}\tMadrid\n`, /tab inside a cell/);
   refuse(`${header}\n${first}\n,Portugal,2027-03-12\n`, /Row 2 of that table has no city/);
   refuse(`${header}\nTesthaven,Portugal\t1,${first.split(',').slice(2).join(',')}`, /tab inside/);
@@ -1027,141 +1034,6 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   refuse(`${header}\n${second.replace('"lands MXP', '"\tlands MXP')}`);
   refuse(`${header}\n31\t${first}`);
   refuse(`\t${header}\n1\t${first}\n${second}\n`, /Line 3 of that copy has no row number/);
-});
-
-// The Finder tidy (issue #33). Family: a tidy keeps every distinct research
-// entry, compared whole, and every option — an option whose id it already
-// holds with other content beside it, never dropped — relinks a trip only to
-// the place and option it was chosen from, and replaying it (again, or after
-// a sync or a restore brings a record back, edited or not) adds nothing. The
-// journey over two devices, with a real rollback and restore, is the
-// Playwright test "tidying numbered duplicates keeps research, options and
-// the chosen trip in one destination".
-it('a tidy keeps every research entry and option id, and a replay adds nothing', () => {
-  const head = readFileSync('tests/fixtures/reliability/finder-results.csv', 'utf8')
-    .split('\n')
-    .slice(0, 2)
-    .join('\n');
-  const base = parseFinderCsv(head).rows[0].option;
-  const opp = (id: string, city: string, at: number, extra: Partial<Opportunity>) =>
-    ({ id, city, country: 'France', createdAt: at, options: [], ...extra }) as Opportunity;
-  // As chooseOption leaves a trip: a leg named after the destination, and the
-  // option's outbound.
-  const trip = (id: string, opportunityId: string, o: TripOption) =>
-    ({
-      id,
-      opportunityId,
-      optionId: o.id,
-      outbound: { at: `${o.outDate}T${o.outDep}`, hub: o.outRoute[0], number: o.outFlights },
-    }) as Trip;
-  const apply = (opps: Opportunity[], trips: Trip[], plan: TidyPlan) => ({
-    opps: [
-      ...opps.filter((o) => !plan.remove.includes(o.id) && !plan.put.some((p) => p.id === o.id)),
-      ...plan.put,
-    ].sort((a, b) => a.id.localeCompare(b.id)),
-    trips: trips.map((t) => ({ ...t, ...plan.trips.find((x) => x.id === t.id) })),
-  });
-  const stable = (o: Opportunity[]) => o.map(({ updatedAt: _u, ...rest }) => rest);
-  const nothing = { put: [], remove: [], trips: [], receipts: [] };
-  const a = { ...base, id: 'X', note: 'A' };
-  const b = { ...a, outFarePP: 99, note: 'B' }; // the same id, other content
-  // Nantes's own research holds "Bus 16" only as a part of a longer entry.
-  const n31 = opp('n31', '31\tNantes', 1, {
-    research: 'Getting there\n\nBus 16 from the station\n\nBus 16\n\nTaxi after ten',
-    options: [a],
-  });
-  const n33 = opp('n33', '33\tNantes', 2, {
-    research: 'Bus 16',
-    options: [b, { ...a, id: 'copy' }], // and an exact copy under its own id
-  });
-  const trips = [trip('t1', 'n31', a), trip('t2', 'n33', b)];
-  const first = tidyPlan([n31, n33], trips, [], 5);
-  const history = first.receipts;
-  const once = apply([n31, n33], trips, first);
-  const nantes = () => once.opps.find((o) => o.id === 'n31')!;
-  expect(once.opps.map((o) => [o.id, o.city])).toEqual([['n31', 'Nantes']]);
-  // Entries compared whole: n33's whole research is not taken to be held.
-  expect(nantes().research).toBe(`${n31.research}\n\n⁂\n\nBus 16`);
-  expect(nantes().options.map((o) => [o.id, o.note, o.outFarePP])).toEqual([
-    ['X', 'A', a.outFarePP],
-    ['X~n33', 'B', 99],
-    ['copy', 'A', a.outFarePP],
-  ]);
-  // Each trip keeps the option it chose: t2 chose n33's X, now X~n33.
-  expect(once.trips.map((t) => [t.opportunityId, t.optionId])).toEqual([
-    ['n31', 'X'],
-    ['n31', 'X~n33'],
-  ]);
-  expect(tidyNeeded(once.opps, once.trips, history)).toBe(false);
-  expect(tidyPlan(once.opps, once.trips, history, 6)).toEqual(nothing);
-
-  // A phone that had not seen the tidy chose from n33: the exact copy, and
-  // n33's X. Once the tidy reaches it, the repair relinks both, the copy
-  // under its own id.
-  const late = [...once.trips, trip('t3', 'n33', { ...a, id: 'copy' }), trip('t4', 'n33', b)];
-  expect(tidyNeeded(once.opps, late, history)).toBe(true);
-  const repaired = apply(once.opps, late, tidyPlan(once.opps, late, history, 7));
-  expect(repaired.opps).toEqual(once.opps);
-  expect(repaired.trips.slice(2).map((t) => [t.opportunityId, t.optionId])).toEqual([
-    ['n31', 'copy'],
-    ['n31', 'X~n33'],
-  ]);
-  expect(tidyPlan(repaired.opps, repaired.trips, history, 8)).toEqual(nothing);
-
-  // An add-only restore brings n33 back as it was: merged again, nothing added.
-  const restored = [...repaired.opps, n33];
-  expect(tidyNeeded(restored, repaired.trips, history)).toBe(true);
-  const replay = tidyPlan(restored, repaired.trips, history, 9);
-  expect(replay.trips).toEqual([]);
-  expect(stable(apply(restored, repaired.trips, replay).opps)).toEqual(stable(repaired.opps));
-
-  // A sync brings it back edited offline (X's note, and its research): the
-  // edit is kept beside what is held, once, and a replay adds nothing more.
-  const edited = { ...n33, research: 'Bus 16\n\nMarket on Sunday', options: [{ ...b, note: 'C' }] };
-  const second = tidyPlan([...repaired.opps, edited], repaired.trips, history, 10);
-  const bothReceipts = [...history, ...second.receipts];
-  const kept = apply([...repaired.opps, edited], repaired.trips, second);
-  const merged = kept.opps.find((o) => o.id === 'n31')!;
-  expect(merged.options.map((o) => [o.id, o.note])).toEqual([
-    ['X', 'A'],
-    ['X~n33', 'B'],
-    ['copy', 'A'],
-    ['X~n33~2', 'C'],
-  ]);
-  expect(merged.research!.split('\n\n⁂\n\n')).toEqual([
-    n31.research,
-    'Bus 16',
-    'Bus 16\n\nMarket on Sunday',
-  ]);
-  const twice = [...kept.opps, edited];
-  expect(
-    stable(apply(twice, kept.trips, tidyPlan(twice, kept.trips, bothReceipts, 11)).opps),
-  ).toEqual(stable(kept.opps));
-
-  // A trip arriving after both tidies has no way to say which version of X it chose.
-  expect(tidyPlan(kept.opps, [trip('ambiguous', 'n33', b)], bothReceipts).trips).toEqual([]);
-  expect(tidyNeeded(kept.opps, [trip('ambiguous', 'n33', b)], bothReceipts)).toBe(false);
-  // Even a sole same-name holder with the same option and flight proves nothing
-  // about a source that never moved there.
-  const belgian = opp('n31', 'Nantes', 1, { country: 'Belgium', options: nantes().options });
-  expect(tidyPlan([belgian], [trip('other-country', 'n33', b)], history).trips).toEqual([]);
-  expect(tidyPlan(once.opps, [trip('no-receipt', 'n33', b)], []).trips).toEqual([]);
-  const empty = { ...n33, options: [] };
-  const dangling = [trip('removed-option', empty.id, a)];
-  expect(tidyPlan([n31, empty], dangling, []).trips).toEqual([]);
-  const legacy = { ...dangling[0], optionId: undefined };
-  expect(tidyPlan([n31, empty], [legacy], []).trips).toEqual([
-    { id: legacy.id, opportunityId: 'n31' },
-  ]);
-
-  // A literal separator is part of the source's own entry, including on replay.
-  const marker = { ...n33, research: `A\n\n⁂\n\nA` };
-  const plain = { ...n31, research: 'A' };
-  const marked = tidyPlan([plain, marker], [], []);
-  expect(marked.put[0].research).toBe(`A\n\n⁂\n\n${marker.research}`);
-  expect(tidyPlan([...marked.put, marker], [], marked.receipts).put[0].research).toBe(
-    marked.put[0].research,
-  );
 });
 
 // ---- A fare is a quote; an estimate is arithmetic on top of one ----

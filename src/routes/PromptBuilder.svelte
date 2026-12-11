@@ -29,11 +29,15 @@
 
   // Only fields touched here are local. Untouched fields follow the stored trip.
   let edits = $state<Partial<PromptPrefs>>({});
-  const prefs = $derived(trip ? { ...promptPrefsFor(trip, cities), ...edits } : null);
-  const answers = $derived(
-    prefs && trip ? promptPrefsFor({ ...trip, promptPrefs: prefs }, cities) : null,
-  );
-  const promptText = $derived(answers && trip ? buildResearchPrompt(answers, trip, cities) : '');
+  let copiedCompanions = $state<string>();
+  const prefs = $derived(trip ? {
+    ...promptPrefsFor(trip, cities),
+    ...(copiedCompanions !== undefined && trip.promptPrefs?.companions === copiedCompanions
+      ? { companions: copiedCompanions }
+      : {}),
+    ...edits,
+  } : null);
+  const promptText = $derived(prefs && trip ? buildResearchPrompt(prefs, trip, cities) : '');
 
   // Multi-city: one prompt per city, researched and pasted in order.
   const phaseCities = $derived(researchCities(cities));
@@ -66,6 +70,7 @@
           updatedAt: Date.now(),
         });
       });
+      if (sent.companions !== undefined) copiedCompanions = sent.companions;
       for (const key of keys) {
         if (Object.is(edits[key], sent[key])) delete edits[key];
       }
@@ -75,8 +80,8 @@
   }
 
   function copyCity(cityId: string, name: string) {
-    if (!answers || !trip) return;
-    const copied = copyText(buildCityPrompt(answers, trip, cities, cityId), `${name} prompt`);
+    if (!prefs || !trip) return;
+    const copied = copyText(buildCityPrompt(prefs, trip, cities, cityId), `${name} prompt`);
     void remember();
     void copied.then((ok) => {
       if (ok)
@@ -336,7 +341,7 @@
       hint={city
         ? `Paste the answer for ${city}. It replaces ${city}'s part of the plan; other cities stay as they are. Review the new order and match renamed places before applying. Existing records are kept.`
         : trip.planText.trim()
-          ? 'Paste the plan. It replaces the plan of each city it has a “# City” heading for, and other cities stay as they are; with no such heading, you choose which plan it replaces. Review the new order and match renamed places before applying. Existing records are kept.'
+          ? 'Paste the plan. Choose which city to revise, or review it as the whole trip. Review the new order and match renamed places before applying. Existing records are kept.'
           : 'Paste the plan. Review the new order and match renamed places before applying. Existing records are kept.'}
       onSave={savePasted}
       onClose={() => (pasting = null)}
@@ -352,7 +357,7 @@
     initialText={revision.text}
     previousText={revision.base}
     mode="answer"
-    scope={revision.city ? [revision.city] : null}
+    city={revision.city}
     onSaved={() => (status = 'Plan and Stops updated. Personal information and history kept.')}
     onClose={() => (revision = null)}
   />

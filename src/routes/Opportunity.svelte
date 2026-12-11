@@ -26,6 +26,8 @@
   } from '../lib/options';
   import {
     chosenOption,
+    finderCity,
+    NUMBERED,
     chooseOption,
     deleteOpportunity,
     linkedDestination,
@@ -89,10 +91,10 @@
       trips.some(
         (t) =>
           t.status === 'done' &&
-          (!opp.country || t.opportunityId === opp.id) &&
+          ((!opp.country && !NUMBERED.test(opp.city)) || t.opportunityId === opp.id) &&
           ($citiesQ ?? []).some(
             (c) =>
-              c.tripId === t.id && c.name.trim().toLowerCase() === opp.city.trim().toLowerCase(),
+              c.tripId === t.id && finderCity(c.name).toLowerCase() === finderCity(opp.city).toLowerCase(),
           ),
       ),
   );
@@ -129,7 +131,7 @@
       ),
     ].filter(Boolean);
     const copied = copyText(
-      buildOpportunityPrompt(opp.city, opp.country, airports, months, visited),
+      buildOpportunityPrompt(finderCity(opp.city), opp.country, airports, months, visited),
       `${opp.city} research prompt`,
     );
     void copied.then((ok) => {

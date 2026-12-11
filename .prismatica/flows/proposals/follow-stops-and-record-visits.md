@@ -1,10 +1,9 @@
 ---
 id: follow-stops-and-record-visits
 proposalType: update
-reason: Leg headings fold at the actual departure or a plausible booked ride,
-  preserving explicit choices.
+reason: A booked ride advances the default fold when it satisfies the departure buffer.
 proposedBy: agent
-createdAt: 2026-12-10T20:09:10.468Z
+createdAt: 2026-12-11T01:14:47.983Z
 status: works
 presentation:
   title: Follow Stops and record visits
@@ -19,17 +18,15 @@ truth:
       action: Open the list or map, choose a city and open a Stop.
       shows: On a multi-leg route, each leg has a heading with stop and visited
         counts. A leg with a later leg to follow folds at its own departure or
-        when you set off for a plausible booked ride. Suspect timings do not
-        advance the fold. Untimed legs stay open by default. Reordering opens
-        every group.
+        when you set off for a booked ride that meets the departure buffer. A
+        suspect or too-tight ride leaves the fold tied to departure. Untimed
+        legs stay open by default. Reordering opens every group.
       changes: The chosen view, and any fold or unfold the traveller makes, are
         remembered locally for the session, across opening a Stop and returning.
       assumes: []
       evidence:
-        method: test
-        at: 2026-12-10T20:08:34.152Z
-        note: a fold follows the trip start and the time now, and only your choice
-          overrides it
+        method: inferred
+        at: 2026-12-11T01:14:33.181Z
     - actor: Traveller
       action: Open directions for a Stop with a pin.
       shows: Google Maps opens for the destination.
@@ -104,7 +101,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Leg headings fold at the actual departure or a plausible booked ride, preserving explicit choices.
+**Reason:** A booked ride advances the default fold when it satisfies the departure buffer.
 
 ## Goal
 
@@ -121,7 +118,7 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Open the list or map, choose a city and open a Stop.
-   - Shows: On a multi-leg route, each leg has a heading with stop and visited counts. A leg with a later leg to follow folds at its own departure or when you set off for a plausible booked ride. Suspect timings do not advance the fold. Untimed legs stay open by default. Reordering opens every group.
+   - Shows: On a multi-leg route, each leg has a heading with stop and visited counts. A leg with a later leg to follow folds at its own departure or when you set off for a booked ride that meets the departure buffer. A suspect or too-tight ride leaves the fold tied to departure. Untimed legs stay open by default. Reordering opens every group.
    - Changes: The chosen view, and any fold or unfold the traveller makes, are remembered locally for the session, across opening a Stop and returning.
 
 2. **Traveller** Open directions for a Stop with a pin.
@@ -148,7 +145,7 @@ _none stated_
 
 _not specified_
 
-**Kept as the current Flow has it (not mentioned by this proposal):** nothing
+**Kept as the current Flow has it (not mentioned by this proposal):** presentation
 
 **Removes from the current Flow:** nothing
 

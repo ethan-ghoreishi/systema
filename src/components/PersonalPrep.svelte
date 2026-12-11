@@ -76,6 +76,7 @@
   let editGroup = $state(kept?.fromGroup);
   let replaced = $state(kept?.orphan ?? false);
   let error = $state('');
+  let editingSave = $state(false);
   $effect(() => {
     const all = { ...drafts() };
     // A sync deleting the trip takes its cities first: keep the name they gave.
@@ -150,19 +151,36 @@
     }
   }
 
-  async function add(line = text, into: PrepGroup = group) {
-    if (!(await write(() => setOwnPrep(trip, line, true, into)))) return;
-    text = '';
-    adding = false;
+  async function add() {
+    const submitted = text;
+    const section = group;
+    if (editingSave) return;
+    editingSave = true;
+    const ok = await write(() => setOwnPrep(trip, submitted, true, section));
+    editingSave = false;
+    if (!ok) return;
+    if (text === submitted && group === section) {
+      text = '';
+      adding = false;
+    }
     added = true;
   }
 
-  async function saveRename(from: string) {
-    if (await write(() => renameOwnPrep(trip, from, editText, editGroup))) editing = null;
+  async function addSuggestion(line: string) {
+    if (await write(() => setOwnPrep(trip, line, true))) added = true;
   }
 
-  async function addReworded() {
-    if (await write(() => setOwnPrep(trip, editText, true))) editing = null;
+  async function saveReword(from?: string) {
+    if (editingSave) return;
+    const line = editing;
+    const submitted = editText;
+    const section = editGroup;
+    editingSave = true;
+    const ok = await write(() =>
+      from ? renameOwnPrep(trip, from, submitted, section) : setOwnPrep(trip, submitted, true),
+    );
+    editingSave = false;
+    if (ok && editing === line && editText === submitted && editGroup === section) editing = null;
   }
 </script>
 
@@ -183,14 +201,14 @@
                 class="field"
                 aria-label="Reword this line"
                 bind:value={editText}
-                onkeydown={(e) => e.key === 'Enter' && void saveRename(item.label)}
+                onkeydown={(e) => e.key === 'Enter' && void saveReword(item.label)}
               />
               <button
                 class="btn btn--primary btn--sm"
-                onclick={() => void saveRename(item.label)}
-                disabled={!editText.trim()}>Save</button
+                onclick={() => void saveReword(item.label)}
+                disabled={editingSave || !editText.trim()}>Save</button
               >
-              <button class="btn btn--ghost btn--sm" onclick={() => (editing = null)}>Cancel</button
+              <button class="btn btn--ghost btn--sm" disabled={editingSave} onclick={() => (editing = null)}>Cancel</button
               >
             </div>
           {:else}
@@ -216,6 +234,7 @@
                 <button
                   class="btn btn--ghost btn--sm"
                   aria-label={`Reword ${item.label}`}
+                  disabled={editingSave}
                   onclick={() => {
                     editing = item.key;
                     editGroup = item.group;
@@ -289,10 +308,10 @@
     <div class="cluster">
       <button
         class="btn btn--primary btn--sm"
-        onclick={() => void addReworded()}
-        disabled={!editText.trim()}>Add as a new line</button
+        onclick={() => void saveReword()}
+        disabled={editingSave || !editText.trim()}>Add as a new line</button
       >
-      <button class="btn btn--ghost btn--sm" onclick={() => (editing = null)}>Cancel</button>
+      <button class="btn btn--ghost btn--sm" disabled={editingSave} onclick={() => (editing = null)}>Cancel</button>
     </div>
   {/if}
   {#if error}<p class="hint hint--warn" role="alert">{error}</p>{/if}
@@ -313,16 +332,16 @@
       {/each}
     </div>
     <div class="cluster">
-      <button class="btn btn--primary btn--sm" onclick={() => void add()} disabled={!text.trim()}
+      <button class="btn btn--primary btn--sm" onclick={() => void add()} disabled={editingSave || !text.trim()}
         >Add</button
       >
-      <button class="btn btn--ghost btn--sm" onclick={() => (adding = false)}>Cancel</button>
+      <button class="btn btn--ghost btn--sm" disabled={editingSave} onclick={() => (adding = false)}>Cancel</button>
     </div>
     {#if suggestions.length}
       <span class="section-title">From your other trips</span>
       <div class="chips">
         {#each suggestions.slice(0, 8) as s (s)}
-          <button class="chip chip--sm" onclick={() => void add(s, 'other')}>+ {s}</button>
+          <button class="chip chip--sm" onclick={() => void addSuggestion(s)}>+ {s}</button>
         {/each}
       </div>
     {/if}

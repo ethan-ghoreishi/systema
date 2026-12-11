@@ -16,12 +16,10 @@
   import { isPast, optionDates, pounds, viewOpportunity } from '../lib/options';
   import {
     createOpportunity,
+    finderCity,
     linkedDestination,
     measuredFacts,
     NUMBERED,
-    tidyDestinations,
-    tidyNeeded,
-    tidyReceipts,
   } from '../lib/opportunities';
   import { nasBackup } from '../lib/nas.svelte';
   import {
@@ -151,7 +149,7 @@
   );
   const ideas = $derived.by(() => {
     const rows = ($oppsQ ?? [])
-      .filter((o) => !chosenOppIds.has(o.id))
+      .filter((o) => !NUMBERED.test(o.city) && !chosenOppIds.has(o.id))
       .map((o) => {
         const view = facts ? viewOpportunity(o, facts, 'fare') : null;
         const estimate = facts ? viewOpportunity(o, facts, 'cost').best : null;
@@ -187,23 +185,7 @@
 
   let importing = $state(false);
   let importStatus = $state('');
-  // Copies that carried a row number made one destination per row: offered
-  // once, confirmed, and done in one write that keeps everything.
-  const tidyQ = liveQuery(tidyReceipts);
-  const tidy = $derived(!!$oppsQ && tidyNeeded($oppsQ, trips, $tidyQ ?? []));
-  const numbered = $derived(($oppsQ ?? []).some((o) => NUMBERED.test(o.city)));
-  let confirmingTidy = $state(false);
-  let tidyError = $state('');
-  async function tidyNow() {
-    tidyError = '';
-    try {
-      const r = await tidyDestinations();
-      importStatus = `Tidied: ${r.merged} duplicate${r.merged === 1 ? '' : 's'} merged into ${r.renamed} destination${r.renamed === 1 ? '' : 's'}${r.relinked ? `, ${r.relinked} trip${r.relinked === 1 ? '' : 's'} relinked` : ''}. Research, options and notes kept.`;
-      confirmingTidy = false;
-    } catch (err) {
-      tidyError = `Not tidied: ${err instanceof Error ? err.message : String(err)}. Nothing was changed.`;
-    }
-  }
+  const earlier = $derived(($oppsQ ?? []).filter((o) => NUMBERED.test(o.city)));
   // Most research starts in Google Flights, not in a search the finder ran.
   let addingCity = $state(false);
   let newCity = $state('');
@@ -336,34 +318,6 @@
     {/if}
 
     <span class="section-title past-title">Considering</span>
-    {#if tidy}
-      <section class="card" aria-label="Numbered destinations">
-        <p class="hint hint--warn">
-          {#if numbered}Some destinations came in from a copied finder table with its row number in
-            front, such as “31 Nantes” and “33 Nantes”.{:else}A trip chosen on another device still
-            points at a destination tidied away since; its option is kept, in the destination it
-            joined.{/if}
-        </p>
-        {#if tidyError}<p class="hint hint--warn" role="alert">{tidyError}</p>{/if}
-        {#if confirmingTidy}
-          <p class="hint">
-            Each city becomes one destination, in the same country only. Every option, note and
-            piece of research is kept, and each trip keeps the option it chose and links to where it
-            now is.
-          </p>
-          <div class="cluster">
-            <button class="btn btn--primary btn--sm" onclick={tidyNow}>Tidy now</button>
-            <button class="btn btn--ghost btn--sm" onclick={() => (confirmingTidy = false)}
-              >Cancel</button
-            >
-          </div>
-        {:else}
-          <button class="btn btn--ghost btn--sm" onclick={() => (confirmingTidy = true)}
-            >Tidy destinations</button
-          >
-        {/if}
-      </section>
-    {/if}
     {#if live.length}
       <div class="trip-list">
         {#each live as row (row.opp.id)}
@@ -375,7 +329,7 @@
           </a>
         {/each}
       </div>
-    {:else if !gone.length}
+    {:else if !gone.length && !earlier.length}
       <p class="hint">
         Somewhere you are thinking about, with the ways of getting there side by side. What you
         learn about a place stays here after the fares have gone stale.
@@ -395,6 +349,23 @@
                 >{row.opp.city}{#if row.opp.country}<small>, {row.opp.country}</small>{/if}</span
               >
               <span class="trip-card-meta">{ideaMeta(row)}</span>
+            </a>
+          {/each}
+        </div>
+      </details>
+    {/if}
+
+    {#if earlier.length}
+      <details class="opt-work">
+        <summary class="section-title">Earlier Finder imports ({earlier.length})</summary>
+        <div class="trip-list">
+          {#each earlier as opp (opp.id)}
+            <a class="card trip-card" href={`#/opp/${opp.id}`}>
+              <span class="trip-card-name">
+                {finderCity(opp.city)}{#if opp.country}<small>, {opp.country}</small>{/if}
+              </span>
+              <span class="trip-card-meta">Row {opp.city.split('\t')[0]} · {opp.options.length}
+                {opp.options.length === 1 ? 'option' : 'options'}</span>
             </a>
           {/each}
         </div>

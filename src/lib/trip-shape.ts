@@ -594,10 +594,13 @@ export function setOffAt(
   at: number,
   ride?: Pick<
     ReturnType<typeof planTiming>,
-    'serviceAt' | 'latestLeave' | 'hubDayBefore' | 'slackMin'
+    'serviceAt' | 'latestLeave' | 'hubDayBefore' | 'slackMin' | 'bufferMin'
   >,
 ): number {
-  return ride?.serviceAt != null && !ride.hubDayBefore && (ride.slackMin ?? 0) > 0
+  return ride?.serviceAt != null &&
+    !ride.hubDayBefore &&
+    ride.slackMin != null &&
+    ride.slackMin >= ride.bufferMin
     ? ride.latestLeave
     : at;
 }

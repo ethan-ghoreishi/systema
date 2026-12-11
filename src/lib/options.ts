@@ -349,12 +349,12 @@ function numberedTsv(src: string): string[][] | undefined {
         `Line ${at + i + 2} of that copy has no row number. Pick the .csv file the search saved, or copy it from JupyterLab’s Tab view.`,
       );
     }
-    body.push(
-      line
-        .slice(number[0].length)
-        .split('\t')
-        .map((cell) => cell.trim()),
-    );
+    const cells = line.slice(number[0].length).split('\t').map((cell) => cell.trim());
+    if (cells.length !== head.length)
+      throw new OptionParseError(
+        `Line ${at + i + 2} of that copy has ${cells.length} cells; the header has ${head.length}. Pick the .csv file the search saved, or copy it from JupyterLab’s Tab view.`,
+      );
+    body.push(cells);
   }
   return [head, ...body];
 }
@@ -406,7 +406,8 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   }
   // A notebook's caption under the table ("3 rows × 24 columns") is not a
   // row of it. Anything else is, and has to line up (see parseFinderCsv).
-  body = body.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)));
+  if (!numbered)
+    body = body.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)));
   const width = head.length;
   const startsWithNumber = (r: string[]) => /^\d+$/.test(r[0]);
   if (!numbered && body.some((r) => r.length === width + 1)) {

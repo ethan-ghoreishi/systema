@@ -97,48 +97,27 @@ describe('replaceCityBlock — paste one city at a time', () => {
     const plan = 'Trip overview\n\n# Bologna\n\nold\n\n# Barcelona\n\nkeep\n';
     const next = replaceCityBlock(plan, 'Bologna', '# Bologna: the red city\n\nnew', order);
     expect(next).toBe('Trip overview\n\n# Bologna: the red city\n\nnew\n\n# Barcelona\n\nkeep\n');
-    expect(cityBlock(next, 'Barcelona', order)).toBe('# Barcelona\n\nkeep\n');
+    expect(cityBlock(next, 'Barcelona', order)).toBe('# Barcelona\n\nkeep');
   });
 
-  it('names a mislabelled heading after the city', () => {
-    const next = replaceCityBlock('', 'Bologna', '# A day of porticoes\n\ntext', order);
-    expect(next.startsWith('# Bologna — A day of porticoes')).toBe(true);
-  });
-
-  it('keeps one block per city, naming one city, and loses nothing pasted', () => {
+  it('keeps pasted prose and refuses conflicting or multiple headings', () => {
     const plan = '# Bologna\n\nold\n\n# Barcelona\n\nkeep\n';
-    const heads = (p: string) => p.split('\n').filter((l) => /^#\s/.test(l));
-    // Words before the heading go under it, not into the city before.
-    const chatter = replaceCityBlock(plan, 'Barcelona', 'Sure!\n# Barcelona\n\nnew', order);
-    expect(chatter).toBe('# Bologna\n\nold\n\n# Barcelona\n\nSure!\n\nnew\n');
-    // The other city's heading, or two cities', becomes a bold line of this one:
-    // kept to read, never a heading that a place could be read from.
-    for (const wrong of ['# Barcelona: day two', '# Bologna and Barcelona']) {
-      const next = replaceCityBlock(plan, 'Bologna', `${wrong}\n\nnew`, order);
-      expect(heads(next)).toEqual(['# Bologna', '# Barcelona']);
-      expect(next).toContain(`**${wrong.slice(2)}**`);
-      expect(cityBlock(next, 'Barcelona', order)).toBe('# Barcelona\n\nkeep\n');
-    }
-    const inner = replaceCityBlock(
-      plan,
-      'Bologna',
-      '# Bologna\n\none\n\n# Bologna again\n\ntwo',
-      order,
+    expect(replaceCityBlock(plan, 'Barcelona', 'Sure!\n# Barcelona\n\nnew', order)).toBe(
+      '# Bologna\n\nold\n\n# Barcelona\nSure!\n\nnew\n',
     );
-    expect(heads(inner)).toEqual(['# Bologna', '# Barcelona']);
-    expect(inner).toContain('**Bologna again**\n\ntwo');
+    for (const wrong of ['# A day of porticoes', '# Barcelona', '# BOLOGNA / barcelona', '# Bologna\n# Bologna again']) {
+      expect(() => replaceCityBlock(plan, 'Bologna', wrong, order)).toThrow(/Use one heading/);
+    }
+    expect(() => replaceCityBlock(plan, 'Bologna', '# Bologna\n~~~\n# Other', order)).toThrow(/Close the open code block/);
   });
 
-  it('puts a city answer where its block was, so a returning city keeps its order', () => {
-    const vsv = ['Vienna', 'Salzburg'];
-    const plan = '# Vienna\n\none\n\n# Salzburg\n\nold\n\n# Vienna\n\ntwo\n';
+  it('replaces another city in place without moving the returning visits', () => {
+    const vsv = ['Vienna', 'Salzburg', 'Vienna'];
+    const plan = '  Preamble\r\n\r\n# Vienna\r\none  \r\n\r\n# Salzburg\r\nold\r\n\r\n# Vienna\r\ntwo  \r\n';
     expect(replaceCityBlock(plan, 'Salzburg', 'new', vsv)).toBe(
-      '# Vienna\n\none\n\n# Salzburg\n\nnew\n\n# Vienna\n\ntwo\n',
+      '  Preamble\r\n\r\n# Vienna\r\none  \r\n\r\n# Salzburg\r\n\r\nnew\r\n\r\n# Vienna\r\ntwo  \r\n',
     );
-    // The returning city's answer is its whole plan: one block, where its first was.
-    expect(replaceCityBlock(plan, 'Vienna', 'both', vsv)).toBe(
-      '# Vienna\n\nboth\n\n# Salzburg\n\nold\n',
-    );
+    expect(() => replaceCityBlock(plan, 'Vienna', 'both', vsv)).toThrow(/several visits/);
   });
 
   // Family: every reader of a city's plan reads all its blocks — the Plan tab's
@@ -169,9 +148,8 @@ describe('replaceCityBlock — paste one city at a time', () => {
     expect(cityBlock(plan, 'York', names)).toBeUndefined();
     expect(cityBlock('# Venice — Tours\n### Arsenal', 'Venice', names)).toBeUndefined();
     expect(cityBlock('# Yorktown\n### Museum', 'York', names)).toBeUndefined();
-    const edited = replaceCityBlock(plan, 'Venice', '### Basilica', names);
-    expect(edited.match(/^# Venice/gm)).toEqual(['# Venice']);
-    expect(cityBlock(edited, 'New York', names)?.trim()).toBe('# New York 2\n### Park');
+    expect(cityBlock('# A morning in Venice\n## Route\n### Arsenal', 'Venice', names)).toContain('Arsenal');
+    expect(() => replaceCityBlock(plan, 'Venice', '### Basilica', names)).toThrow(/possible block/);
   });
 
   it('counts a city inside a longer one it names once', () => {

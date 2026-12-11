@@ -2,25 +2,19 @@
   import { onMount, untrack } from 'svelte';
   import type { City, Stop, Trip } from '../lib/db';
   import { extractStopsFromPlan, legLabel } from '../lib/stops';
+  import { replaceCityBlock } from '../lib/headings';
   import {
-    blockRemoved,
-    composePlan,
-    editedScope,
-    keepOtherCityBlocks,
     mayMatch,
-    pastedScope,
     planChoices,
     planCityId,
     planRetained,
-    planProblem,
     reviewMatches,
+    samePlanPlaces,
     savePlanRevision,
     scopedCandidates,
     scopePool,
-    scopeProblem,
     scopeSummary,
     UNDECIDED,
-    type RevisionScope,
   } from '../lib/plan-revision';
   import { researchCities } from '../lib/prompt';
 
@@ -30,7 +24,7 @@
     stops,
     initialText = '',
     previousText = trip.planText,
-    scope: givenScope = null,
+    city: givenCity,
     mode,
     onSaved,
     onClose,
@@ -40,15 +34,7 @@
     stops: Stop[];
     initialText?: string;
     previousText?: string;
-    /** In 'answer' mode, the cities the answer is for, whatever it says; null: the cities it names. */
-    scope?: RevisionScope;
-    /**
-     * What the text is, which decides the cities a revision speaks for:
-     * 'answer' — an answer to put into the plan, for `scope` or the cities it
-     * names; 'edit' — the whole plan, edited: the cities whose plans changed;
-     * 'saved' — the saved plan as it stands, for the whole trip. Only an answer
-     * or an edit can be edited here.
-     */
+    city?: string;
     mode: 'answer' | 'edit' | 'saved';
     onSaved: () => void;
     onClose: () => void;
@@ -60,55 +46,29 @@
     stops: $state.snapshot(stops),
   }));
   let text = $state(untrack(() => initialText));
-  // An answer that does not say which city it is for waits for the traveller to say.
   const WHOLE = '\u0000whole';
-  let chosen = $state('');
-  const legNames = $derived(researchCities(snapshot.cities).map((c) => c.name.trim()));
-  // Worked out from the text as it is now, so editing it again can't leave
-  // the scope, the plan saved and the places reviewed disagreeing.
-  const answer = $derived(mode === 'answer');
-  const named = $derived(answer && !givenScope ? pastedScope(text, snapshot.cities) : null);
-  const changedCities = $derived(
-    mode === 'edit' ? editedScope(previousText, text, snapshot.cities) : null,
-  );
-  const editNeedsChoice = $derived(
-    mode === 'edit' &&
-      legNames.length > 1 &&
-      !changedCities &&
-      !!(planProblem(previousText, snapshot.cities) || planProblem(text, snapshot.cities)),
-  );
-  const mustChoose = $derived(
-    editNeedsChoice || (answer && !givenScope && !named && legNames.length > 1),
-  );
-  let reviewing = $state(untrack(() => !!initialText.trim() && !mustChoose));
-  // An answer given for a city stays that city's, even if the city has gone
-  // since (Apply then refuses it). Otherwise, with one city its plan is the
-  // whole plan: an answer replaces all of it, so a plan saved without a
-  // heading never stays behind above the answer.
-  const scope = $derived<RevisionScope>(
-    mode === 'edit'
-      ? changedCities
-      : !answer
-        ? null
-        : (givenScope ??
-          (legNames.length < 2
-            ? null
-            : (named ?? (mustChoose && chosen && chosen !== WHOLE ? [chosen] : null)))),
-  );
-  const planText = $derived(
-    answer && scope
-      ? composePlan(previousText, text, scope, snapshot.cities)
-      : mode === 'edit' && scope
-        ? keepOtherCityBlocks(previousText, text, scope, snapshot.cities)
-        : text,
-  );
-  // Checked again by savePlanRevision at Apply.
-  const problem = $derived(
-    snapshot.trip.planText !== previousText
-      ? 'The saved plan changed after this text was started from it. Copy your text, then start again from the saved plan'
-      : scopeProblem(previousText, planText, scope, snapshot.cities),
-  );
-  const removed = $derived(blockRemoved(previousText, planText, scope, snapshot.cities));
+  const legNames = researchCities(snapshot.cities).map((c) => c.name.trim());
+  const names = snapshot.cities.map((c) => c.name);
+  let chosen = $state(untrack(() => givenCity ?? ''));
+  const chooseScope = $derived(mode === 'answer' && (legNames.length > 1 || !!givenCity));
+  const mustChoose = $derived(chooseScope && !chosen);
+  const scope = $derived(chooseScope && chosen && chosen !== WHOLE ? chosen : null);
+  const textOnly = $derived(mode === 'edit' && samePlanPlaces(previousText, text, snapshot.cities));
+  const prepared = $derived.by(() => {
+    if (snapshot.trip.planText !== previousText)
+      return {
+        text,
+        problem: 'The saved plan changed after this text was started from it. Copy your text, then start again from the saved plan',
+      };
+    try {
+      return { text: scope && text.trim() ? replaceCityBlock(previousText, scope, text, names) : text };
+    } catch (err) {
+      return { text, problem: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  const problem = $derived(prepared.problem);
+  let reviewing = $state(untrack(() => !!initialText.trim() && !mustChoose &&
+    (!problem || snapshot.trip.planText !== previousText)));
   let saving = $state(false);
   let error = $state('');
   let dialog: HTMLDialogElement;
@@ -124,13 +84,7 @@
   const recordLabel = (s: { name: string; cityId: string | null; visited: boolean }) =>
     `${s.name}${cityName(s.cityId) ? ` · ${cityName(s.cityId)}` : ''}${s.visited ? ' · visited' : ''}`;
   const candidates = $derived(
-    scopedCandidates(
-      extractStopsFromPlan(
-        planText,
-        snapshot.cities.map((c) => c.name),
-      ),
-      scope,
-    ),
+    textOnly ? [] : scopedCandidates(extractStopsFromPlan(prepared.text, names), scope),
   );
   let matches = $state<string[]>(
     untrack(() => reviewMatches(candidates, snapshot.stops, snapshot.cities, scope)),
@@ -158,13 +112,14 @@
     try {
       await savePlanRevision(
         snapshot.trip,
-        planText,
+        text,
         candidates,
         matches,
         snapshot.stops,
         snapshot.cities,
         previousText,
         scope,
+        textOnly,
       );
       onSaved();
       dialog.close();
@@ -203,7 +158,7 @@
         <button
           class="btn btn--primary btn--sm"
           disabled={!text.trim() || (mustChoose && !chosen) || !!problem}
-          onclick={review}>Review Stops</button
+          onclick={review}>{mode === 'edit' && !textOnly ? 'Review Stops for whole trip' : 'Review Stops'}</button
         >
       {/if}
     </header>
@@ -218,7 +173,7 @@
             ? scopeSummary(scope, snapshot.cities)
             : mode === 'saved'
               ? 'Reviews the whole saved plan.'
-              : "Replaces the whole trip's plan."}
+              : textOnly ? 'Keeps the existing Stops.' : "Replaces the whole trip's plan."}
         </p>
         <p class="hint">
           {candidates.length} places in the new order. Existing places keep their city, personal edits,
@@ -290,7 +245,7 @@
         {#if !valid}<p class="hint hint--warn" role="alert">
             Choose each existing place only once.
           </p>{/if}
-        {#if (candidates.length || removed) && retained.offRoute.length}
+        {#if candidates.length && retained.offRoute.length}
           <section aria-label="Kept off the route">
             <h3 class="section-title">Kept off the route</h3>
             <p class="hint">
@@ -304,7 +259,7 @@
             </ul>
           </section>
         {/if}
-        {#if (candidates.length || removed) && retained.personal.length}
+        {#if candidates.length && retained.personal.length}
           <section aria-label="Kept on the route">
             <h3 class="section-title">Kept on the route</h3>
             <p class="hint">
@@ -318,9 +273,9 @@
             </ul>
           </section>
         {/if}
-        {#if scope && !scope.length}
+        {#if textOnly}
           <p class="hint">Applying saves the text. No city's Stops change.</p>
-        {:else if !candidates.length && !removed}
+        {:else if !candidates.length}
           <p class="hint hint--warn" role="alert">
             No places recognised. Applying saves the text and keeps your existing route. Use a “##
             Route” section with one “### Place name” heading per stop.
@@ -332,26 +287,20 @@
             disabled={saving}
             onclick={() => {
               reviewing = false;
-              chosen = '';
             }}>Edit pasted text</button
           >
         {/if}
       {/if}
-      {#if mustChoose && !reviewing && text.trim()}
-        <label class="label" for="revision-scope"
-          >{editNeedsChoice
-            ? 'Which plan does this edit replace?'
-            : 'Which plan does this answer replace?'}</label
-        >
-        <p class="hint">
-          {editNeedsChoice
-            ? 'Some headings cannot be assigned to one city. To keep this edit, choose to review the whole trip.'
-            : "The headings don't identify a city for every section."}
-        </p>
+      {#if chooseScope && !reviewing}
+        <label class="label" for="revision-scope">Which plan does this answer replace?</label>
         <select class="field" id="revision-scope" bind:value={chosen}>
           <option value="" disabled>Choose…</option>
-          {#if !editNeedsChoice}{#each legNames as n (n)}<option value={n}>{n}'s plan</option
-              >{/each}{/if}
+          {#if givenCity && !legNames.includes(givenCity)}
+            <option value={givenCity}>{givenCity}'s plan</option>
+          {/if}
+          {#each legNames as name (name)}
+            <option value={name}>{name}'s plan</option>
+          {/each}
           <option value={WHOLE}>The whole trip's plan</option>
         </select>
       {/if}
@@ -362,7 +311,6 @@
         id="revision-text"
         class="field plan-textarea"
         bind:value={text}
-        oninput={() => (chosen = '')}
         readonly={reviewing}
         disabled={saving}></textarea>
     </div>

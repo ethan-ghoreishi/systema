@@ -172,7 +172,7 @@ describe('getting yourself ready', () => {
     expect(prepIsDue(trip({ status: 'done' }), [leg()], NOW)).toBe(false);
     expect(prepIsDue(trip({ status: 'active' }), [leg()], NOW)).toBe(true);
     expect(prepIsDue(trip({ outbound: undefined }), [leg({ departure: undefined })], NOW)).toBe(
-      false,
+      true,
     );
   });
 

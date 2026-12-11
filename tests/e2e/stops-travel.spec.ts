@@ -597,7 +597,15 @@ test('while travelling, finished cities and documents start folded and a choice 
       await toggleVisited(arena, Date.parse('2027-03-12T15:00:00Z'));
       return id;
     };
-    return { trip: await make('2027-03-14T10:00'), untimed: await make() };
+    const dateOnly = await createTrip('custom');
+    await updateTrip(dateOnly, { outbound: { day: '2027-03-12', tz: 'Europe/London' } });
+    const tight = await make('2027-03-12T10:00');
+    const departure = { at: '2027-03-12T10:00', tz: 'Europe/London', hub: 'STN', mode: 'flight' as const,
+      transferAt: '09:00', transferArr: '09:50', bufferMin: 60 };
+    await updateTrip(tight, { outbound: departure });
+    const first = (await db.cities.where('tripId').equals(tight).sortBy('order'))[0];
+    await db.cities.update(first.id, { tz: 'Europe/London', exit: departure });
+    return { trip: await make('2027-03-14T10:00'), untimed: await make(), dateOnly, tight };
   });
   const group = (city: string) => page.locator('details.stop-group', { hasText: city });
   const docs = page
@@ -610,6 +618,17 @@ test('while travelling, finished cities and documents start folded and a choice 
     await expect(group(city)).toHaveJSProperty('open', true);
   await page.goto(`/#/trip/${ids.trip}/plan`);
   await expect(docs).toHaveJSProperty('open', true);
+
+  const ready = page.locator('details', { has: page.locator('summary', { hasText: 'Getting ready' }) });
+  await page.goto(`/#/trip/${ids.dateOnly}/plan`);
+  await expect(ready).toHaveJSProperty('open', true);
+  await page.clock.setFixedTime(new Date('2027-03-12T09:20:00Z'));
+  await page.goto(`/#/trip/${ids.tight}/plan`);
+  await expect(docs).toHaveJSProperty('open', true);
+  await expect(ready).toHaveJSProperty('open', true);
+  await page.goto(`/#/trip/${ids.tight}/stops`);
+  await expect(group('Verona')).toHaveJSProperty('open', true);
+  await page.goto(`/#/trip/${ids.trip}/plan`);
 
   // During the second leg.
   await page.clock.setFixedTime(new Date('2027-03-15T12:00:00Z'));

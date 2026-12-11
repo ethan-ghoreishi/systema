@@ -12,6 +12,7 @@
   import NextDeparture from '../NextDeparture.svelte';
   import BeforeYouGo from '../BeforeYouGo.svelte';
   import PlanRevision from '../PlanRevision.svelte';
+  import { samePlanPlaces } from '../../lib/plan-revision';
   import TripDocuments from '../TripDocuments.svelte';
   import { tripUnderway, watchClock } from '../../lib/prep';
   import { safeLink } from '../../lib/options';
@@ -265,7 +266,9 @@
     {#if saveError}<p role="alert" class="hint hint--warn">{saveError}</p>{/if}
     <div class="save-bar">
       <button class="btn btn--primary" onclick={done}
-        >{editing === 'planText' && draft !== original ? 'Review Stops' : 'Done'}</button
+        >{editing !== 'planText' || draft === original
+          ? 'Done'
+          : samePlanPlaces(original, draft, cities) ? 'Review Stops' : 'Review Stops for whole trip'}</button
       >
       {#if draft !== original}
         <button class="btn btn--ghost" onclick={undoEdits}>Undo changes</button>
@@ -380,7 +383,6 @@
 </div>
 
 {#if revising && $stopsQ && $citiesQ}
-  <!-- Edit plan speaks for the cities whose blocks it changed; a paste, for the cities it names. -->
   <PlanRevision
     {trip}
     {cities}
