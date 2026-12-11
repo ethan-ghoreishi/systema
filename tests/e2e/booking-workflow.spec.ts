@@ -475,7 +475,8 @@ test('a planned destination never becomes an asserted previous visit in the rese
   const id = await page.evaluate(async () => {
     const { createTrip, addCity, updateTrip } = await import('/src/lib/trips.ts');
     const { createOpportunity } = await import('/src/lib/opportunities.ts');
-    const id = await createOpportunity('Faro', 'Portugal');
+    // No country: a destination with one never claims a visit (see below).
+    const id = await createOpportunity('Faro');
     const tripId = await createTrip('custom');
     await updateTrip(tripId, { opportunityId: id });
     await addCity(tripId, 'Faro', 'EUR');
@@ -496,6 +497,17 @@ test('a planned destination never becomes an asserted previous visit in the rese
       return page.evaluate(() => (window as any).copiedPrompt as string);
     })
     .toContain('I have been to Faro before');
+  // Nothing records whether the country was there when the trip was chosen.
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.opportunities.update(id, { country: 'Portugal' });
+  }, id);
+  await expect
+    .poll(async () => {
+      await page.getByRole('button', { name: 'Copy a prompt' }).click();
+      return page.evaluate(() => (window as any).copiedPrompt as string);
+    })
+    .toContain('There is no confirmed previous visit to Faro');
 });
 
 test('editing a legacy transfer keeps its reference out of the flight slot when restamping its payment', async ({

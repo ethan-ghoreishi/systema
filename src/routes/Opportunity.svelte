@@ -27,7 +27,6 @@
   import {
     chosenOption,
     finderCity,
-    NUMBERED,
     chooseOption,
     deleteOpportunity,
     linkedDestination,
@@ -88,8 +87,8 @@
   );
   // No trip or leg records a country, and an older device can add one to a
   // destination after its trip was chosen, so a destination with a country
-  // never claims a visit. One without claims a completed trip to its city that
-  // was chosen from it or from no destination.
+  // never claims a visit. One without claims a completed trip to its city
+  // chosen from it or from no destination.
   const visited = $derived(
     !!opp &&
       !opp.country?.trim() &&
@@ -98,8 +97,7 @@
         const city = finderCity(opp.city).toLowerCase();
         if (!($citiesQ ?? []).some((leg) => leg.tripId === trip.id && finderCity(leg.name).toLowerCase() === city))
           return false;
-        if (trip.opportunityId) return trip.opportunityId === opp.id;
-        return !NUMBERED.test(opp.city);
+        return !trip.opportunityId || trip.opportunityId === opp.id;
       }),
   );
 
