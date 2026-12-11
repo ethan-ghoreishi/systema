@@ -449,9 +449,10 @@ const ROUTE_HEAD = /^(?:(?:the|walking)\s+)?(?:route|stops|day-by-day|walk)\b/i;
  * directly inside a Route or a day, at whatever level, and carries everything
  * nested under it up to the next place — so the same place reads the same
  * wherever it sits. Every route-ish section counts, so two full plans pasted
- * together both contribute, and a standalone day can sit beside a Route. With
- * neither, deeper non-section headings are places, each with its own text.
- * Each candidate is tagged with `city`.
+ * together both contribute, and a standalone day can sit beside a Route. When
+ * no heading sits inside a Route (it holds only an overview or a list), the
+ * block reads as before: deeper non-section headings are places, each with its
+ * own text, and a day's places carry theirs. Each candidate is tagged with `city`.
  */
 function extractFromBlock(sections: Section[], city: string | undefined): StopCandidate[] {
   // Each heading's nearest enclosing heading.
@@ -470,12 +471,13 @@ function extractFromBlock(sections: Section[], city: string | undefined): StopCa
   const isRoute = (s?: Section) => !!s && s.depth <= 2 && ROUTE_HEAD.test(s.text);
   const isDay = (s?: Section) => !!s && DAY_HEAD.test(s.text);
   const grouped = (s: Section) => !isDay(s) && (isRoute(parent.get(s)) || isDay(parent.get(s)));
+  const inRoute = (s: Section) => ancestors(s).some((a) => isRoute(a));
 
   let isPlace: (s: Section) => boolean;
-  if (sections.some((s) => isRoute(s))) {
+  if (sections.some((s) => inRoute(s) && grouped(s))) {
     isPlace = (s) => {
       const up = ancestors(s);
-      if (up.some((a) => isRoute(a))) return grouped(s);
+      if (inRoute(s)) return grouped(s);
       // A standalone day can sit beside a Route. Days inside other sections stay there.
       const top = up.at(-1);
       return grouped(s) && top?.depth === 2 && isDay(top) && !NON_STOP.test(s.text);

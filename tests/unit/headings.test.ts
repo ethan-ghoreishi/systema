@@ -270,10 +270,34 @@ it("reads a returning city's day-nested places in every consumer", () => {
       id: 'prater', patch: { lat: 48.2166, lng: 16.3958, guide: { anchor: 'Big wheel' }, bookAhead: 'Wheel tickets' },
     }]);
   }
-  // With neither a Route nor a day, plain headings read as before: each its own text.
+  // With no heading inside a Route, plain headings read as before: each its own text.
   expect(praterOf(`${prefix}### Coffee House\n${place(3)}`)).toEqual({
     name: 'Prater', notes: '', checklist: [], city: 'Vienna',
   });
+
+  // Review 12: a Route that holds only an overview, a list or an empty day has
+  // no place in it, so the block reads flat as on main and 2ddc52c (a Route
+  // heading the old reading counted stays a place: a Stop may carry its name).
+  const glance = '## The route at a glance\nBelvedere, Naschmarkt, Prater.\n## Places\n### Belvedere\nUpper palace\n' +
+    '### Naschmarkt\nMarket\n### Prater\nWheel\nBook ahead: Wheel tickets';
+  const listed = '## Route\n1. Belvedere\n2. Prater\n## Belvedere\nUpper palace\n## Prater\nWheel\nBook ahead: Wheel tickets';
+  const emptyDay = '## Route\n### Day 1\nBelvedere, then Prater.\n## Belvedere\nUpper palace\n## Prater\nWheel\nBook ahead: Wheel tickets';
+  // An empty Route beside a day with a place: the day's place and its siblings, as at 2ddc52c.
+  const besideDay = '## Route\nBelvedere, then Prater.\n## Day 1\n### Belvedere\nUpper palace\n## Prater\nWheel\nBook ahead: Wheel tickets';
+  for (const [text, city, places] of [
+    [`# Vienna\n${glance}`, 'Vienna', ['Belvedere', 'Naschmarkt', 'Prater']],
+    [`# Vienna\n${listed}`, 'Vienna', ['Route', 'Belvedere', 'Prater']],
+    [listed, undefined, ['Route', 'Belvedere', 'Prater']],
+    [`# Vienna\n${emptyDay}`, 'Vienna', ['Route', 'Belvedere', 'Prater']],
+    [`# Vienna\n${besideDay}`, 'Vienna', ['Route', 'Belvedere', 'Prater']],
+  ] as const) {
+    expect(extractStopsFromPlan(text, names).map((c) => [c.name, c.city])).toEqual(places.map((p) => [p, city]));
+    expect(praterOf(text)).toMatchObject({ notes: 'Wheel', bookAhead: 'Wheel tickets' });
+    for (const [from, to] of [['Prater\nWheel', 'Prater Park\nWheel'], ['Wheel tickets', 'Night tickets']])
+      expect(samePlanPlaces(text, text.replace(from, to), cities)).toBe(false);
+    expect(newStopCandidates(text, [known], names).map((c) => c.name)).toEqual(places.filter((p) => p !== 'Prater'));
+    expect(guideBackfill(text, [known], names)).toEqual([{ id: 'prater', patch: { bookAhead: 'Wheel tickets' } }]);
+  }
 
   // A trip extracted before this reading: the previous fallback read a day's
   // place without its nested details, and missed a place a level down. The

@@ -1113,6 +1113,20 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
     [`\t${clipCsv(header)}\n`, /Line 1.*no “Back flights”/],
   ] as const)
     refuse(head.startsWith('\t') ? `${head}1\t${unclosed}` : `${head}${unclosed}`, why);
+  // Review 12: in the Tab view too, the header decides before any line is
+  // checked for its row number or a stray TAB (both still refused under a
+  // good header, above).
+  const row = 'A,B,2026-01-01,2026-01-02,1,20';
+  for (const [head, why] of [
+    [priceMap, /price map/],
+    ['City,Country,Out date,Back date,Out,In\n', /older search format/],
+    [`${clipCsv(header)}\n`, /Line 1.*no “Back flights”/],
+    ['Town,Country\n', /Line 1: That does not look like a Cheap-Trip Finder table/],
+    [header.replace(',Notes', ',…') + '\n', /Line 1: That copy left columns out/],
+    [`${header},notes\n`, /Line 1: That table has two columns called “Notes”/],
+  ] as const)
+    for (const body of [`1\t${row}\n${row}\n`, `1\tA,B\t,2026-01-01,2026-01-02,1,20\n`])
+      refuse(`\t${head}${body}`, why);
 });
 
 // ---- A fare is a quote; an estimate is arithmetic on top of one ----

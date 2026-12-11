@@ -1,7 +1,7 @@
 ---
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-at: 2026-12-11T21:34:38.815Z
-by: agent
+at: 2026-12-11T22:17:48.012Z
+by: owner
 none: false
 entries:
   - flowId: capture-moments-and-photos

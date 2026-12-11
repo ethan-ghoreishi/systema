@@ -210,11 +210,10 @@ const CAPTION = /^\d+ rows? [×x] \d+ columns?$/;
  * whole, so a copy of it is a TAB before the header line and a row number and
  * a TAB before every other line — each line of a note that runs over several
  * lines included. Without those it is the saved file, line for line, and is
- * read as the file is. null when the text is not that shape. A line that has
- * lost its number, or any other TAB, is refused: never guessed at, never stored.
+ * read as the file is. A line that has lost its number, or any other TAB, is
+ * refused: never guessed at, never stored. finderTable knows it by its header line.
  */
-function fromTabView(lines: string[], at: number): string | null {
-  if (at < 0 || !/^\t[^\t]+$/.test(lines[at])) return null;
+function fromTabView(lines: string[], at: number): string {
   const file = lines.slice(at, lines.findLastIndex((line) => line !== '') + 1).map((line, i) => {
     if (i === 0) return line.slice(1);
     const number = /^\d+\t/.exec(line);
@@ -382,13 +381,13 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   const pasted = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
   const lines = pasted.split('\n');
   const headerLine = lines.findIndex((line) => line.trim());
-  const file = fromTabView(lines, headerLine);
+  const tabView = /^\t[^\t]+$/.test(lines[headerLine] ?? '');
   // The header chooses the format once. Quoted notes can contain a whole table.
-  const delimiter = file == null && lines[headerLine]?.includes('\t') ? '\t' : ',';
+  const delimiter = !tabView && lines[headerLine]?.includes('\t') ? '\t' : ',';
   // Every refusal the header decides comes before a row is read: a cell's
-  // literal quote must never stand in for it.
-  const [written] = tableRows((file ?? pasted).split('\n')[headerLine] ?? '', delimiter).rows;
-  const line = file == null ? '' : `Line ${headerLine + 1}: `;
+  // literal quote, or a Tab view line, must never stand in for it.
+  const [written] = tableRows(tabView ? lines[headerLine].slice(1) : (lines[headerLine] ?? ''), delimiter).rows;
+  const line = tabView ? `Line ${headerLine + 1}: ` : '';
   if (!written || !isHeader(written))
     throw new OptionParseError(
       `${line}That does not look like a Cheap-Trip Finder table. Start the copy with its header row (City, Country, Out date…), or pick the .csv file the search saved.`,
@@ -409,7 +408,7 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   }
   // The Tab view shows a header and rows cut to the same width as a whole
   // table, so one is read only with every column a search writes.
-  if (file != null && !isFinderPriceMap(head) && !isOlderFinder(head)) {
+  if (tabView && !isFinderPriceMap(head) && !isOlderFinder(head)) {
     const missing = RESULT_COLUMNS.filter((c) => !head.includes(c));
     if (missing.length)
       throw new OptionParseError(
@@ -428,7 +427,8 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
         ? 'That is an older search format, from before the results table settled. Run the search again to get a table this can read.'
         : 'That table has no “Back” column, so there is no way home in it. Pick the search’s own results .csv.',
     );
-  const { rows, tabs } = tableRows(file ?? pasted, delimiter, file != null);
+  const file = tabView ? fromTabView(lines, headerLine) : null;
+  const { rows, tabs } = tableRows(file ?? pasted, delimiter, tabView);
   if (tabs) throw new OptionParseError(TAB_IN_CELL);
   const records = rows.slice(1);
   // A notebook's caption under the table ("3 rows × 24 columns") is not a
