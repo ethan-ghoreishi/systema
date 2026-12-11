@@ -213,6 +213,27 @@ it("reads a returning city's day-nested places in every consumer", () => {
     expect(guideBackfill(returned, [prater], names))
       .toEqual([{ id: 'prater', patch: { guide: { anchor: 'Wheel' } } }]);
   }
+  const route = '## Route\n### Coffee House';
+  const otherSection = '## Cultural insight moments\n### Day 9\n#### Imagined place';
+  const prefix = plan.slice(0, plan.indexOf('### Day 1'));
+  for (const day of ['## Day 2\n### Prater', '## Day 2\n### Day 3\n#### Prater']) {
+    for (const parts of [[route, day], [day, route]]) {
+      const returned = prefix + parts.map((part) =>
+        part === day ? `${part}\nAnchor: Wheel` : part,
+      ).join('\n') + `\n${otherSection}`;
+      const expected = parts.map((part) => part === day ? 'Prater' : 'Coffee House');
+      expect(read(returned)).toEqual([
+        ['Belvedere', 'Vienna'], ['Fortress', 'Salzburg'], ...expected.map((place) => [place, 'Vienna']),
+      ]);
+      expect(read(returned.replace('Prater', 'Augarten')).slice(2)).toEqual(
+        expected.map((place) => [place === 'Prater' ? 'Augarten' : place, 'Vienna']),
+      );
+      expect(newStopCandidates(returned, [], names).map((candidate) => candidate.name).slice(2))
+        .toEqual(expected);
+      expect(guideBackfill(returned, [{ id: 'prater', name: 'Prater', cityId: null } as Stop], names))
+        .toEqual([{ id: 'prater', patch: { guide: { anchor: 'Wheel' } } }]);
+    }
+  }
 });
 
 describe('a one-city write changes only its own block, or refuses', () => {

@@ -1119,7 +1119,8 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
   await expect(sheet.getByLabel('Plan text (for copying)')).toHaveValue(whole);
   await expect(sheet.getByLabel('Plan text (for copying)')).not.toBeEditable();
   await sheet.getByRole('button', { name: 'Cancel' }).click();
-  await checkRepeatedPlan(page);
+  await checkRepeatedPlan(page, false);
+  await checkRepeatedPlan(page, true);
 });
 
 test('re-pasting a lost city brings its kept-off-route places back with their visits', async ({
@@ -1360,12 +1361,15 @@ test('the city paste keeps its target and saved base through concurrent edits', 
 
 // A single read and write fixture reaches the Plan filter, city prompt,
 // Stop extractor and derived needs before and after a scoped change.
-async function checkRepeatedPlan(page: import('@playwright/test').Page) {
+async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst: boolean) {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
   const viennaA = '# A morning in Vienna\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket';
-  const viennaB = '# ViennaWeekend, day two\n### Prater\nWheel\n### Day 1\n#### Hofburg\nPalace';
+  const flatRoute = '## Route\n### Prater\nWheel';
+  const separateDay = '## Day 2\n### Hofburg\nPalace\nAnchor: Courtyard';
+  const viennaB = '# ViennaWeekend, day two\n' +
+    (dayFirst ? [separateDay, flatRoute] : [flatRoute, separateDay]).join('\n');
   const { trip, legs } = await page.evaluate(async (planText) => {
     const load = (p: string) => import(/* @vite-ignore */ p);
     const { db } = await load('/src/lib/db.ts');
@@ -1431,7 +1435,7 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page) {
   expect(await prompt()).toContain('### Prater');
   await page.getByRole('button', { name: 'Edit plan' }).click();
   const editor = page.getByLabel('Itinerary (Markdown)');
-  await editor.fill((await tripState(page, trip)).planText.replace('#### Hofburg', '#### Augarten'));
+  await editor.fill((await tripState(page, trip)).planText.replace('### Hofburg', '### Augarten'));
   await expect(page.getByRole('button', { name: 'Review Stops for whole trip' })).toBeVisible();
   await page.getByRole('button', { name: 'Review Stops for whole trip' }).click();
   await expect(sheet.getByRole('button', { name: /match an existing place for .*Augarten/i })).toBeVisible();
@@ -1460,7 +1464,8 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page) {
   expect(route).toEqual([
     ['Belvedere', legs[0], 'Vienna'], ['Naschmarkt', legs[0], 'Vienna'],
     ['Fortress', legs[1], 'Salzburg'], ['Mirabell', legs[1], 'Salzburg'],
-    ['Prater', legs[2], 'Vienna'], ['Hofburg', legs[2], 'Vienna'], ['Cathedral', legs[3], 'Tours'],
+    ...(dayFirst ? ['Hofburg', 'Prater'] : ['Prater', 'Hofburg']).map((name) => [name, legs[2], 'Vienna']),
+    ['Cathedral', legs[3], 'Tours'],
   ]);
   const written = await page.evaluate(async (trip) => {
     const { db } = await import('/src/lib/db.ts');

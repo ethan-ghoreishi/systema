@@ -347,6 +347,17 @@ test('a Finder preview preserves literal quotes and refuses an unmarked clipboar
   });
   await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
   await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  const embedded = `${header}\n${row}"Outer note\n${header.replaceAll(',', '\t')}\n` +
+    row.replaceAll(',', '\t').replace('Testhaven', 'Wronghaven') + 'Inner note"';
+  await table.fill(embedded);
+  await read.click();
+  await expect(sheet.getByRole('alert')).toContainText(/tab inside a cell/);
+  await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  await sheet.locator('input[type=file]').setInputFiles({
+    name: 'finder-results.csv', mimeType: 'text/csv', buffer: Buffer.from(embedded),
+  });
+  await expect(sheet.getByRole('alert')).toContainText(/tab inside a cell/);
+  await expect(sheet.locator('.finder-row')).toHaveCount(0);
   await table.fill(`${copy}\nTruncated city`);
   await read.click();
   await expect(sheet.getByRole('alert')).toContainText(/Line 3.*no row number/);

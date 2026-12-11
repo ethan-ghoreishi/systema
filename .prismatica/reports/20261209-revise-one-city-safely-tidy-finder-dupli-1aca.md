@@ -1,6 +1,6 @@
 ---
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-at: 2026-12-11T20:00:19.867Z
+at: 2026-12-11T20:34:19.773Z
 by: agent
 none: false
 entries:
@@ -88,19 +88,19 @@ entries:
     truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
   - flowId: follow-stops-and-record-visits
     status: truth-proposed
-    reason: Extraction reads flat places alongside places under their own day
-      headings, including return visits. Direct Extract checks the saved plan in
-      its write transaction before adding places or filling guides. The proposal
-      retains travel folding for timely booked rides.
+    reason: Extraction, saved-plan Review Stops, new-place detection and guide
+      backfill share the ordered Stop candidates. An independent Day section
+      contributes places before or after Route; a day under an unrelated section
+      does not.
     steps: []
     reverify: []
     truthHash: 514fa6d9edd3601e194d740a43d0a3d5ea0db7074158fa907b1ff5aa9b9ff9a5
   - flowId: consider-destinations-and-choose-trip
     status: truth-proposed
-    reason: Paste and file preview classify the decoded header. Quoted column names
-      still identify the unsupported TAB-led copy, and quoted multiline notes
-      remain data. Earlier imports, destination identity and visit recognition
-      remain described in the proposal.
+    reason: Paste and file selection use the opening header to select one format.
+      Notes cannot start a second table. A truncated numbered header reports its
+      physical line with the saved CSV fallback. Destination and option
+      identities stay as stored.
     steps:
       - 1
     reverify: []
@@ -151,11 +151,11 @@ Steps: 2, 3
 
 ## follow-stops-and-record-visits — truth-proposed
 
-Extraction reads flat places alongside places under their own day headings, including return visits. Direct Extract checks the saved plan in its write transaction before adding places or filling guides. The proposal retains travel folding for timely booked rides.
+Extraction, saved-plan Review Stops, new-place detection and guide backfill share the ordered Stop candidates. An independent Day section contributes places before or after Route; a day under an unrelated section does not.
 
 ## consider-destinations-and-choose-trip — truth-proposed
 
-Paste and file preview classify the decoded header. Quoted column names still identify the unsupported TAB-led copy, and quoted multiline notes remain data. Earlier imports, destination identity and visit recognition remain described in the proposal.
+Paste and file selection use the opening header to select one format. Notes cannot start a second table. A truncated numbered header reports its physical line with the saved CSV fallback. Destination and option identities stay as stored.
 
 Steps: 1
 

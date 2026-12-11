@@ -442,9 +442,9 @@ function resolveCity(headingText: string, knownCities: string[]): string | undef
   return cityOfHeading(headingText, knownCities) ?? (headingText.trim() || undefined);
 }
 
-function dayPlaces(sections: Section[]): Set<Section> {
+function dayPlaceRoots(sections: Section[]): Map<Section, Section> {
   const parents: Section[] = [];
-  const places = new Set<Section>();
+  const places = new Map<Section, Section>();
   for (const section of sections) {
     while (parents.length && parents.at(-1)!.depth >= section.depth) parents.pop();
     const parent = parents.at(-1);
@@ -452,7 +452,7 @@ function dayPlaces(sections: Section[]): Set<Section> {
       parent && DAY_HEAD.test(parent.text) && section.depth === parent.depth + 1 &&
       !DAY_HEAD.test(section.text)
     )
-      places.add(section);
+      places.set(section, parents[0]);
     parents.push(section);
   }
   return places;
@@ -464,7 +464,8 @@ function dayPlaces(sections: Section[]): Set<Section> {
  * to deeper non-section headings. Each candidate is tagged with `city`.
  */
 function extractFromBlock(sections: Section[], city: string | undefined): StopCandidate[] {
-  const out: StopCandidate[] = [];
+  const routePlaces = new Map<Section, string>();
+  const grouped = dayPlaceRoots(sections);
 
   const routeIdxs: number[] = [];
   sections.forEach((s, i) => {
@@ -479,7 +480,6 @@ function extractFromBlock(sections: Section[], city: string | undefined): StopCa
       if (sections[i].depth <= routeDepth) break;
       inner.push(sections[i]);
     }
-    const grouped = dayPlaces(inner);
     for (let index = 0; index < inner.length; index += 1) {
       const s = inner[index];
       if (DAY_HEAD.test(s.text) || (s.depth !== routeDepth + 1 && !grouped.has(s))) continue;
@@ -488,21 +488,24 @@ function extractFromBlock(sections: Section[], city: string | undefined): StopCa
         const nested = inner[++index];
         body += `\n\n${'#'.repeat(nested.depth)} ${nested.text}\n${nested.body}`;
       }
-      out.push({ ...toCandidate(s.text, body), city });
+      routePlaces.set(s, body);
     }
   }
 
-  // Keep the legacy flat-level preference alongside each day's own places.
-  if (out.length === 0) {
-    const grouped = dayPlaces(sections);
-    const places = sections.filter((s) => !NON_STOP.test(s.text) && !DAY_HEAD.test(s.text));
-    const depth = places.some((s) => s.depth === 3 && !grouped.has(s)) ? 3 : 2;
-    return places
-      .filter((s) => s.depth === depth || grouped.has(s))
-      .map((s) => ({ ...toCandidate(s.text, s.body), city }));
+  let places: Section[];
+  if (routePlaces.size) {
+    // A standalone day can sit beside a Route. Days inside other sections stay there.
+    places = sections.filter((s) => {
+      if (routePlaces.has(s)) return true;
+      const root = grouped.get(s);
+      return root?.depth === 2 && DAY_HEAD.test(root.text) && !NON_STOP.test(s.text);
+    });
+  } else {
+    const flat = sections.filter((s) => !NON_STOP.test(s.text) && !DAY_HEAD.test(s.text));
+    const depth = flat.some((s) => s.depth === 3 && !grouped.has(s)) ? 3 : 2;
+    places = flat.filter((s) => s.depth === depth || grouped.has(s));
   }
-
-  return out;
+  return places.map((s) => ({ ...toCandidate(s.text, routePlaces.get(s) ?? s.body), city }));
 }
 
 /**

@@ -213,9 +213,7 @@ const CAPTION = /^\d+ rows? [×x] \d+ columns?$/;
  * read as the file is. null when the text is not that shape. A line that has
  * lost its number, or any other TAB, is refused: never guessed at, never stored.
  */
-function fromTabView(src: string): string | null {
-  const lines = src.split('\n');
-  const at = lines.findIndex((l) => l.trim());
+function fromTabView(lines: string[], at: number): string | null {
   if (at < 0 || !/^\t[^\t]+$/.test(lines[at])) return null;
   const file = lines.slice(at, lines.findLastIndex((line) => line !== '') + 1).map((line, i) => {
     if (i === 0) return line.slice(1);
@@ -350,6 +348,12 @@ const isHeader = (r: string[]) => {
   return names.includes('City') && names.includes('Out date');
 };
 
+const isFinderPriceMap = (head: string[]) =>
+  !head.includes('Out') && head.some((c) => c === 'Fits' || c === 'Price' || c === 'Calendar £pp');
+
+const isOlderFinder = (head: string[]) =>
+  head.includes('Out') && !head.includes('Back') && head.includes('In');
+
 /** Every column a search writes into its results, in the order it writes them. */
 const RESULT_COLUMNS = COLUMNS.slice(0, COLUMNS.indexOf('Notes') + 1);
 
@@ -376,52 +380,47 @@ const COMMA_VIEW =
  */
 function finderTable(text: string): { head: string[]; body: string[][] } {
   const pasted = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
-  const file = fromTabView(pasted);
-  let head: string[] | undefined;
-  let body: string[][] = [];
-  for (const delimiter of file == null ? ['\t', ','] : [',']) {
-    if (head) break;
-    const { rows, tabs } = tableRows(file ?? pasted, delimiter, file != null);
-    const at = rows.findIndex(isHeader);
-    if (at < 0) continue;
-    // Read with commas, a TAB is never the file's: refused, never stored.
-    if (tabs) throw new OptionParseError(TAB_IN_CELL);
-    head = rows[at];
-    if (delimiter === '\t' && head[0] === '') throw new OptionParseError(COMMA_VIEW);
-    body = rows.slice(at + 1);
-    break;
-  }
-  if (!head)
+  const lines = pasted.split('\n');
+  const headerLine = lines.findIndex((line) => line.trim());
+  const file = fromTabView(lines, headerLine);
+  // The header chooses the format once. Quoted notes can contain a whole table.
+  const delimiter = file == null && lines[headerLine]?.includes('\t') ? '\t' : ',';
+  const { rows, tabs } = tableRows(file ?? pasted, delimiter, file != null);
+  if (tabs) throw new OptionParseError(TAB_IN_CELL);
+  const [written, ...records] = rows;
+  const line = file == null ? '' : `Line ${headerLine + 1}: `;
+  if (!written || !isHeader(written))
     throw new OptionParseError(
-      'That does not look like a Cheap-Trip Finder table. Paste the table including its header row (City, Country, Out date…), or pick the .csv file the search saved.',
+      `${line}That does not look like a Cheap-Trip Finder table. Start the copy with its header row (City, Country, Out date…), or pick the .csv file the search saved.`,
     );
-  const written = head;
-  head = head.map(column);
+  if (delimiter === '\t' && written[0] === '') throw new OptionParseError(COMMA_VIEW);
+  const head = written.map(column);
   if (head.some((c) => /^(?:\.{3}|…)$/.test(c)))
     throw new OptionParseError(
-      'That copy left columns out: the notebook hides some of a wide table behind “…”. Pick the .csv file the search saved, which has them all.',
+      `${line}That copy left columns out: the notebook hides some of a wide table behind “…”. Pick the .csv file the search saved, which has them all.`,
     );
   const named = head.filter(Boolean);
   const twice = named.find((c, i) => named.indexOf(c) !== i);
   if (twice) {
-    const as = [...new Set(written.filter((c, i) => head![i] === twice))];
+    const as = [...new Set(written.filter((c, i) => head[i] === twice))];
     throw new OptionParseError(
-      `That table has two columns called “${twice}”${as.length > 1 ? ` (written ${as.map((c) => `“${c}”`).join(' and ')})` : ''}, so it cannot be told which is meant. Pick the .csv file the search saved.`,
+      `${line}That table has two columns called “${twice}”${as.length > 1 ? ` (written ${as.map((c) => `“${c}”`).join(' and ')})` : ''}, so it cannot be told which is meant. Pick the .csv file the search saved.`,
     );
   }
   // The Tab view shows a header and rows cut to the same width as a whole
   // table, so one is read only with every column a search writes.
-  if (file != null && head.includes('Out') && head.includes('Back')) {
-    const missing = RESULT_COLUMNS.filter((c) => !head!.includes(c));
+  if (file != null && !isFinderPriceMap(head) && !isOlderFinder(head)) {
+    const missing = RESULT_COLUMNS.filter((c) => !head.includes(c));
     if (missing.length)
       throw new OptionParseError(
-        `That copy has no ${missing.map((c) => `“${c}”`).join(', ')} column${missing.length > 1 ? 's' : ''}, so its rows may be cut short. Pick the .csv file the search saved, or copy the whole table.`,
+        `${line}That copy has no ${missing.map((c) => `“${c}”`).join(', ')} column${missing.length > 1 ? 's' : ''}, so its rows may be cut short. Pick the .csv file the search saved, or copy the whole table.`,
       );
   }
   // A notebook's caption under the table ("3 rows × 24 columns") is not a
   // row of it. Anything else is, and has to line up (see parseFinderCsv).
-  if (file == null)
-    body = body.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)));
+  let body = file == null
+    ? records.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)))
+    : records;
   const width = head.length;
   const startsWithNumber = (r: string[]) => /^\d+$/.test(r[0]);
   if (body.some((r) => r.length === width + 1)) {
@@ -516,13 +515,13 @@ export function parseFinderCsv(text: string): ParsedSearch {
   const { head, body } = finderTable(text);
   if (!head.includes('Out'))
     throw new OptionParseError(
-      head.some((c) => c === 'Fits' || c === 'Price' || c === 'Calendar £pp')
+      isFinderPriceMap(head)
         ? 'That is the search’s price map — the fares it found while looking, not the trips it worked out. Pick the file of the same name without "_price_map", which has the flights and times in it.'
         : 'That table has no flights in it, so there is nothing to compare. Pick the search’s own results .csv (its header runs "…Out,Out flights,Out £pp,Back…").',
     );
   if (!head.includes('Back'))
     throw new OptionParseError(
-      head.includes('In')
+      isOlderFinder(head)
         ? 'That is an older search format, from before the results table settled. Run the search again to get a table this can read.'
         : 'That table has no “Back” column, so there is no way home in it. Pick the search’s own results .csv.',
     );

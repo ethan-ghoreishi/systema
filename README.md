@@ -82,7 +82,10 @@ subscription.**
   so it keeps the file's fields, literal quotes and notes with a line break. A
   stray tab or malformed quoting in a Tab-view row is refused before import,
   and the copy needs the complete results header (City through Notes), so a
-  header and rows clipped to the same width are refused. The **Comma** view
+  header and rows clipped to the same width are refused with the header's line
+  number. Start a paste with the table header. The preview uses that header
+  to choose the format. A copied table inside a note never becomes a new
+  import, and a stray tab in CSV fails before preview. The **Comma** view
   is refused whole, including when its column names are quoted. Its cells
   cannot show whether a TAB belongs to a cell. A pandas `to_clipboard` copy has
   the same shape. Plain TAB copies without the extra blank header cell can
@@ -337,9 +340,11 @@ subscription.**
      **Verona2027** or **VERONAWEEKEND** stay in the Plan filter, city prompt,
      plan check and Stop extraction, and a returning city's blocks are read
      together. A lower heading that names a city stays part of its `#` block.
-     Stop extraction reads flat places alongside places one level under their
-     own day headings (`### Day 1`, then `#### Prater`). When a block has no
-     Route places, the flat fallback prefers `###` over `##`.
+     Stop extraction reads places one level under their day headings, inside
+     **Route** or in a day section alongside it. It keeps their written order
+     and leaves headings in sections such as **Cultural insight moments**
+     out of the route. When a block has no Route places, the flat fallback
+     prefers `###` over `##`.
      A recovered Stop can keep its visit and Moment link even when its
      original city heading was recorded before the trip had legs.
      **Edit plan** saves formatting verbatim when the extracted places are

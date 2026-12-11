@@ -1,10 +1,10 @@
 ---
 id: follow-stops-and-record-visits
 proposalType: update
-reason: Extract mixed flat and day-grouped places and refuse a stale plan before
-  writing Stops.
+reason: Keep day sections alongside a Route in the extracted itinerary and all
+  saved-plan review paths.
 proposedBy: agent
-createdAt: 2026-12-11T20:00:07.926Z
+createdAt: 2026-12-11T20:34:08.275Z
 status: works
 presentation:
   title: Follow Stops and record visits
@@ -29,7 +29,7 @@ truth:
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T19:59:30.740Z
+        at: 2026-12-11T20:29:55.890Z
     - actor: Traveller
       action: Open directions for a Stop with a pin.
       shows: Google Maps opens for the destination.
@@ -62,11 +62,12 @@ truth:
     - name: Extract or review Stops from the saved plan
       differs: Stop extraction reads qualified city headings and both visits to a
         returning city. It reads flat places alongside places one level below
-        their own day headings. Extract checks the current saved plan before
-        adding places or filling guides, and asks the traveller to try again
-        after a change. Re-pasting a missing city can restore an unassigned Stop
-        with its original visit and Moment link when the saved heading
-        identifies its city.
+        their own day headings, including a standalone day before or after
+        Route. Days nested in unrelated sections stay outside the route. Extract
+        checks the current saved plan before adding places or filling guides,
+        and asks the traveller to try again after a change. Re-pasting a missing
+        city can restore an unassigned Stop with its original visit and Moment
+        link when the saved heading identifies its city.
       status: works
   rules: []
   involves: []
@@ -116,7 +117,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Extract mixed flat and day-grouped places and refuse a stale plan before writing Stops.
+**Reason:** Keep day sections alongside a Route in the extracted itinerary and all saved-plan review paths.
 
 ## Goal
 
@@ -151,7 +152,7 @@ Actual visits are recorded while the planned order remains distinct.
 ## Variations
 
 - **Add a place by hand** — The new place joins the leg the planned route ends in (places kept off the route don't count), the only leg, or a leg chosen beside the box — repeated cities are labelled by leg — and sits with that leg's places. With several legs and no route it stays unassigned until chosen. _(Works now)_
-- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city. It reads flat places alongside places one level below their own day headings. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
+- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city. It reads flat places alongside places one level below their own day headings, including a standalone day before or after Route. Days nested in unrelated sections stay outside the route. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
 
 ## Rules
 

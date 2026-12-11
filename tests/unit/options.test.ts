@@ -1010,6 +1010,14 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   // cut short are refused, never stored or dropped unseen.
   const refuse = (text: string, why = /Pick the \.csv file the search saved/) =>
     expect(() => parseFinderCsv(text)).toThrow(why);
+  const innerHeader = cells(header).join('\t');
+  const innerRow = [...cells(first).slice(0, -1), 'Inner note'].join('\t').replace('Testhaven', 'Wronghaven');
+  for (const outerHeader of [header, header.replace(/^City,Country/, '"City","Country"')]) {
+    const embedded = [outerHeader, `${first}"Outer note`, innerHeader, `${innerRow}"`];
+    refuse(embedded.join('\n'), /tab inside a cell/);
+    const [head, ...body] = embedded;
+    refuse([`\t${head}`, ...body.map((row, i) => `${i + 1}\t${row}`)].join('\n'), /tab inside a cell/);
+  }
   refuse(copy.replace('Testhaven,Portugal', 'Testhaven\tTown,Portugal'), /tab inside a cell/);
   refuse(copy.replace(',OK,', ',O\tK,'), /tab inside a cell/);
   refuse(`${copy}5\tTruncated city\n`, /Line 6.*cells/);
@@ -1019,8 +1027,13 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   const clipCsv = (line: string) => cells(line).slice(0, throughBack).join(',');
   refuse(
     `\t${clipCsv(header)}\n1\t${clipCsv(first)}\n`,
-    /no “Back flights”, “Back £pp”, “Out link”, “Back link”, “Checked”, “Notes” columns/,
+    /Line 1.*no “Back flights”, “Back £pp”, “Out link”, “Back link”, “Checked”, “Notes” columns.*\.csv/,
   );
+  for (const column of ['Out flights', 'Out date']) {
+    const width = cells(header).indexOf(column) + 1;
+    const clipped = (row: string) => cells(row).slice(0, width).join(',');
+    refuse(`\n\t${clipped(header)}\n1\t${clipped(first)}`, /Line 2.*\.csv/);
+  }
   const outbound = cells(header).findIndex((c) => c === 'Out');
   for (const width of [3, outbound + 1, cells(header).indexOf('Back') + 1])
     refuse(`${copy}5\t${first.split(',').slice(0, width).join(',')}\n`, /Line 6.*cells/);
