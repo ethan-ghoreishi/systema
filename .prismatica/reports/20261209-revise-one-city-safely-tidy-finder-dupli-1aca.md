@@ -1,6 +1,6 @@
 ---
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-at: 2026-12-11T11:13:28.070Z
+at: 2026-12-11T12:03:27.971Z
 by: agent
 none: false
 entries:
@@ -67,24 +67,6 @@ entries:
     steps: []
     reverify: []
     truthHash: 56c8300bc4416a03a39484d47520b86922cb968487048f5b466e3294ae751587
-  - flowId: consider-destinations-and-choose-trip
-    status: truth-proposed
-    reason: Both numbered clipboard views validate complete records. Earlier entries
-      have distinct links. Completed linked city and country evidence informs
-      the research prompt across imports, while choosing an option retains its
-      original pair of IDs.
-    steps: []
-    reverify: []
-    truthHash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
-  - flowId: research-and-revise-trip-plan
-    status: truth-proposed
-    reason: City review and Apply use Markdown block boundaries and verify the
-      assembled plan. The Plan filter, prompts, Stop extraction, plan needs and
-      recovery recognise qualified city headings. Whole-trip review keeps
-      ambiguous drafts available.
-    steps: []
-    reverify: []
-    truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
   - flowId: prepare-bookings-and-departures
     status: truth-proposed
     reason: Rule actions read the stored legs. Reword and recovery editors retain
@@ -93,11 +75,33 @@ entries:
     steps: []
     reverify: []
     truthHash: 6862cdcff09765437a2b35e37a71e279df6402039540e92b15bc62ba37c46f6b
+  - flowId: research-and-revise-trip-plan
+    status: truth-proposed
+    reason: Plan review uses the rendered headings and checks the reassembled
+      document. The Plan filter, city prompts, derived plan needs and Stop
+      extraction share city ownership for lower-level and qualified headings.
+      Reopening Edit plan after sync restores the draft and original base. The
+      pending proposal covers the explicit review journey. Its refresh describes
+      these additional checks.
+    steps: []
+    reverify: []
+    truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
+  - flowId: consider-destinations-and-choose-trip
+    status: truth-proposed
+    reason: Numbered Tab view validates quote boundaries as well as record width
+      before preview. A known-country search files separately from a countryless
+      destination so its linked visits keep their original evidence. The pending
+      earlier-import proposal covers access and option identity. Its refresh
+      describes the country and quote safeguards.
+    steps: []
+    reverify: []
+    truthHash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
   - flowId: follow-stops-and-record-visits
     status: truth-proposed
-    reason: A planned transfer leaves its leg open until departure. A booked or paid
-      ride can advance the fold if it meets the buffer. Session choices and
-      reordering still take precedence.
+    reason: Stop extraction and recovery recognise the same city blocks as the Plan
+      filter, including return visits with older headings. The pending proposal
+      covers the travel folding behaviour. Its refresh includes the extraction
+      and recovery path.
     steps: []
     reverify: []
     truthHash: 514fa6d9edd3601e194d740a43d0a3d5ea0db7074158fa907b1ff5aa9b9ff9a5
@@ -135,19 +139,19 @@ Once the configured interval has passed, foreground return invokes the existing 
 
 Opening an earlier Finder entry reads the original destination. Backup and restore keep their existing formats and write rules.
 
-## consider-destinations-and-choose-trip — truth-proposed
-
-Both numbered clipboard views validate complete records. Earlier entries have distinct links. Completed linked city and country evidence informs the research prompt across imports, while choosing an option retains its original pair of IDs.
-
-## research-and-revise-trip-plan — truth-proposed
-
-City review and Apply use Markdown block boundaries and verify the assembled plan. The Plan filter, prompts, Stop extraction, plan needs and recovery recognise qualified city headings. Whole-trip review keeps ambiguous drafts available.
-
 ## prepare-bookings-and-departures — truth-proposed
 
 Rule actions read the stored legs. Reword and recovery editors retain their draft until saved or cancelled. Preparation and documents use a recorded start or a timely, confirmed ride.
 
+## research-and-revise-trip-plan — truth-proposed
+
+Plan review uses the rendered headings and checks the reassembled document. The Plan filter, city prompts, derived plan needs and Stop extraction share city ownership for lower-level and qualified headings. Reopening Edit plan after sync restores the draft and original base. The pending proposal covers the explicit review journey. Its refresh describes these additional checks.
+
+## consider-destinations-and-choose-trip — truth-proposed
+
+Numbered Tab view validates quote boundaries as well as record width before preview. A known-country search files separately from a countryless destination so its linked visits keep their original evidence. The pending earlier-import proposal covers access and option identity. Its refresh describes the country and quote safeguards.
+
 ## follow-stops-and-record-visits — truth-proposed
 
-A planned transfer leaves its leg open until departure. A booked or paid ride can advance the fold if it meets the buffer. Session choices and reordering still take precedence.
+Stop extraction and recovery recognise the same city blocks as the Plan filter, including return visits with older headings. The pending proposal covers the travel folding behaviour. Its refresh includes the extraction and recovery path.
 
