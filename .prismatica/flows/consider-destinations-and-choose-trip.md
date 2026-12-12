@@ -15,16 +15,24 @@ truth:
     - actor: Traveller
       action: Add a destination manually, or pick or paste Finder results with
         optional search settings, and select rows.
-      shows: Destinations and selected options appear under Considering; a table that
-        cannot be lined up, or settings that cannot be read, is refused and
-        named; rows already listed are marked.
-      changes: Local opportunities and options are created or refreshed without
-        duplicates.
+      shows: The opening header determines the table format for both file selection
+        and paste, and every refusal it decides (Comma view, price map, older
+        format, missing or repeated columns) comes before any row is read. The
+        saved CSV keeps quoted multiline notes and refuses stray tabs, even when
+        a note contains a whole tab-separated table. A numbered JupyterLab Tab
+        copy preserves the same fields, needs the complete results header, and
+        reports the physical line of a truncated header or row. JupyterLab
+        Comma-view and pandas copies with a leading blank index heading are
+        refused, even with quoted column names. A plain tab-separated table
+        keeps quoted multiline notes. Existing clean options are marked.
+      changes: Import files selected rows under the clean destination with the same
+        city and country, a blank country being its own. Row order never changes
+        where rows go, and no destination gains or lends a country. Repeating a
+        search refreshes matching options and keeps their IDs and notes.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-28T02:03:03.986Z
-        commit: a85f557a5cb5dca5173e640b577515611d468d6b
+        method: inferred
+        at: 2026-12-11T21:25:21.550Z
     - actor: Traveller
       action: Open a destination, edit research or options (a link alone is enough to
         start one) and compare by fare or by estimate.
@@ -32,28 +40,38 @@ truth:
         labelled estimate built from recorded history and allowances;
         incomplete, stale, tied and blocked options and changed assumptions are
         said plainly, and the figures behind a fare/estimate reversal are
-        available.
+        available. Chosen badges and removal warnings apply to the exact
+        destination and option pair.
       changes: Research and option edits persist locally; an edit drops the search
         figures its inputs no longer match.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-28T02:03:03.986Z
-        commit: a85f557a5cb5dca5173e640b577515611d468d6b
+        method: inferred
+        at: 2026-12-11T21:25:21.550Z
     - actor: Traveller
       action: Choose an option.
       shows: A linked trip appears with known facts and a list of details still to
         add.
       changes: Trip and cities are created; quotes remain separate from payments, and
-        research and alternatives remain.
+        research and alternatives remain. A new trip uses the clean city name
+        and links to the original destination and option.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-28T02:03:03.986Z
-        commit: a85f557a5cb5dca5173e640b577515611d468d6b
+        method: inferred
+        at: 2026-12-11T21:25:21.550Z
   endsWith: A linked trip is available for planning without losing the research
     behind the choice.
-  variations: []
+  variations:
+    - name: Open earlier Finder imports
+      differs: Home shows clean labels and recorded countries. Each link opens the
+        original destination for research, comparison and choosing. Opening the
+        list keeps destinations and trips as saved. Import numbers distinguish
+        identical source rows. The research prompt claims a previous visit only
+        for a destination with no country, from a completed trip with a matching
+        city leg chosen from it or from no destination. A destination with a
+        country claims none, since no trip records a country and an older device
+        can add one later.
+      status: works
   rules: []
   involves: []
 mechanics:
@@ -83,11 +101,14 @@ mechanics:
   tests:
     - file: tests/e2e/opportunities.spec.ts
       steps: []
+    - file: tests/unit/options.test.ts
+      steps:
+        - 1
 approval:
-  hash: 1ee57b7a01cf68ae412fb500704df691edeb5741c7287cfcaecc5cd87e17ced9
-  at: 2026-11-28T02:01:22.646Z
+  hash: 98fce94ff24b5f3f7444c04e11b36584a85b92aae9a4bd90eaf8be37e02315f8
+  at: 2026-12-12T16:46:36.056Z
   by: owner
-  signature: T5Kgsg+sAcZrC9X7Ocpz5T1lrLVtjdW6ZL3/eT+VxWxyA7QVTHraLTSsni7ZOA7CKD8vpLJ3bS7cwqgnklPODQ==
+  signature: 5VnYMjgSFPnFN0RfSJCoQ5fDZVbh4yM4Oq77TIuKjzi/ZMCH/qeimeZylGN+hdYSf0JQW36VhUoXizrYXSVXBQ==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -96,7 +117,7 @@ approval:
 
 # Compare options and choose a trip
 
-_Works now · approved 2026-11-28T02:01:22.646Z by owner (signed)_
+_Works now · approved 2026-12-12T16:46:36.056Z by owner (signed)_
 
 ## Goal
 
@@ -113,16 +134,16 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Add a destination manually, or pick or paste Finder results with optional search settings, and select rows.
-   - Shows: Destinations and selected options appear under Considering; a table that cannot be lined up, or settings that cannot be read, is refused and named; rows already listed are marked.
-   - Changes: Local opportunities and options are created or refreshed without duplicates.
+   - Shows: The opening header determines the table format for both file selection and paste, and every refusal it decides (Comma view, price map, older format, missing or repeated columns) comes before any row is read. The saved CSV keeps quoted multiline notes and refuses stray tabs, even when a note contains a whole tab-separated table. A numbered JupyterLab Tab copy preserves the same fields, needs the complete results header, and reports the physical line of a truncated header or row. JupyterLab Comma-view and pandas copies with a leading blank index heading are refused, even with quoted column names. A plain tab-separated table keeps quoted multiline notes. Existing clean options are marked.
+   - Changes: Import files selected rows under the clean destination with the same city and country, a blank country being its own. Row order never changes where rows go, and no destination gains or lends a country. Repeating a search refreshes matching options and keeps their IDs and notes.
 
 2. **Traveller** Open a destination, edit research or options (a link alone is enough to start one) and compare by fare or by estimate.
-   - Shows: Each option shows its fare per person as quoted, then a separately labelled estimate built from recorded history and allowances; incomplete, stale, tied and blocked options and changed assumptions are said plainly, and the figures behind a fare/estimate reversal are available.
+   - Shows: Each option shows its fare per person as quoted, then a separately labelled estimate built from recorded history and allowances; incomplete, stale, tied and blocked options and changed assumptions are said plainly, and the figures behind a fare/estimate reversal are available. Chosen badges and removal warnings apply to the exact destination and option pair.
    - Changes: Research and option edits persist locally; an edit drops the search figures its inputs no longer match.
 
 3. **Traveller** Choose an option.
    - Shows: A linked trip appears with known facts and a list of details still to add.
-   - Changes: Trip and cities are created; quotes remain separate from payments, and research and alternatives remain.
+   - Changes: Trip and cities are created; quotes remain separate from payments, and research and alternatives remain. A new trip uses the clean city name and links to the original destination and option.
 
 ## Ends with
 
@@ -130,7 +151,7 @@ A linked trip is available for planning without losing the research behind the c
 
 ## Variations
 
-_none_
+- **Open earlier Finder imports** — Home shows clean labels and recorded countries. Each link opens the original destination for research, comparison and choosing. Opening the list keeps destinations and trips as saved. Import numbers distinguish identical source rows. The research prompt claims a previous visit only for a destination with no country, from a completed trip with a matching city leg chosen from it or from no destination. A destination with a country claims none, since no trip records a country and an older device can add one later. _(Works now)_
 
 ## Rules
 
@@ -139,3 +160,4 @@ _none stated_
 ## Involves
 
 _not specified_
+

@@ -20,8 +20,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:02:53.681Z
-        commit: 77aa8ec6ad32251461323183995864841867d8ce
+        at: 2026-12-12T16:47:22.934Z
+        commit: aff2c91d019ea3138922f79c4abf10fdc70db5f1
     - actor: Traveller
       action: Choose a comparison question and inspect city, transfer and trip-pattern
         rows.
@@ -30,8 +30,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:02:53.681Z
-        commit: 77aa8ec6ad32251461323183995864841867d8ce
+        at: 2026-12-12T16:47:22.934Z
+        commit: aff2c91d019ea3138922f79c4abf10fdc70db5f1
     - actor: Traveller
       action: Export all expenses as CSV for reconciliation.
       shows: The master-sheet-compatible CSV is downloaded with any unpriced-entry
@@ -40,8 +40,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:02:53.681Z
-        commit: 77aa8ec6ad32251461323183995864841867d8ce
+        at: 2026-12-12T16:47:22.934Z
+        commit: aff2c91d019ea3138922f79c4abf10fdc70db5f1
   endsWith: An evidence-qualified comparison or portable ledger export is available.
   variations: []
   rules: []

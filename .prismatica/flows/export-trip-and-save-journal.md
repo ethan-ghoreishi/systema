@@ -21,8 +21,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:03:23.809Z
-        commit: 6a6eb083886cece4ab22fec4791645e29288bb23
+        at: 2026-12-12T16:48:09.190Z
+        commit: 473572bb9f0d1c978682fc101aef05ee85de0b64
     - actor: Traveller
       action: Write a journal externally, paste it and save.
       shows: Success or failure is reported; clearing a saved journal asks for
@@ -31,8 +31,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:03:23.809Z
-        commit: 6a6eb083886cece4ab22fec4791645e29288bb23
+        at: 2026-12-12T16:48:09.190Z
+        commit: 473572bb9f0d1c978682fc101aef05ee85de0b64
     - actor: Traveller
       action: Open Journal on the Plan tab and tap a photograph.
       shows: Rendered journal, matched photographs, remaining gallery and available
@@ -43,8 +43,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:03:23.809Z
-        commit: 6a6eb083886cece4ab22fec4791645e29288bb23
+        at: 2026-12-12T16:48:09.190Z
+        commit: 473572bb9f0d1c978682fc101aef05ee85de0b64
   endsWith: Portable records are available and the saved journal can be read with
     the photographs.
   variations: []

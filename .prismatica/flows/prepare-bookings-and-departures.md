@@ -17,18 +17,29 @@ truth:
       action: Derive needs, personal preparation and the next departure from the saved
         trip, with a ticket for every journey between places (out, each hop,
         home) and the journey another ticket covers marked as riding on it.
-      shows: Before you go lists each ticket and ride as planned, booked or paid, says
-        which ticket a covered journey is on, and opens its saved originals; the
-        departure card gives leave-by from the ride’s own time less the time to
-        reach it and the cushion, when it lands and, where the ride home is
-        known, when you are home.
+      shows: "Before you go lists each ticket and ride as planned, booked or paid,
+        says which ticket a covered journey is on, and opens its saved
+        originals, with the traveller's own list (Getting ready) under the
+        derived lines in the same card: Add is always offered, the list opens a
+        week before the recorded start, including a date-only trip and folds
+        from the trip's start — setting off for a booked ride to the airport or
+        station that meets the departure buffer, or leaving home, or the first
+        day in the zone that supplied it — also while the page stays open; a
+        line just added shows the list until the next return to the app or that
+        start, and a reword under way keeps it in view. Tickets and documents is
+        open before the trip and folded from the same start. The departure card
+        gives leave-by from the ride’s own time less the time to reach it and
+        the cushion, when it lands and, where the ride home is known, when you
+        are home. A timed return alone supplies no start. A timed ride advances
+        the fold only when the corresponding transfer is booked or paid."
       changes: Booking needs are derived rather than stored; a payment or document
-        stays with the departure it was for when legs are added or moved.
+        stays with the departure it was for when legs are added or moved; a fold
+        or unfold of the traveller's own is kept for the session.
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:03:55.733Z
-        commit: 0c678afa4a1c9d16acd813759a434ae0504a1ae7
+        at: 2026-12-12T16:48:37.497Z
+        commit: ba53d2f38852009b96cd6b3cd6448c07e3b1d4c6
     - actor: Traveller
       action: Open a need and enter the known reservation or actual payment, say which
         other ticket it is on, or attach a saved ticket or receipt.
@@ -40,18 +51,34 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:03:55.733Z
-        commit: 0c678afa4a1c9d16acd813759a434ae0504a1ae7
+        at: 2026-12-12T16:48:37.497Z
+        commit: ba53d2f38852009b96cd6b3cd6448c07e3b1d4c6
     - actor: Traveller
-      action: Mark check-in or preparation items, add personal items or put irrelevant
-        ones aside.
-      shows: The remaining preparation updates.
-      changes: Preparation and check-in choices persist on the trip or departure.
+      action: Mark check-in or preparation items, add, reword or delete personal
+        items, or put irrelevant ones aside.
+      shows: The remaining preparation updates; the derived lines' count and states
+        never change; adding or rewording onto a line already there is refused
+        by name, and a failed save (the trip deleted elsewhere) says so and
+        keeps the typed text. Unsaved Add and reword text is kept for the
+        session and is where it was on return; a reword whose line another
+        device changes keeps its words, to add as a line of their own; a trip a
+        sync deletes leaves them on the trip list to copy or dismiss. A tick,
+        skip, restore, delete or reword aimed at a removed line or its
+        replacement in another section is refused. A suggestion keeps other
+        typed words in place. A pending Add, reword or recovery save leaves
+        newer input available. Tick, skip and restore check that the rule still
+        applies to the stored legs. Finish or cancel an open reword before
+        starting another, including during recovery.
+      changes: Preparation choices are written to the trip as stored, so quick ticks
+        or an intervening sync never undo each other; Trip.prep keeps its shape;
+        a personal line never writes an expense, quote or booking reference;
+        check-in persists on the departure; unsaved words stay on this device
+        for the session, never synced or backed up.
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:03:55.733Z
-        commit: 0c678afa4a1c9d16acd813759a434ae0504a1ae7
+        at: 2026-12-12T16:48:37.497Z
+        commit: ba53d2f38852009b96cd6b3cd6448c07e3b1d4c6
   endsWith: Remaining arrangements, departure and landing times, and the saved
     originals reflect the saved evidence.
   variations: []
@@ -72,6 +99,8 @@ mechanics:
     - src/lib/quotes.ts
     - src/lib/attachments.ts
     - src/lib/db.ts
+    - src/routes/Home.svelte
+    - src/lib/trip-shape.ts
   routes:
     - "#/trip/:id/plan"
   components:
@@ -98,11 +127,20 @@ mechanics:
     - file: tests/unit/readiness.test.ts
       steps:
         - 1
+    - file: tests/e2e/opportunities.spec.ts
+      steps:
+        - 3
+    - file: tests/e2e/stops-travel.spec.ts
+      steps:
+        - 1
+    - file: tests/unit/prep.test.ts
+      steps:
+        - 1
 approval:
-  hash: 6862cdcff09765437a2b35e37a71e279df6402039540e92b15bc62ba37c46f6b
-  at: 2026-11-28T02:01:22.675Z
+  hash: 5ebefc9312b5aed921ea2f28925ea9257a19c8d3457d6bc0653d968f9ec2eaa8
+  at: 2026-12-12T16:46:36.084Z
   by: owner
-  signature: ERmnSOWwAWLhKO+JrXl4Kq9MAyuyWwF863xOkDlv1oFSbiE9Y6uMebTWtTNPevMuinLC+UQ0s9zWlrOOhjWOBw==
+  signature: dLeinjkZHnxXcY1LcEzIe6tH8613f7m74ZeVZzNqUSuDTb2FZCUaCgUc694ix8q3FuHrT5VWkvZkZz/k1eA9Bw==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -111,7 +149,7 @@ approval:
 
 # Prepare bookings and departures
 
-_Works now · approved 2026-11-28T02:01:22.675Z by owner (signed)_
+_Works now · approved 2026-12-12T16:46:36.084Z by owner (signed)_
 
 ## Goal
 
@@ -128,16 +166,16 @@ The traveller opens the Plan tab of an upcoming trip.
 ## Steps
 
 1. **Systema** Derive needs, personal preparation and the next departure from the saved trip, with a ticket for every journey between places (out, each hop, home) and the journey another ticket covers marked as riding on it.
-   - Shows: Before you go lists each ticket and ride as planned, booked or paid, says which ticket a covered journey is on, and opens its saved originals; the departure card gives leave-by from the ride’s own time less the time to reach it and the cushion, when it lands and, where the ride home is known, when you are home.
-   - Changes: Booking needs are derived rather than stored; a payment or document stays with the departure it was for when legs are added or moved.
+   - Shows: Before you go lists each ticket and ride as planned, booked or paid, says which ticket a covered journey is on, and opens its saved originals, with the traveller's own list (Getting ready) under the derived lines in the same card: Add is always offered, the list opens a week before the recorded start, including a date-only trip and folds from the trip's start — setting off for a booked ride to the airport or station that meets the departure buffer, or leaving home, or the first day in the zone that supplied it — also while the page stays open; a line just added shows the list until the next return to the app or that start, and a reword under way keeps it in view. Tickets and documents is open before the trip and folded from the same start. The departure card gives leave-by from the ride’s own time less the time to reach it and the cushion, when it lands and, where the ride home is known, when you are home. A timed return alone supplies no start. A timed ride advances the fold only when the corresponding transfer is booked or paid.
+   - Changes: Booking needs are derived rather than stored; a payment or document stays with the departure it was for when legs are added or moved; a fold or unfold of the traveller's own is kept for the session.
 
 2. **Traveller** Open a need and enter the known reservation or actual payment, say which other ticket it is on, or attach a saved ticket or receipt.
    - Shows: A reference-only save reads booked; payment appears in Expenses with any pending currency rate stated; a journey on another ticket reads booked once that ticket is.
    - Changes: Booking facts and linked payment changes save together; a reference alone creates no payment; a document is linked, not copied.
 
-3. **Traveller** Mark check-in or preparation items, add personal items or put irrelevant ones aside.
-   - Shows: The remaining preparation updates.
-   - Changes: Preparation and check-in choices persist on the trip or departure.
+3. **Traveller** Mark check-in or preparation items, add, reword or delete personal items, or put irrelevant ones aside.
+   - Shows: The remaining preparation updates; the derived lines' count and states never change; adding or rewording onto a line already there is refused by name, and a failed save (the trip deleted elsewhere) says so and keeps the typed text. Unsaved Add and reword text is kept for the session and is where it was on return; a reword whose line another device changes keeps its words, to add as a line of their own; a trip a sync deletes leaves them on the trip list to copy or dismiss. A tick, skip, restore, delete or reword aimed at a removed line or its replacement in another section is refused. A suggestion keeps other typed words in place. A pending Add, reword or recovery save leaves newer input available. Tick, skip and restore check that the rule still applies to the stored legs. Finish or cancel an open reword before starting another, including during recovery.
+   - Changes: Preparation choices are written to the trip as stored, so quick ticks or an intervening sync never undo each other; Trip.prep keeps its shape; a personal line never writes an expense, quote or booking reference; check-in persists on the departure; unsaved words stay on this device for the session, never synced or backed up.
 
 ## Ends with
 
