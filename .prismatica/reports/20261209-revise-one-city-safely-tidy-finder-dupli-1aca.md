@@ -1,6 +1,6 @@
 ---
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-at: 2026-12-11T23:40:59.000Z
+at: 2026-12-12T00:42:11.898Z
 by: agent
 none: false
 entries:
@@ -99,10 +99,10 @@ entries:
     truthHash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
   - flowId: follow-stops-and-record-visits
     status: truth-proposed
-    reason: Extraction, saved-plan Review Stops, new-place detection and guide
-      backfill share the ordered Stop candidates. Every city block, each visit
-      of a returning city included, is read and tagged with its city; within a
-      block the places are exactly the ones main read.
+    reason: Extract and saved-plan Review Stops use itinerary order for saved
+      headings that match equal-length city names. New-place detection and guide
+      backfill use the same candidates. The proposal documents which headings
+      the existing within-block fallback reads.
     steps: []
     reverify: []
     truthHash: 514fa6d9edd3601e194d740a43d0a3d5ea0db7074158fa907b1ff5aa9b9ff9a5
@@ -158,5 +158,5 @@ Steps: 2, 3
 
 ## follow-stops-and-record-visits — truth-proposed
 
-Extraction, saved-plan Review Stops, new-place detection and guide backfill share the ordered Stop candidates. Every city block, each visit of a returning city included, is read and tagged with its city; within a block the places are exactly the ones main read.
+Extract and saved-plan Review Stops use itinerary order for saved headings that match equal-length city names. New-place detection and guide backfill use the same candidates. The proposal documents which headings the existing within-block fallback reads.
 

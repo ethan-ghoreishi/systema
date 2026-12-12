@@ -1,10 +1,10 @@
 ---
 id: follow-stops-and-record-visits
 proposalType: update
-reason: Within a city block, Stop extraction reads places exactly as before; the
-  wider day-heading reading is withdrawn.
+reason: Extract uses itinerary order for saved headings, as Review Stops does.
+  The description reflects the existing Route and fallback rules.
 proposedBy: agent
-createdAt: 2026-12-11T23:40:41.365Z
+createdAt: 2026-12-12T00:41:53.091Z
 status: works
 presentation:
   title: Follow Stops and record visits
@@ -29,7 +29,7 @@ truth:
       assumes: []
       evidence:
         method: inferred
-        at: 2026-12-11T21:25:21.550Z
+        at: 2026-12-12T00:40:56.666Z
     - actor: Traveller
       action: Open directions for a Stop with a pin.
       shows: Google Maps opens for the destination.
@@ -60,17 +60,19 @@ truth:
         With several legs and no route it stays unassigned until chosen.
       status: works
     - name: Extract or review Stops from the saved plan
-      differs: "Stop extraction reads qualified city headings and both visits to a
-        returning city, each block tagged with its city. Within a block it reads
-        places exactly as before: the headings directly inside Route (or the
-        level below its days), each with everything nested under it, such as a
-        Visit details heading with its anchor, booking, location and tasks, and
-        otherwise each ### (else ##) heading that is not a day or a plan
-        section. A place written only under a day outside Route stays plan text.
-        Extract checks the current saved plan before adding places or filling
-        guides, and asks the traveller to try again after a change. Re-pasting a
-        missing city can restore an unassigned Stop with its original visit and
-        Moment link when the saved heading identifies its city."
+      differs: "Extract reads each saved city block, including both visits to a
+        returning city. Extract and Review Stops use trip order when a saved
+        heading matches equal-length city names. Applying the same plan again
+        keeps the existing Stop and its booking instruction in that case. Within
+        a block, the existing Route and fallback rules decide which headings are
+        places. In the fallback, a ### place under ## Day 1 can become a Stop,
+        while a #### place in that layout stays in the plan. A place read inside
+        Route keeps its nested details, including the anchor, booking, location
+        and tasks. Extract checks the current saved plan before adding places or
+        filling guides, and asks the traveller to try again after a change.
+        Re-pasting a missing city can restore an unassigned Stop with its
+        original visit and Moment link when the saved heading identifies its
+        city."
       status: works
   rules: []
   involves: []
@@ -120,7 +122,7 @@ mechanics:
 
 _Proposed by agent · Works now_
 
-**Reason:** Within a city block, Stop extraction reads places exactly as before; the wider day-heading reading is withdrawn.
+**Reason:** Extract uses itinerary order for saved headings, as Review Stops does. The description reflects the existing Route and fallback rules.
 
 ## Goal
 
@@ -155,7 +157,7 @@ Actual visits are recorded while the planned order remains distinct.
 ## Variations
 
 - **Add a place by hand** — The new place joins the leg the planned route ends in (places kept off the route don't count), the only leg, or a leg chosen beside the box — repeated cities are labelled by leg — and sits with that leg's places. With several legs and no route it stays unassigned until chosen. _(Works now)_
-- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city, each block tagged with its city. Within a block it reads places exactly as before: the headings directly inside Route (or the level below its days), each with everything nested under it, such as a Visit details heading with its anchor, booking, location and tasks, and otherwise each ### (else ##) heading that is not a day or a plan section. A place written only under a day outside Route stays plan text. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
+- **Extract or review Stops from the saved plan** — Extract reads each saved city block, including both visits to a returning city. Extract and Review Stops use trip order when a saved heading matches equal-length city names. Applying the same plan again keeps the existing Stop and its booking instruction in that case. Within a block, the existing Route and fallback rules decide which headings are places. In the fallback, a ### place under ## Day 1 can become a Stop, while a #### place in that layout stays in the plan. A place read inside Route keeps its nested details, including the anchor, booking, location and tasks. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
 
 ## Rules
 
