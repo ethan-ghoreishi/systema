@@ -1,42 +1,38 @@
 ---
 id: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-patchId: 75bea78bb64a5b9fe5e286a5f7afe0dac44d7c96
+patchId: 2b16f5c96ba9c95b85bee8ebc28de4b69f51cc4b
 reviewer: codex
 state: sealed
 verdict: request_changes
 findings:
   - family: Repeated-city plans remain readable and complete in every consumer
-    summary: "P2. Stop extraction must keep unrelated day headings out of the route,
-      preserve real places, and treat edits to their details as route changes.
-      At src/lib/stops.ts:472–509 the flat fallback admits any immediate child
-      of a Day, even under an unrelated section. It also treats an empty Route
-      as a Stop when the only ### place is inside a standalone day. The grouped
-      branch can split an unrelated day out of a place's details, and the
-      standalone-day filter drops real names such as Transport Museum. Plan and
-      Research paste, saved-plan review, Extract, Apply, new-place detection,
-      guide backfill and the formatting-only guard share these candidates. A
-      false candidate with Book ahead text can create a derived booking need.
-      Extend the exact test reads a returning city's day-nested places in every
-      consumer across flat and grouped layouts, with and without city headings,
-      through those consumers."
-    counterexample: "With each heading on its own line, # Vienna / ## Places / ###
-      Belvedere / ## Cultural insight moments / ### Day 9 / #### Imagined place,
-      then Book ahead: Hypothetical ticket, yields [Belvedere, Imagined place]
-      at 5b2e620 and [Belvedere] at cfe3ec5. An unrelated text edit then fails
-      samePlanPlaces. The same promotion occurs with no city heading, an
-      overview-only or list-only Route, or a Route of day dividers. ## Route /
-      ### Day 1 / ## Day 2 / ### Belvedere yields [Route, Belvedere] at HEAD and
-      [Belvedere] at baseline. A ## Stops alias yields [s, Belvedere]. ## Route
-      / ### Belvedere / #### Cultural insight moments / ##### Day 9 / ######
-      Imagined place splits the unrelated detail into a separate Stop. ## Route
-      / ### Prater / ## Day 1 / #### Transport Museum omits the museum and
-      treats editing its booking line as text-only, while the same museum under
-      a day inside Route is extracted. The exact previous rejection and the
-      active-Route control with a separate Cultural insight moments block are
-      fixed or clean."
-createdAt: 2026-12-11T23:18:14.470Z
-sealedAt: 2026-12-11T23:28:43.131Z
+    summary: P2. StopsTab and Review Stops resolve legacy headings using itinerary
+      order, while importStopsFromPlan reloads cities in index order.
+      Equal-length matches can assign a Stop to the wrong leg and duplicate it
+      on the next saved-plan review. Align city resolution across the readers
+      and writers. Correct the baseline day-heading description in the README,
+      acceptance guide, Follow Stops proposal and contract non-goal, and cite
+      exact test titles. Extend Stop extraction reads every city block as main
+      does in every consumer and both paste routes honour explicit scope and
+      keep the plan structure.
+    counterexample: >-
+      On Rome–Oslo–Rome with leg IDs z, a, m in itinerary order, save a # Rome
+      via Oslo block with ## Route, ### Forum and Book ahead: timed admission,
+      followed by # Oslo and # Rome again blocks. Plan and Review Stops read
+      Forum as Rome. Extract saves it to Oslo, and applying the unchanged saved
+      review creates a second active Forum with the same booking text.
+      Separately, # Vienna
+
+      ## Day 1
+
+      ### Belvedere
+
+      Book ahead: Palace tickets creates a Stop on cfe3ec5 and 7319e6d. Editing
+      the ticket is a route change. With #### Belvedere, the same edit saves
+      only the plan. Preserve main's reading and correct the recorded claim.
+createdAt: 2026-12-12T00:17:07.929Z
+sealedAt: 2026-12-12T00:25:12.399Z
 ---
 
 # Review: Revise one city safely, tidy Finder duplicates, and keep the itinerary close while travelling
@@ -50,7 +46,7 @@ sealedAt: 2026-12-11T23:28:43.131Z
 - **Contract:** 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 - **Issue:** https://github.com/ethan-ghoreishi/systema/issues/33
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
-- **Diff patch-id:** `75bea78bb64a5b9fe5e286a5f7afe0dac44d7c96`
+- **Diff patch-id:** `2b16f5c96ba9c95b85bee8ebc28de4b69f51cc4b`
 - **Computed by:** prismatica 0.13.0 · build sha256:20755b1b381377fd · installed package, not registry-verified
 
 ## Intent revisions — supersedes the original request only where it conflicts
@@ -84,6 +80,10 @@ Update README.md and docs/iphone-mac-acceptance.md to document the resulting jou
 - **2026-12-11T20:37:56.729Z** _(Generated heading IDs can be reassigned to a different place inside a revised city. An unchanged link from another city can therefore still point to a different place. With no stable place identity in Markdown, requiring whole-trip review for this dependency is simpler and safer than matching edited headings.)_
 
   Keep one-city revisions for self-contained edits. When an authored in-page link in the preamble or another city points into the replaced or inserted block before or after editing, keep the draft and require explicit whole-trip review. Keep generated contents links, existing Markdown and records, and all other agreed functionality.
+
+- **2026-12-11T23:54:39.152Z** _(Fourteen sealed reviews each found a layout that the widened day-heading reading of Stop extraction misread. Restore main's within-block reading so every existing layout reads exactly as today, and state that reading in ac-2, the intent and a non-goal. The verified city-heading, scope, Finder, preparation and travel work stays.)_
+
+  Stop extraction keeps main's (cfe3ec5) reading inside each city block. Preserving all repeated-city blocks in Stop extraction means every block, each visit of a returning city included, is read and its places are tagged with that city; it does not widen which headings inside a block are places. Layouts main reads incompletely or misreads, such as a place only under a day heading outside or beside Route, stay as they are, and a wider reading is a separate change. The existing extractor in the formatting-only Edit plan rule is that reading: a change to text it does not read as a place saves verbatim with no Stop writes.
 
 ## The Delta this change was framed from
 
@@ -130,180 +130,571 @@ wholesale.
 
 ```diff
 diff --git a/.prismatica/flows/proposals/follow-stops-and-record-visits.md b/.prismatica/flows/proposals/follow-stops-and-record-visits.md
-index d34bab53e58ad5f9cd92aec73609dbc4a3d912f1..a04c768a9b25c11db7705dbd6e0ff976f33cea89 100644
+index a04c768a9b25c11db7705dbd6e0ff976f33cea89..3e5b0ba18dff55b91a32d2c7f9eab1276e44500f 100644
 --- a/.prismatica/flows/proposals/follow-stops-and-record-visits.md
 +++ b/.prismatica/flows/proposals/follow-stops-and-record-visits.md
 @@ -1,10 +1,10 @@
  ---
  id: follow-stops-and-record-visits
  proposalType: update
--reason: A Route holding no place reads plain headings as before; a heading
--  directly inside Route or a day is a place at any level.
-+reason: Days used as dividers inside a Route read flat as before, and the Route
-+  heading is never invented as a place.
+-reason: Days used as dividers inside a Route read flat as before, and the Route
+-  heading is never invented as a place.
++reason: Within a city block, Stop extraction reads places exactly as before; the
++  wider day-heading reading is withdrawn.
  proposedBy: agent
--createdAt: 2026-12-11T22:22:48.077Z
-+createdAt: 2026-12-11T23:09:00.533Z
+-createdAt: 2026-12-11T23:09:00.533Z
++createdAt: 2026-12-11T23:40:41.365Z
  status: works
  presentation:
    title: Follow Stops and record visits
-@@ -60,18 +60,19 @@ truth:
-         With several legs and no route it stays unassigned until chosen.
+@@ -61,18 +61,16 @@ truth:
        status: works
      - name: Extract or review Stops from the saved plan
--      differs: Stop extraction reads qualified city headings and both visits to a
-+      differs: "Stop extraction reads qualified city headings and both visits to a
-         returning city. A heading directly inside Route or a day heading is a
-         place at any level, including in a standalone day before or after Route,
-         and keeps everything nested under it, such as a Visit details heading
--        with its anchor, booking, location and tasks. When no Route holds a
--        place (only an overview, a list, or days with nothing under them), plain
--        headings read their own text as before. Days nested in unrelated
-+        with its anchor, booking, location and tasks. A Route with no heading
-+        inside it, or whose days hold no places (days used only as dividers),
-+        reads flat as before: a ### outside a day is preferred over ##, so the
-+        Route heading is never invented as a place. Days nested in unrelated
-         sections stay outside the route. Extract checks the current saved plan
-         before adding places or filling guides, and asks the traveller to try
-         again after a change. Re-pasting a missing city can restore an
-         unassigned Stop with its original visit and Moment link when the saved
--        heading identifies its city.
-+        heading identifies its city."
+       differs: "Stop extraction reads qualified city headings and both visits to a
+-        returning city. A heading directly inside Route or a day heading is a
+-        place at any level, including in a standalone day before or after Route,
+-        and keeps everything nested under it, such as a Visit details heading
+-        with its anchor, booking, location and tasks. A Route with no heading
+-        inside it, or whose days hold no places (days used only as dividers),
+-        reads flat as before: a ### outside a day is preferred over ##, so the
+-        Route heading is never invented as a place. Days nested in unrelated
+-        sections stay outside the route. Extract checks the current saved plan
+-        before adding places or filling guides, and asks the traveller to try
+-        again after a change. Re-pasting a missing city can restore an
+-        unassigned Stop with its original visit and Moment link when the saved
+-        heading identifies its city."
++        returning city, each block tagged with its city. Within a block it reads
++        places exactly as before: the headings directly inside Route (or the
++        level below its days), each with everything nested under it, such as a
++        Visit details heading with its anchor, booking, location and tasks, and
++        otherwise each ### (else ##) heading that is not a day or a plan
++        section. A place written only under a day outside Route stays plan text.
++        Extract checks the current saved plan before adding places or filling
++        guides, and asks the traveller to try again after a change. Re-pasting a
++        missing city can restore an unassigned Stop with its original visit and
++        Moment link when the saved heading identifies its city."
        status: works
    rules: []
    involves: []
-@@ -121,7 +122,7 @@ mechanics:
+@@ -122,7 +120,7 @@ mechanics:
  
  _Proposed by agent · Works now_
  
--**Reason:** A Route holding no place reads plain headings as before; a heading directly inside Route or a day is a place at any level.
-+**Reason:** Days used as dividers inside a Route read flat as before, and the Route heading is never invented as a place.
+-**Reason:** Days used as dividers inside a Route read flat as before, and the Route heading is never invented as a place.
++**Reason:** Within a city block, Stop extraction reads places exactly as before; the wider day-heading reading is withdrawn.
  
  ## Goal
  
-@@ -156,7 +157,7 @@ Actual visits are recorded while the planned order remains distinct.
+@@ -157,7 +155,7 @@ Actual visits are recorded while the planned order remains distinct.
  ## Variations
  
  - **Add a place by hand** — The new place joins the leg the planned route ends in (places kept off the route don't count), the only leg, or a leg chosen beside the box — repeated cities are labelled by leg — and sits with that leg's places. With several legs and no route it stays unassigned until chosen. _(Works now)_
--- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city. A heading directly inside Route or a day heading is a place at any level, including in a standalone day before or after Route, and keeps everything nested under it, such as a Visit details heading with its anchor, booking, location and tasks. When no Route holds a place (only an overview, a list, or days with nothing under them), plain headings read their own text as before. Days nested in unrelated sections stay outside the route. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
-+- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city. A heading directly inside Route or a day heading is a place at any level, including in a standalone day before or after Route, and keeps everything nested under it, such as a Visit details heading with its anchor, booking, location and tasks. A Route with no heading inside it, or whose days hold no places (days used only as dividers), reads flat as before: a ### outside a day is preferred over ##, so the Route heading is never invented as a place. Days nested in unrelated sections stay outside the route. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
+-- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city. A heading directly inside Route or a day heading is a place at any level, including in a standalone day before or after Route, and keeps everything nested under it, such as a Visit details heading with its anchor, booking, location and tasks. A Route with no heading inside it, or whose days hold no places (days used only as dividers), reads flat as before: a ### outside a day is preferred over ##, so the Route heading is never invented as a place. Days nested in unrelated sections stay outside the route. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
++- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city, each block tagged with its city. Within a block it reads places exactly as before: the headings directly inside Route (or the level below its days), each with everything nested under it, such as a Visit details heading with its anchor, booking, location and tasks, and otherwise each ### (else ##) heading that is not a day or a plan section. A place written only under a day outside Route stays plan text. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
  
  ## Rules
  
 diff --git a/README.md b/README.md
-index 0ffc28049552ff3c6a605a1e545309d82ebf206f..629ed29eaeba1a13f26d7a28a09546fb8bc10d0e 100644
+index 629ed29eaeba1a13f26d7a28a09546fb8bc10d0e..92e0102e94d6b09d0cec2a5af7cf49d6242f604d 100644
 --- a/README.md
 +++ b/README.md
-@@ -353,9 +353,10 @@ subscription.**
-      such as a **Visit details** heading with its anchor, booking, location
-      and tasks. It keeps their written order
-      and leaves headings in sections such as **Cultural insight moments**
--     out of the route. When no Route holds a place (only an overview, a
--     list, or days with nothing under them), the flat fallback prefers
--     `###` over `##` and reads each place's own text, as before.
-+     out of the route. A Route with no heading inside it, or whose days
-+     hold no places (days used only as dividers), reads flat as before: a
-+     `###` outside a day is preferred over `##`, and the Route heading is
-+     never a place beside them.
+@@ -347,16 +347,11 @@ subscription.**
+      **Verona2027** or **VERONAWEEKEND** stay in the Plan filter, city prompt,
+      plan check and Stop extraction, and a returning city's blocks are read
+      together. A lower heading that names a city stays part of its `#` block.
+-     Stop extraction reads each heading directly inside **Route** or a day
+-     heading as a place, at whatever level, whether the day sits inside
+-     Route or alongside it. Such a place keeps everything nested under it,
+-     such as a **Visit details** heading with its anchor, booking, location
+-     and tasks. It keeps their written order
+-     and leaves headings in sections such as **Cultural insight moments**
+-     out of the route. A Route with no heading inside it, or whose days
+-     hold no places (days used only as dividers), reads flat as before: a
+-     `###` outside a day is preferred over `##`, and the Route heading is
+-     never a place beside them.
++     Within each block, Stop extraction reads places exactly as before: the
++     headings directly inside **Route** (or the level below its days), each
++     with everything nested under it, and otherwise each `###` (else `##`)
++     heading that is not a day or a plan section. A place written only under
++     a day outside **Route** stays plan text: add it on the Stops tab.
       A recovered Stop can keep its visit and Moment link even when its
       original city heading was recorded before the trip had legs.
       **Edit plan** saves formatting verbatim when the extracted places are
 diff --git a/docs/iphone-mac-acceptance.md b/docs/iphone-mac-acceptance.md
-index 9412f5c805a6ab374830426cebdc767602c29558..56d6b90836fa726f6f7067857a2277f626a6bdc6 100644
+index 56d6b90836fa726f6f7067857a2277f626a6bdc6..475f2486c2bed4736ff750d59e3850ed6c2bae81 100644
 --- a/docs/iphone-mac-acceptance.md
 +++ b/docs/iphone-mac-acceptance.md
 @@ -179,7 +179,7 @@ not establish native iPhone or live NAS behaviour.
  | Guarantee | Named evidence |
  | --- | --- |
  | Plan and Research use explicit scope. Apply preserves other cities and refuses a stale review. Legacy headings and every repeated visit remain readable. | `an explicitly scoped revision preserves every other city's plan and Stops`, `both paste routes honour explicit scope and keep the plan structure`, `the city paste keeps its target and saved base through concurrent edits` |
--| The Plan filter, city prompt and plan needs read both visits of a returning city. Extract, Review Stops, new-Stop detection, route-change detection and guide backfill read flat and day-grouped places in written order. A heading directly inside Route or a day is a place at any level and keeps everything nested under it (a Visit details heading with anchor, booking, location and tasks), so a changed detail is a route change. A standalone day works before or after Route; a day inside a section such as Cultural insight moments stays outside it. When no Route holds a place (only an overview, a list, or days with nothing under them), plain headings read their own text as before. | `one reading of city headings for every consumer`, `reads a returning city's day-nested places in every consumer`, `both paste routes honour explicit scope and keep the plan structure` |
-+| The Plan filter, city prompt and plan needs read both visits of a returning city. Extract, Review Stops, new-Stop detection, route-change detection and guide backfill read flat and day-grouped places in written order. A heading directly inside Route or a day is a place at any level and keeps everything nested under it (a Visit details heading with anchor, booking, location and tasks), so a changed detail is a route change. A standalone day works before or after Route; a day inside a section such as Cultural insight moments stays outside it. A Route with no heading inside it, or whose days hold no places (days used only as dividers), reads flat as before: a `###` outside a day is preferred over `##`, so the Route heading is never invented as a place. | `one reading of city headings for every consumer`, `reads a returning city's day-nested places in every consumer`, `both paste routes honour explicit scope and keep the plan structure` |
+-| The Plan filter, city prompt and plan needs read both visits of a returning city. Extract, Review Stops, new-Stop detection, route-change detection and guide backfill read flat and day-grouped places in written order. A heading directly inside Route or a day is a place at any level and keeps everything nested under it (a Visit details heading with anchor, booking, location and tasks), so a changed detail is a route change. A standalone day works before or after Route; a day inside a section such as Cultural insight moments stays outside it. A Route with no heading inside it, or whose days hold no places (days used only as dividers), reads flat as before: a `###` outside a day is preferred over `##`, so the Route heading is never invented as a place. | `one reading of city headings for every consumer`, `reads a returning city's day-nested places in every consumer`, `both paste routes honour explicit scope and keep the plan structure` |
++| The Plan filter, city prompt and plan needs read both visits of a returning city. Extract, Review Stops, new-Stop detection, route-change detection and guide backfill read every block, each tagged with its city, and within a block read exactly the places main read: a Route place keeps everything nested under it (a Visit details heading with anchor, booking, location and tasks), so a changed detail is a route change. A place main did not read, such as one only under a day outside Route, stays plan text and adds no place. | `one reading of city headings for every consumer`, `Stop extraction reads every city block as main does in every consumer`, `both paste routes honour explicit scope and keep the plan structure` |
  | A one-city write keeps the draft and offers whole-trip review when a jump link in the overview or another city would point into the replaced block, before or after the change. Links that keep their targets in the retained plan and generated contents links still work: clicking either in All cities or a city's view scrolls to the plan's own heading and stays on the Plan tab, even beside an app heading with the same id. Review compares all-cities and filtered views and refuses ambiguous headings. The empty Stops list checks the saved plan before adding places or filling guides. | `a one-city write changes only its own block, or refuses`, `one-city Apply preserves other rendered plans and refuses ambiguous headings`, `both paste routes honour explicit scope and keep the plan structure`, `Extract Stops refuses stale text before adding places or filling guides` |
  | Reopening Edit plan after a saved-plan change, a city paste included, restores the draft against its original base and blocks review. Loading the newer saved text requires an explicit choice. | `the city paste keeps its target and saved base through concurrent edits` |
  | Re-pasting a missing city restores its Stops and links, including a visit recorded under a qualified heading before legs existed. | `re-pasting a lost city brings its kept-off-route places back with their visits` |
 diff --git a/src/lib/stops.ts b/src/lib/stops.ts
-index 5dfffed012c581841989bc27f53a5b42816db3cf..1b6dbb43fcfa3b0237851814134cc6b4c8e509cc 100644
+index 1b6dbb43fcfa3b0237851814134cc6b4c8e509cc..91e5c50cf1ff0a3d516fa954f4d1d1962cfc875d 100644
 --- a/src/lib/stops.ts
 +++ b/src/lib/stops.ts
-@@ -449,10 +449,11 @@ const ROUTE_HEAD = /^(?:(?:the|walking)\s+)?(?:route|stops|day-by-day|walk)\b/i;
-  * directly inside a Route or a day, at whatever level, and carries everything
-  * nested under it up to the next place — so the same place reads the same
-  * wherever it sits. Every route-ish section counts, so two full plans pasted
-- * together both contribute, and a standalone day can sit beside a Route. When
-- * no Route holds a place (only an overview, a list or empty days), the block
-- * reads as before: deeper non-section headings are places, each with its own
-- * text, and a day's places carry theirs. Each candidate is tagged with `city`.
-+ * together both contribute, and a standalone day can sit beside a Route. A
-+ * Route with no heading inside it, or whose days hold no places (dividers),
-+ * reads flat as before: a ### outside a day is preferred over ##, other
-+ * headings read their own text, and a day's places carry theirs. Each
-+ * candidate is tagged with `city`.
+@@ -442,72 +442,59 @@ function resolveCity(headingText: string, knownCities: string[]): string | undef
+   return cityOfHeading(headingText, knownCities) ?? (headingText.trim() || undefined);
+ }
+ 
+-const ROUTE_HEAD = /^(?:(?:the|walking)\s+)?(?:route|stops|day-by-day|walk)\b/i;
+-
+ /**
+- * Pull stops out of one city block (or the whole doc). A place is a heading
+- * directly inside a Route or a day, at whatever level, and carries everything
+- * nested under it up to the next place — so the same place reads the same
+- * wherever it sits. Every route-ish section counts, so two full plans pasted
+- * together both contribute, and a standalone day can sit beside a Route. A
+- * Route with no heading inside it, or whose days hold no places (dividers),
+- * reads flat as before: a ### outside a day is preferred over ##, other
+- * headings read their own text, and a day's places carry theirs. Each
+- * candidate is tagged with `city`.
++ * Pull stops out of one city block (or the whole doc). Scans EVERY route-ish
++ * section — so two full plans pasted together both contribute — and falls back
++ * to deeper non-section headings. Each candidate is tagged with `city`.
   */
  function extractFromBlock(sections: Section[], city: string | undefined): StopCandidate[] {
-   // Each heading's nearest enclosing heading.
-@@ -494,7 +495,8 @@ function extractFromBlock(sections: Section[], city: string | undefined): StopCa
-     };
-   } else {
-     const flat = sections.filter((s) => !NON_STOP.test(s.text) && !isDay(s));
--    const depth = flat.some((s) => s.depth === 3 && !grouped(s)) ? 3 : 2;
-+    // A ### outside a day sets the level, as on main; a day's places read beside it.
-+    const depth = flat.some((s) => s.depth === 3 && !isDay(parent.get(s))) ? 3 : 2;
-     isPlace = (s) => flat.includes(s) && (s.depth === depth || grouped(s));
+-  // Each heading's nearest enclosing heading.
+-  const parent = new Map<Section, Section>();
+-  const open: Section[] = [];
+-  for (const s of sections) {
+-    while (open.length && open.at(-1)!.depth >= s.depth) open.pop();
+-    if (open.length) parent.set(s, open.at(-1)!);
+-    open.push(s);
++  const out: StopCandidate[] = [];
++
++  const routeIdxs: number[] = [];
++  sections.forEach((s, i) => {
++    if (s.depth <= 2 && /^(?:(?:the|walking)\s+)?(?:route|stops|day-by-day|walk)\b/i.test(s.text))
++      routeIdxs.push(i);
++  });
++
++  for (const routeIdx of routeIdxs) {
++    const routeDepth = sections[routeIdx].depth;
++    const inner: Section[] = [];
++    for (let i = routeIdx + 1; i < sections.length; i += 1) {
++      if (sections[i].depth <= routeDepth) break;
++      inner.push(sections[i]);
++    }
++    // If the route is grouped by day headings with stops nested one level
++    // deeper, keep only the deeper (actual stop) level.
++    const dayDepths = inner.filter((s) => DAY_HEAD.test(s.text)).map((s) => s.depth);
++    const stopLevel = dayDepths.length ? Math.min(...dayDepths) + 1 : null;
++    for (const [index, s] of inner.entries()) {
++      if (
++        DAY_HEAD.test(s.text) ||
++        (stopLevel === null && s.depth !== routeDepth + 1) ||
++        (stopLevel !== null && s.depth !== stopLevel)
++      )
++        continue;
++      let body = s.body;
++      for (let j = index + 1; j < inner.length && inner[j].depth > s.depth; j += 1)
++        body += `\n\n${'#'.repeat(inner[j].depth)} ${inner[j].text}\n${inner[j].body}`;
++      out.push({ ...toCandidate(s.text, body), city });
++    }
    }
-   const places = new Set(sections.filter(isPlace));
+-  const ancestors = (s: Section) => {
+-    const up: Section[] = [];
+-    for (let p = parent.get(s); p; p = parent.get(p)) up.push(p);
+-    return up;
+-  };
+-  const isRoute = (s?: Section) => !!s && s.depth <= 2 && ROUTE_HEAD.test(s.text);
+-  const isDay = (s?: Section) => !!s && DAY_HEAD.test(s.text);
+-  const grouped = (s: Section) => !isDay(s) && (isRoute(parent.get(s)) || isDay(parent.get(s)));
+-  const routeOf = (s: Section) => ancestors(s).find((a) => isRoute(a));
+-  // A Route without days holds a place when a heading sits directly inside it.
+-  // One with days holds a place inside a day or at their child level, as main
+-  // read it. A Route of only an overview, a list or empty days reads flat.
+-  const placeInRoute = (s: Section) => {
+-    const r = routeOf(s);
+-    if (!r || isDay(s)) return false;
+-    const days = sections.filter((d) => isDay(d) && routeOf(d) === r).map((d) => d.depth);
+-    if (!days.length) return parent.get(s) === r;
+-    return isDay(parent.get(s)) || s.depth === Math.min(...days) + 1;
+-  };
+ 
+-  let isPlace: (s: Section) => boolean;
+-  if (sections.some(placeInRoute)) {
+-    isPlace = (s) => {
+-      const up = ancestors(s);
+-      if (routeOf(s)) return grouped(s);
+-      // A standalone day can sit beside a Route. Days inside other sections stay there.
+-      const top = up.at(-1);
+-      return grouped(s) && top?.depth === 2 && isDay(top) && !NON_STOP.test(s.text);
+-    };
+-  } else {
+-    const flat = sections.filter((s) => !NON_STOP.test(s.text) && !isDay(s));
+-    // A ### outside a day sets the level, as on main; a day's places read beside it.
+-    const depth = flat.some((s) => s.depth === 3 && !isDay(parent.get(s))) ? 3 : 2;
+-    isPlace = (s) => flat.includes(s) && (s.depth === depth || grouped(s));
++  // Fallback: deepest-level headings that don't look like plan sections.
++  if (out.length === 0) {
++    for (const depth of [3, 2]) {
++      const cands = sections
++        .filter((s) => s.depth === depth && !NON_STOP.test(s.text) && !DAY_HEAD.test(s.text))
++        .map((s) => ({ ...toCandidate(s.text, s.body), city }));
++      if (cands.length) {
++        out.push(...cands);
++        break;
++      }
++    }
+   }
+-  const places = new Set(sections.filter(isPlace));
+-  return sections.flatMap((s, i) => {
+-    if (!places.has(s)) return [];
+-    let body = s.body;
+-    if (grouped(s))
+-      for (let j = i + 1; sections[j]?.depth > s.depth && !places.has(sections[j]); j += 1)
+-        body += `\n\n${'#'.repeat(sections[j].depth)} ${sections[j].text}\n${sections[j].body}`;
+-    return [{ ...toCandidate(s.text, body), city }];
+-  });
++
++  return out;
+ }
+ 
+ /**
+diff --git a/tests/e2e/plan-capture-revision.spec.ts b/tests/e2e/plan-capture-revision.spec.ts
+index 58c68b6a27835b140f82017b89b907799895679c..2e6e6e6c7639a3b96c27e8de0366645dc983ce35 100644
+--- a/tests/e2e/plan-capture-revision.spec.ts
++++ b/tests/e2e/plan-capture-revision.spec.ts
+@@ -1204,8 +1204,7 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
+   await expect(sheet.getByLabel('Plan text (for copying)')).toHaveValue(whole);
+   await expect(sheet.getByLabel('Plan text (for copying)')).not.toBeEditable();
+   await sheet.getByRole('button', { name: 'Cancel' }).click();
+-  await checkRepeatedPlan(page, false);
+-  await checkRepeatedPlan(page, true);
++  await checkRepeatedPlan(page);
+ });
+ 
+ test('re-pasting a lost city brings its kept-off-route places back with their visits', async ({
+@@ -1446,18 +1445,15 @@ test('the city paste keeps its target and saved base through concurrent edits',
+ 
+ // A single read and write fixture reaches the Plan filter, city prompt,
+ // Stop extractor and derived needs before and after a scoped change.
+-async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst: boolean) {
++async function checkRepeatedPlan(page: import('@playwright/test').Page) {
+   const errors: string[] = [];
+   page.on('pageerror', (e) => errors.push(e.message));
+   await page.goto('/');
+-  const viennaA = '# A morning in Vienna\n## Route\n### Belvedere\nGarden side\n### Naschmarkt\nMarket';
+-  const flatRoute = '## Route\n### Prater\nWheel';
+-  // Review 11: the day's place one level down or a level skipped, its details nested under it.
+-  const level = dayFirst ? 4 : 3;
+-  const separateDay = `## Day 2\n${'#'.repeat(level)} Hofburg\nPalace\n${'#'.repeat(level + 1)} Visit details\n` +
++  // Qualified headings: one visit read flat, the other through its Route, whose
++  // place keeps its nested details.
++  const viennaA = '# A morning in Vienna\n### Belvedere\nGarden side\n### Naschmarkt\nMarket';
++  const viennaB = '# ViennaWeekend, day two\n## Route\n### Prater\nWheel\n### Hofburg\nPalace\n#### Visit details\n' +
+     'Anchor: Courtyard\nBook ahead: Treasury tickets\nLocation: 48.2065, 16.3655\n- [ ] Sisi rooms';
+-  const viennaB = '# ViennaWeekend, day two\n' +
+-    (dayFirst ? [separateDay, flatRoute] : [flatRoute, separateDay]).join('\n');
+   const { trip, legs, added, hofburg } = await page.evaluate(async (planText) => {
+     const load = (p: string) => import(/* @vite-ignore */ p);
+     const { db } = await load('/src/lib/db.ts');
+@@ -1483,7 +1479,7 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
+       [s.notes, s.guide, s.bookAhead, s.lat, s.lng, s.checklist.map((i: any) => i.text)]);
+     return { trip, legs: cities.map((c: any) => c.id), added, hofburg };
+   }, `${viennaA}\n# Salzburg\n## Route\n### Fortress\nAbove the river\n${viennaB}\n# Tours\n## Route\n### Cathedral\n`);
+-  const details = [`Palace\n\n${'#'.repeat(level + 1)} Visit details`, { anchor: 'Courtyard' },
++  const details = ['Palace\n\n#### Visit details', { anchor: 'Courtyard' },
+     'Treasury tickets', 48.2065, 16.3655, ['Sisi rooms']];
+   expect(added).toBe(0);
+   expect(hofburg).toEqual([details, details]);
+@@ -1535,7 +1531,7 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
+   await page.getByRole('button', { name: 'Edit plan' }).click();
+   const editor = page.getByLabel('Itinerary (Markdown)');
+   const salzburgDone = (await tripState(page, trip)).planText;
+-  // A changed detail nested under a day's place is a route change, never formatting.
++  // A changed detail nested under a Route place is a route change, never formatting.
+   await editor.fill(salzburgDone.replace('Treasury tickets', 'Crown tickets'));
+   await expect(page.getByRole('button', { name: 'Review Stops for whole trip' })).toBeVisible();
+   await editor.fill(salzburgDone.replace('Hofburg', 'Augarten'));
+@@ -1581,7 +1577,7 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page, dayFirst
+   expect(route).toEqual([
+     ['Belvedere', legs[0], 'Vienna'], ['Naschmarkt', legs[0], 'Vienna'],
+     ['Fortress', legs[1], 'Salzburg'], ['Mirabell', legs[1], 'Salzburg'],
+-    ...(dayFirst ? ['Hofburg', 'Prater'] : ['Prater', 'Hofburg']).map((name) => [name, legs[2], 'Vienna']),
++    ...['Prater', 'Hofburg'].map((name) => [name, legs[2], 'Vienna']),
+     ['Cathedral', legs[3], 'Tours'],
+   ]);
+   const written = await page.evaluate(async (trip) => {
 diff --git a/tests/unit/headings.test.ts b/tests/unit/headings.test.ts
-index 1f4d7c760d03a0836bb2d5c5c6ca6fa1965bc679..8538486b846916a7da918e8b0ce20c0c897b2abe 100644
+index 8538486b846916a7da918e8b0ce20c0c897b2abe..68642fa10fbf8bdec1b8081bb0e16f276b771e04 100644
 --- a/tests/unit/headings.test.ts
 +++ b/tests/unit/headings.test.ts
 @@ -9,8 +9,8 @@ import {
    cityOfHeading,
    plansByCity,
  } from '../../src/lib/headings';
--import { extractStopsFromPlan, guideBackfill, newStopCandidates } from '../../src/lib/stops';
--import { revisedStop, samePlanPlaces, scopePool } from '../../src/lib/plan-revision';
-+import { cityIds, extractStopsFromPlan, guideBackfill, newStopCandidates } from '../../src/lib/stops';
-+import { revisedStop, samePlanPlaces, scopedCandidates, scopePool } from '../../src/lib/plan-revision';
+-import { cityIds, extractStopsFromPlan, guideBackfill, newStopCandidates } from '../../src/lib/stops';
+-import { revisedStop, samePlanPlaces, scopedCandidates, scopePool } from '../../src/lib/plan-revision';
++import { extractStopsFromPlan, guideBackfill, newStopCandidates } from '../../src/lib/stops';
++import { samePlanPlaces, scopePool } from '../../src/lib/plan-revision';
  import type { City, Stop } from '../../src/lib/db';
  
  const replaceCityBlock = (...args: Parameters<typeof composeCityBlock>) => composeCityBlock(...args).text;
-@@ -308,6 +308,37 @@ it("reads a returning city's day-nested places in every consumer", () => {
-   for (const [from, to] of [['Prater\nWheel', 'Prater Park\nWheel'], ['Wheel tickets', 'Night tickets']])
-     expect(samePlanPlaces(underOverview, underOverview.replace(from, to), cities)).toBe(false);
+@@ -176,194 +176,76 @@ describe('one reading of city headings for every consumer', () => {
+   });
+ });
  
-+  // Review 13: days used as dividers between a Route's own places read as on
-+  // main. A ### outside a day sets the level, so the Route heading (or Stops,
-+  // which cleans to "s") is never invented as a place.
-+  const legs = [{ id: 'v', name: 'Vienna' }, { id: 't', name: 'Tirana' }] as City[];
-+  const legNames = legs.map((c) => c.name);
-+  const fromMain = [
-+    { id: 'b', name: 'Belvedere', cityId: 'v' }, { id: 'p', name: 'Prater', cityId: 'v' },
-+    { id: 's', name: 'Skanderbeg Square', cityId: 't' },
-+  ] as Stop[];
-+  const dividers = '# Vienna\n## Route\nTwo easy days on foot.\n### Day 1\nRingstrasse side.\n### Belvedere\nUpper palace\n' +
-+    '### Day 2\nLeopoldstadt.\n### Prater\nWheel\nBook ahead: Wheel tickets\n# Tirana\n## Route\n### Skanderbeg Square\nCentre';
-+  for (const text of [dividers, dividers.replaceAll('## Route', '## Stops')]) {
-+    const read = extractStopsFromPlan(text, legNames);
-+    expect(read.map((c) => [c.name, c.city])).toEqual([['Belvedere', 'Vienna'], ['Prater', 'Vienna'], ['Skanderbeg Square', 'Tirana']]);
-+    expect(read[0].notes).toBe('Upper palace');
-+    expect(scopedCandidates(read, 'Vienna').map((c) => c.name)).toEqual(['Belvedere', 'Prater']);
-+    expect(newStopCandidates(text, fromMain, legNames, cityIds(legs))).toEqual([]);
-+    expect(guideBackfill(text, fromMain, legNames, cityIds(legs))).toEqual([{ id: 'p', patch: { bookAhead: 'Wheel tickets' } }]);
-+    // The Route's intro is formatting; a place's own text is a route change.
-+    expect(samePlanPlaces(text, text.replace('Two easy days', 'Three easy days'), legs)).toBe(true);
-+    expect(samePlanPlaces(text, text.replace('Wheel\n', 'Big wheel\n'), legs)).toBe(false);
-+  }
-+  const plain = '## Route\n### Day 1\n### Belvedere\nUpper palace\n### Prater\nWheel';
-+  expect(extractStopsFromPlan(plain).map((c) => [c.name, c.city])).toEqual([['Belvedere', undefined], ['Prater', undefined]]);
-+  // Siblings: a standalone day beside the dividers, and a Route-level place
-+  // that keeps its nested Visit details.
-+  expect(extractStopsFromPlan(`${plain}\n## Day 3\n### Augarten\nPorcelain`).map((c) => c.name)).toEqual(['Belvedere', 'Prater', 'Augarten']);
-+  const details = plain.replace('Upper palace', 'Upper palace\n##### Visit details\nAnchor: Upper palace');
-+  expect(extractStopsFromPlan(details).map((c) => c.name)).toEqual(['Belvedere', 'Prater']);
-+  expect(extractStopsFromPlan(details)[0]).toMatchObject({ guide: { anchor: 'Upper palace' } });
-+
-   // A trip extracted before this reading: the previous fallback read a day's
-   // place without its nested details, and missed a place a level down. The
-   // first revision fills only what the traveller left as the plan wrote it.
+-// Family "Scoped plan text agrees with the reviewed scope and saved base".
+-// A one-city write may change only that city's one block, or add one. Reading
+-// stays generous; this write refuses whenever it cannot show that, and the
+-// draft stays with the traveller. Each row is a counterexample from a sealed
+-// review of this lane (or its everyday sibling) with its required outcome.
+-// Review 8: a returning city's places under day headings, with no Route
+-// section, reached the Plan filter, city prompt and plan needs but not Stops.
+-it("reads a returning city's day-nested places in every consumer", () => {
++// Stop extraction inside a city block is main's (cfe3ec5), unchanged. Reviews
++// 8 to 14 each found a layout that a wider reading of day headings misread, so
++// that reading was withdrawn: every block, each visit of a returning city
++// included, is read and tagged with its city, and within a block the places are
++// exactly the ones main read. Every consumer (Plan and Research review, Review
++// Stops, Extract, Apply, new-place detection, guide backfill and the
++// formatting-only guard) reads through extractStopsFromPlan.
++it('Stop extraction reads every city block as main does in every consumer', () => {
+   const names = ['Vienna', 'Salzburg', 'Vienna'];
+-  const plan = '# Vienna2027\n## Route\n### Belvedere\n# Salzburg\n### Fortress\n# VIENNAWEEKEND\n### Day 1\n#### Prater\nWheel';
+-  expect(cityBlock(plan, 'Vienna', names)).toContain('#### Prater');
+-  expect(JSON.stringify(plansByCity(plan, names).find((s) => s.city === 'Vienna'))).toContain('Prater');
+-  const read = (text: string) => extractStopsFromPlan(text, names).map((c) => [c.name, c.city]);
+-  expect(read(plan)).toEqual([['Belvedere', 'Vienna'], ['Fortress', 'Salzburg'], ['Prater', 'Vienna']]);
+-  // Renaming it is a route change, not formatting.
+-  expect(read(plan.replace('Prater', 'Prater Park'))).not.toEqual(read(plan));
+-  // Places beside day headings, or under a Route, read as before.
+-  expect(read('# Vienna\n### Day 1\n### Prater\n### Belvedere')).toEqual([['Prater', 'Vienna'], ['Belvedere', 'Vienna']]);
+-  expect(read('# Vienna\n## Route\n### Day 1\n#### Prater')).toEqual([['Prater', 'Vienna']]);
+-  for (const [layout, additional] of [
+-    ['### Coffee House\n### Day 1\n#### Prater', []],
+-    ['## Route\n### Coffee House\n### Day 1\n#### Prater', []],
+-    ['## Day 1\n### Coffee House\n### Day 2\n#### Prater', []],
+-    ['## Route\n### Coffee House\n### Day 1\n#### Prater\n### Day 2\n#### Other place', [['Other place', 'Vienna']]],
+-  ] as const) {
+-    const returned = plan.slice(0, plan.indexOf('### Day 1')) +
+-      layout.replace('#### Prater', '#### Prater\nAnchor: Wheel');
+-    expect(read(returned)).toEqual([
+-      ['Belvedere', 'Vienna'], ['Fortress', 'Salzburg'], ['Coffee House', 'Vienna'], ['Prater', 'Vienna'], ...additional,
+-    ]);
+-    expect(read(returned.replace('Prater', 'Augarten'))[3]).toEqual(['Augarten', 'Vienna']);
+-    const prater = { id: 'prater', name: 'Prater', cityId: null } as Stop;
+-    expect(newStopCandidates(returned, [prater], names).map((candidate) => candidate.name))
+-      .toEqual(['Belvedere', 'Fortress', 'Coffee House', ...additional.map(([place]) => place)]);
+-    expect(guideBackfill(returned, [prater], names))
+-      .toEqual([{ id: 'prater', patch: { guide: { anchor: 'Wheel' } } }]);
+-  }
+-  const route = '## Route\n### Coffee House';
+-  const otherSection = '## Cultural insight moments\n### Day 9\n#### Imagined place';
+-  const prefix = plan.slice(0, plan.indexOf('### Day 1'));
+-  for (const day of ['## Day 2\n### Prater', '## Day 2\n### Day 3\n#### Prater']) {
+-    for (const parts of [[route, day], [day, route]]) {
+-      const returned = prefix + parts.map((part) =>
+-        part === day ? `${part}\nAnchor: Wheel` : part,
+-      ).join('\n') + `\n${otherSection}`;
+-      const expected = parts.map((part) => part === day ? 'Prater' : 'Coffee House');
+-      expect(read(returned)).toEqual([
+-        ['Belvedere', 'Vienna'], ['Fortress', 'Salzburg'], ...expected.map((place) => [place, 'Vienna']),
+-      ]);
+-      expect(read(returned.replace('Prater', 'Augarten')).slice(2)).toEqual(
+-        expected.map((place) => [place === 'Prater' ? 'Augarten' : place, 'Vienna']),
+-      );
+-      expect(newStopCandidates(returned, [], names).map((candidate) => candidate.name).slice(2))
+-        .toEqual(expected);
+-      expect(guideBackfill(returned, [{ id: 'prater', name: 'Prater', cityId: null } as Stop], names))
+-        .toEqual([{ id: 'prater', patch: { guide: { anchor: 'Wheel' } } }]);
+-    }
+-  }
+-
+-  // Review 11: a place directly inside a day, at whatever level, reads whole,
+-  // nested details included, exactly as it does under a Route.
+-  const visit = (depth: number) => `${'#'.repeat(depth)} Visit details\nAnchor: Big wheel\n` +
+-    'Book ahead: Wheel tickets\nLocation: 48.2166, 16.3958\n- [ ] Ride at dusk';
+-  const place = (depth: number) => `${'#'.repeat(depth)} Prater\n${visit(depth + 1)}`;
+-  const whole = {
+-    name: 'Prater', checklist: [{ text: 'Ride at dusk', done: false }], lat: 48.2166, lng: 16.3958,
+-    guide: { anchor: 'Big wheel' }, bookAhead: 'Wheel tickets', city: 'Vienna',
+-  };
+-  const praterOf = (text: string) => extractStopsFromPlan(text, names).find((c) => c.name === 'Prater');
+   const cities = names.map((name) => ({ name }) as City);
+-  const known = { id: 'prater', name: 'Prater', cityId: null } as Stop;
+-  for (const layout of [
+-    `${route}\n${place(3)}`, // the control: under Route
+-    `${route}\n## Day 2\n${place(3)}`,
+-    `## Day 2\n${place(3)}\n${route}`,
+-    `${route}\n## Day 2\n${place(4)}`,
+-    `## Day 2\n${place(4)}\n${route}`,
+-    `## Day 1\n### Coffee House\n## Day 2\n${place(3)}`,
+-    `## Day 1\n### Coffee House\n## Day 2\n${place(4)}`,
+-    `${route}\n### Day 2\n${place(4)}`,
+-    `${route}\n### Day 2\n${place(5)}`,
+-    `## Route\n${place(4)}\n### Coffee House`, // directly inside Route, a level skipped
+-  ]) {
+-    const returned = prefix + layout;
+-    expect(praterOf(returned)).toMatchObject(whole);
+-    expect(praterOf(returned)?.notes).toMatch(/^#+ Visit details$/);
+-    expect(read(returned).slice(2).map(([name]) => name).sort()).toEqual(['Coffee House', 'Prater']);
+-    for (const [from, to] of [['Wheel tickets', 'Tower tickets'], [' Prater', ' Prater Park'], ['dusk', 'dawn'], ['16.3958', '16.3959']])
+-      expect(samePlanPlaces(returned, returned.replace(from, to), cities)).toBe(false);
+-    expect(newStopCandidates(returned, [known], names).map((c) => c.name)).toEqual(['Belvedere', 'Fortress', 'Coffee House']);
+-    expect(guideBackfill(returned, [known], names)).toEqual([{
+-      id: 'prater', patch: { lat: 48.2166, lng: 16.3958, guide: { anchor: 'Big wheel' }, bookAhead: 'Wheel tickets' },
+-    }]);
+-  }
+-  // With no heading inside a Route, plain headings read as before: each its own text.
+-  expect(praterOf(`${prefix}### Coffee House\n${place(3)}`)).toEqual({
+-    name: 'Prater', notes: '', checklist: [], city: 'Vienna',
+-  });
++  const read = (text: string) => extractStopsFromPlan(text, names).map((c) => [c.name, c.city]);
++  // A returning city under qualified headings, one visit read flat and the
++  // other through its Route: both visits are Vienna's, and a Route place keeps
++  // its nested details.
++  const plan = '# A morning in Vienna\n### Belvedere\nGarden side\n### Naschmarkt\nMarket\n' +
++    '# Salzburg\n## Route\n### Fortress\n# ViennaWeekend, day two\n## Route\n### Prater\nWheel\n' +
++    '### Hofburg\nPalace\n#### Visit details\nAnchor: Courtyard\nBook ahead: Treasury tickets\n- [ ] Sisi rooms';
++  expect(read(plan)).toEqual([
++    ['Belvedere', 'Vienna'], ['Naschmarkt', 'Vienna'], ['Fortress', 'Salzburg'], ['Prater', 'Vienna'], ['Hofburg', 'Vienna'],
++  ]);
++  const hofburg = { id: 'h', name: 'Hofburg', cityId: null, checklist: [] } as unknown as Stop;
++  expect(newStopCandidates(plan, [hofburg], names).map((c) => c.name))
++    .toEqual(['Belvedere', 'Naschmarkt', 'Fortress', 'Prater']);
++  expect(guideBackfill(plan, [hofburg], names))
++    .toEqual([{ id: 'h', patch: { guide: { anchor: 'Courtyard' }, bookAhead: 'Treasury tickets' } }]);
++  for (const [from, to] of [['Treasury', 'Crown'], ['Naschmarkt', 'Karmelitermarkt'], ['Wheel', 'Big wheel']])
++    expect(samePlanPlaces(plan, plan.replace(from, to), cities)).toBe(false);
++  expect(samePlanPlaces(plan, plan.replace('# Salzburg', '# Salzburg\nTwo nights.'), cities)).toBe(true);
+ 
+-  // Review 12: a Route that holds only an overview, a list or empty days has
+-  // no place in it, so the block reads flat as on main and 2ddc52c (a Route
+-  // heading the old reading counted stays a place: a Stop may carry its name).
+-  // A Route-level heading beside a day is a place only once a day, or the
+-  // days' child level, holds one (review 9's Coffee House rows above).
+-  const glance = '## The route at a glance\nBelvedere, Naschmarkt, Prater.\n## Places\n### Belvedere\nUpper palace\n' +
+-    '### Naschmarkt\nMarket\n### Prater\nWheel\nBook ahead: Wheel tickets';
+-  const listed = '## Route\n1. Belvedere\n2. Prater\n## Belvedere\nUpper palace\n## Prater\nWheel\nBook ahead: Wheel tickets';
+-  const emptyDay = '## Route\n### Day 1\nBelvedere, then Prater.\n## Belvedere\nUpper palace\n## Prater\nWheel\nBook ahead: Wheel tickets';
+-  // An empty Route beside a day with a place: the day's place and its siblings, as at 2ddc52c.
+-  const besideDay = '## Route\nBelvedere, then Prater.\n## Day 1\n### Belvedere\nUpper palace\n## Prater\nWheel\nBook ahead: Wheel tickets';
+-  for (const [text, city, places] of [
+-    [`# Vienna\n${glance}`, 'Vienna', ['Belvedere', 'Naschmarkt', 'Prater']],
+-    [`# Vienna\n${listed}`, 'Vienna', ['Route', 'Belvedere', 'Prater']],
+-    [listed, undefined, ['Route', 'Belvedere', 'Prater']],
+-    [`# Vienna\n${emptyDay}`, 'Vienna', ['Route', 'Belvedere', 'Prater']],
+-    [`# Vienna\n${besideDay}`, 'Vienna', ['Route', 'Belvedere', 'Prater']],
+-    [`# Vienna\n${emptyDay.replace('## Route\n', '## Route\n### Overview\nTwo days on foot.\n')}`, 'Vienna', ['Route', 'Belvedere', 'Prater']],
++  // Each sealed counterexample, with main's places. No layout gains a place
++  // main did not read, and changing a place that is read is a route change.
++  for (const [text, places] of [
++    // Review 14: a day inside another section, with and without a city heading.
++    ['# Vienna\n## Places\n### Belvedere\n## Cultural insight moments\n### Day 9\n#### Imagined place\nBook ahead: Hypothetical ticket', ['Belvedere']],
++    ['## Places\n### Belvedere\n## Cultural insight moments\n### Day 9\n#### Imagined place\nBook ahead: Hypothetical ticket', ['Belvedere']],
++    ['# Vienna\n## Route\n### Belvedere\n## Cultural insight moments\n### Day 9\n#### Imagined place', ['Belvedere']],
++    // Review 14: a Route or Stops of day dividers beside a standalone day.
++    ['## Route\n### Day 1\n## Day 2\n### Belvedere', ['Belvedere']],
++    ['## Stops\n### Day 1\n## Day 2\n### Belvedere', ['Belvedere']],
++    // Review 13: days as dividers between a Route's own places; the Route is never a place.
++    ['# Vienna\n## Route\nTwo easy days on foot.\n### Day 1\nRingstrasse side.\n### Belvedere\nUpper palace\n### Day 2\nLeopoldstadt.\n### Prater\nWheel', ['Belvedere', 'Prater']],
++    ['## Stops\n### Day 1\n### Belvedere\nUpper palace\n### Prater\nWheel', ['Belvedere', 'Prater']],
++    // Review 12: a Route of only an overview or a list reads its sibling headings, as main did.
++    ['# Vienna\n## The route at a glance\nBelvedere, Prater.\n## Places\n### Belvedere\nUpper palace\n### Prater\nWheel', ['Belvedere', 'Prater']],
++    ['# Vienna\n## Route\n1. Belvedere\n2. Prater\n## Belvedere\nUpper palace\n## Prater\nWheel', ['Route', 'Belvedere', 'Prater']],
++    // Main's limits, kept. A place under a day outside a Route, or under a day
++    // beside one, is not read. A Route with days reads only the level below its
++    // days, whichever section the day sits in.
++    ['# VIENNAWEEKEND\n### Day 1\n#### Prater\nWheel', []],
++    ['# Vienna\n## Route\n### Coffee House\n## Day 2\n### Prater\n#### Visit details\nAnchor: See the wheel', ['Coffee House']],
++    ['## Route\n### Prater\n## Day 1\n#### Transport Museum\nBook ahead: Museum tickets', ['Prater']],
++    ['## Route\n### Prater\n### Day 1\n#### Transport Museum\nBook ahead: Museum tickets', ['Transport Museum']],
++    ['## Route\n### Belvedere\n#### Cultural insight moments\n##### Day 9\n###### Imagined place', ['Imagined place']],
+   ] as const) {
+-    expect(extractStopsFromPlan(text, names).map((c) => [c.name, c.city])).toEqual(places.map((p) => [p, city]));
+-    expect(praterOf(text)).toMatchObject({ notes: 'Wheel', bookAhead: 'Wheel tickets' });
+-    for (const [from, to] of [['Prater\nWheel', 'Prater Park\nWheel'], ['Wheel tickets', 'Night tickets']])
+-      expect(samePlanPlaces(text, text.replace(from, to), cities)).toBe(false);
+-    expect(newStopCandidates(text, [known], names).map((c) => c.name)).toEqual(places.filter((p) => p !== 'Prater'));
+-    expect(guideBackfill(text, [known], names)).toEqual([{ id: 'prater', patch: { bookAhead: 'Wheel tickets' } }]);
+-  }
+-  // Main read a place at the days' child level under a Route-level heading. It
+-  // now rides inside that heading, so changing it is still a route change.
+-  const underOverview = '# Vienna\n## Route\n### Day 1\nOn foot.\n### Overview\n#### Prater\nWheel\nBook ahead: Wheel tickets';
+-  expect(extractStopsFromPlan(underOverview, names).map((c) => c.name)).toEqual(['Overview']);
+-  for (const [from, to] of [['Prater\nWheel', 'Prater Park\nWheel'], ['Wheel tickets', 'Night tickets']])
+-    expect(samePlanPlaces(underOverview, underOverview.replace(from, to), cities)).toBe(false);
+-
+-  // Review 13: days used as dividers between a Route's own places read as on
+-  // main. A ### outside a day sets the level, so the Route heading (or Stops,
+-  // which cleans to "s") is never invented as a place.
+-  const legs = [{ id: 'v', name: 'Vienna' }, { id: 't', name: 'Tirana' }] as City[];
+-  const legNames = legs.map((c) => c.name);
+-  const fromMain = [
+-    { id: 'b', name: 'Belvedere', cityId: 'v' }, { id: 'p', name: 'Prater', cityId: 'v' },
+-    { id: 's', name: 'Skanderbeg Square', cityId: 't' },
+-  ] as Stop[];
+-  const dividers = '# Vienna\n## Route\nTwo easy days on foot.\n### Day 1\nRingstrasse side.\n### Belvedere\nUpper palace\n' +
+-    '### Day 2\nLeopoldstadt.\n### Prater\nWheel\nBook ahead: Wheel tickets\n# Tirana\n## Route\n### Skanderbeg Square\nCentre';
+-  for (const text of [dividers, dividers.replaceAll('## Route', '## Stops')]) {
+-    const read = extractStopsFromPlan(text, legNames);
+-    expect(read.map((c) => [c.name, c.city])).toEqual([['Belvedere', 'Vienna'], ['Prater', 'Vienna'], ['Skanderbeg Square', 'Tirana']]);
+-    expect(read[0].notes).toBe('Upper palace');
+-    expect(scopedCandidates(read, 'Vienna').map((c) => c.name)).toEqual(['Belvedere', 'Prater']);
+-    expect(newStopCandidates(text, fromMain, legNames, cityIds(legs))).toEqual([]);
+-    expect(guideBackfill(text, fromMain, legNames, cityIds(legs))).toEqual([{ id: 'p', patch: { bookAhead: 'Wheel tickets' } }]);
+-    // The Route's intro is formatting; a place's own text is a route change.
+-    expect(samePlanPlaces(text, text.replace('Two easy days', 'Three easy days'), legs)).toBe(true);
+-    expect(samePlanPlaces(text, text.replace('Wheel\n', 'Big wheel\n'), legs)).toBe(false);
++    expect(extractStopsFromPlan(text, names).map((c) => c.name)).toEqual(places);
++    expect(newStopCandidates(text, [], names).map((c) => c.name)).toEqual(places);
++    for (const place of places)
++      expect(samePlanPlaces(text, text.replace(`# ${place}`, `# ${place} Park`), cities)).toBe(false);
+   }
+-  const plain = '## Route\n### Day 1\n### Belvedere\nUpper palace\n### Prater\nWheel';
+-  expect(extractStopsFromPlan(plain).map((c) => [c.name, c.city])).toEqual([['Belvedere', undefined], ['Prater', undefined]]);
+-  // Siblings: a standalone day beside the dividers, and a Route-level place
+-  // that keeps its nested Visit details.
+-  expect(extractStopsFromPlan(`${plain}\n## Day 3\n### Augarten\nPorcelain`).map((c) => c.name)).toEqual(['Belvedere', 'Prater', 'Augarten']);
+-  const details = plain.replace('Upper palace', 'Upper palace\n##### Visit details\nAnchor: Upper palace');
+-  expect(extractStopsFromPlan(details).map((c) => c.name)).toEqual(['Belvedere', 'Prater']);
+-  expect(extractStopsFromPlan(details)[0]).toMatchObject({ guide: { anchor: 'Upper palace' } });
+-
+-  // A trip extracted before this reading: the previous fallback read a day's
+-  // place without its nested details, and missed a place a level down. The
+-  // first revision fills only what the traveller left as the plan wrote it.
+-  const upgraded = `${prefix}## Day 1\n### Prater\nWheel\n${visit(4)}\n### Hofburg\nPalace\n${visit(4)}` +
+-    '\n## Day 2\n#### Augarten\nPorcelain';
+-  const [, , nextPrater, nextHofburg] = extractStopsFromPlan(upgraded, names);
+-  const before = (name: string, notes: string) =>
+-    ({ id: name, name, notes, cityId: null, checklist: [], planSource: { name, notes, checklist: [], city: 'Vienna' } }) as unknown as Stop;
+-  const left = { ...before('Prater', 'Wheel'), visited: true, checklist: [{ id: 'own', text: 'Photo', done: true }] };
+-  const edited = {
+-    ...before('Hofburg', 'Palace'), notes: 'My notes', bookAhead: 'Booked already', guide: { anchor: 'Mine' }, lat: 1, lng: 2,
+-  };
+-  expect(revisedStop(left, nextPrater)).toMatchObject({
+-    notes: 'Wheel\n\n#### Visit details', guide: { anchor: 'Big wheel' }, bookAhead: 'Wheel tickets',
+-    lat: 48.2166, lng: 16.3958, visited: true,
+-    checklist: [{ id: 'own', text: 'Photo', done: true }, { text: 'Ride at dusk', done: false, fromPlan: true }],
+-  });
+-  expect(revisedStop(edited, nextHofburg)).toMatchObject({
+-    notes: 'My notes', bookAhead: 'Booked already', guide: { anchor: 'Mine' }, lat: 1, lng: 2,
+-    checklist: [{ text: 'Ride at dusk', done: false, fromPlan: true }],
+-  });
+-  expect(newStopCandidates(upgraded, [left, edited], names).map((c) => c.name))
+-    .toEqual(['Belvedere', 'Fortress', 'Augarten']);
++  // A place main does not read is plan text: Edit plan saves a change to it
++  // as formatting, and no Stop changes, exactly as no review could change one.
++  const unread = '# VIENNAWEEKEND\n### Day 1\n#### Prater\nWheel\nBook ahead: Wheel tickets';
++  expect(samePlanPlaces(unread, unread.replace('Wheel tickets', 'Night tickets'), cities)).toBe(true);
+ });
+ 
++// Family "Scoped plan text agrees with the reviewed scope and saved base".
++// A one-city write may change only that city's one block, or add one. Reading
++// stays generous; this write refuses whenever it cannot show that, and the
++// draft stays with the traveller. Each row is a counterexample from a sealed
++// review of this lane (or its everyday sibling) with its required outcome.
+ describe('a one-city write changes only its own block, or refuses', () => {
+   const vt = ['Verona', 'Tirana'];
+   const saved = 'Overview  \r\n\r\n# Verona\r\n## Route\r\n### Arena\r\nold  \r\n\r\n# Tirana\r\n## Route\r\n### Pyramid\r\n';
 ```
 
 **Paths the rework touched:**
@@ -312,57 +703,15 @@ index 1f4d7c760d03a0836bb2d5c5c6ca6fa1965bc679..8538486b846916a7da918e8b0ce20c0c
 - `README.md`
 - `docs/iphone-mac-acceptance.md`
 - `src/lib/stops.ts`
+- `tests/e2e/plan-capture-revision.spec.ts`
 - `tests/unit/headings.test.ts`
 
 **The builder's rework commit messages — claims and references for independent verification:**
 
 ```
-3551522 Never invent a Route place when days divide its places
+64d15f4 Revise one city safely, tidy Finder duplicates, and keep the itinerary close while travelling
 
-Review 13 follows 3dab6bc. The repeated-city family came back.
-
-Invariant: outside the documented "heading directly inside a Route or a
-day" reading, extraction gives exactly the places main read, in every
-consumer. None is lost, no structural heading is invented, and a changed
-place is never text-only.
-
-What the last proof missed: my sweep compared only lost names, so a
-gained place was invisible. The named test had day dividers without a
-Route, never under one. With ## Route / ### Day 1 / ### Belvedere /
-### Day 2 / ### Prater, 3dab6bc read the block flat but picked level 2.
-A ### directly under a Route counted as grouped, so the Route heading
-became a place: "Route", or "s" for ## Stops.
-
-Fix, in extractFromBlock's flat branch, one condition: a ### outside a
-day sets the level, as on main. Day places are still read beside it
-(review 9/10), and a heading directly inside a Route or a day still
-carries its nested details. The rule for when a Route holds a place is
-unchanged.
-
-Consumers: one choke point, extractStopsFromPlan.
-- PlanRevision whole-trip, one-city and Review Stops (scopedCandidates)
-- savePlanRevision (listed, previous, planMatches, planRetained)
-- Extract (StopsTab extractable, importStopsFromPlan, newStopCandidates)
-- guideBackfill
-- samePlanPlaces (PlanTab label, PlanRevision text-only path, save guard)
-
-Proof, in "reads a returning city's day-nested places in every
-consumer":
-- The reviewer's Vienna/Tirana dividers, the ## Stops variant and the
-  version without city headings.
-- Through scopedCandidates, newStopCandidates against Stops from main on
-  their legs, guideBackfill, and samePlanPlaces: a Route-prose edit is
-  formatting, a place edit is not.
-- Siblings: a standalone day beside the dividers, and a Route-level place
-  whose nested Visit details sit levels down.
-- The rows fail on 3dab6bc with [Route, Belvedere, Prater, ...].
-
-Baseline comparison (scratch, not committed): a whol
-… (truncated)
-
-5b2e620 Record passing Check for the review-13 rework
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+7319e6d Revise one city safely, tidy Finder duplicates, and keep the itinerary close while travelling
 ```
 
 **Findings from the previous review:**
@@ -371,8 +720,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 [
   {
     "family": "Repeated-city plans remain readable and complete in every consumer",
-    "summary": "P2. Rework 3dab6bc makes the flat fallback invent a place. Invariant: outside the documented 'heading directly inside a Route or day' reading, extraction yields exactly the places main read, in every consumer: none lost, no structural heading invented, and a changed place never text-only. In extractFromBlock (stops.ts:478-498), a Route whose days hold nothing directly under them no longer 'holds a place', so the block reads flat. The flat fallback then picks level 3 only when a ### heading is not grouped (stops.ts:497). A ### directly under a Route counts as grouped, so the depth drops to 2 and the ## Route heading itself becomes a place. A Route with flat day dividers (### Day 1 beside ### Belvedere) now yields a pseudo-place 'Route'. With '## Stops' it is named 's', because cleanName strips 'Stop'. main, 2ddc52c, 7b27cd8 and the review-12 head (8f7e0ca) all read only the real places. Consumers, all through extractStopsFromPlan: PlanRevision whole-trip, one-city and Review Stops from plan list it as a 'New place' and offer only 'Add as a new place' or a match, so Apply creates a 'Route' Stop at the head of the city's route. Extract on an empty Stops list (StopsTab extractable, then importStopsFromPlan) creates it as stop 1. samePlanPlaces now counts an edit to the Route's intro prose as a route change, so PlanTab offers 'Review Stops for whole trip' and Edit plan cannot save it as formatting-only. savePlanRevision (listed, previous) reads the same candidates. guideBackfill is unaffected. This contradicts README:355-358, the acceptance guide row and the follow-stops-and-record-visits proposal: 'the flat fallback prefers ### over ## … as before'. It also breaks the Delta's Keep that plans without city headings behave as today. Untested: headings.test.ts:196 covers day dividers without a Route, never under one. The builder's 108,480-layout sweep counted only lost places, so it could not see a gained one. One possible direction, not a prescription: choose level 3 whenever a ### heading not inside a day exists, as main did, and keep day-grouped places carrying their details. Add flat-day-divider-under-Route rows (with and without a city heading, a ## Stops variant, and a Route-prose edit) to the named proof 'reads a returning city's day-nested places in every consumer', through candidates, samePlanPlaces, newStopCandidates and guideBackfill.",
-    "counterexample": "extractStopsFromPlan('# Vienna\\n## Route\\nTwo easy days on foot.\\n### Day 1\\nRingstrasse side.\\n### Belvedere\\nUpper palace\\n### Day 2\\nLeopoldstadt.\\n### Prater\\nWheel\\n# Tirana\\n## Route\\n### Skanderbeg Square\\nCentre', ['Vienna','Tirana']) gives [Route (notes 'Two easy days on foot.'), Belvedere, Prater, Skanderbeg Square] at HEAD. main, 2ddc52c, 7b27cd8 and 8f7e0ca give [Belvedere, Prater, Skanderbeg Square]. With '## Stops' in place of '## Route', HEAD gives ['s', Belvedere, Prater, Skanderbeg Square]. Without city headings, '## Route\\n### Day 1\\n### Belvedere\\nUpper palace\\n### Prater\\nWheel' gives [Route, Belvedere, Prater] at HEAD and [Belvedere, Prater] on main. On a trip whose Stops came from main (Belvedere and Prater on Vienna's leg, Skanderbeg Square on Tirana's), newStopCandidates returns ['Route'] and the Vienna-scoped candidates are [Route, Belvedere, Prater]. samePlanPlaces(plan, plan with 'Two easy days' changed to 'Three easy days') is false at HEAD and true at 8f7e0ca. Sweep of 222,300 layouts (Route, Stops, Day 1, Day 2, Overview and place headings, levels 2-4, up to four headings, with and without a city heading): 1,304 layouts where main reads a real place gain a 'Route' or 's' pseudo-place that neither 7b27cd8 nor 8f7e0ca produced. Checked and not part of this finding: the besideDay row ('## Route / ## Day 1 / ### Belvedere' gives [Route, Belvedere]), which 2ddc52c already read and the test asserts on purpose; the documented skipped-level losses; 12 five-heading day-inside-a-day layouts; and the disclosed Overview nesting. Every one of these is a route change, never text-only."
+    "summary": "P2. Stop extraction must keep unrelated day headings out of the route, preserve real places, and treat edits to their details as route changes. At src/lib/stops.ts:472–509 the flat fallback admits any immediate child of a Day, even under an unrelated section. It also treats an empty Route as a Stop when the only ### place is inside a standalone day. The grouped branch can split an unrelated day out of a place's details, and the standalone-day filter drops real names such as Transport Museum. Plan and Research paste, saved-plan review, Extract, Apply, new-place detection, guide backfill and the formatting-only guard share these candidates. A false candidate with Book ahead text can create a derived booking need. Extend the exact test reads a returning city's day-nested places in every consumer across flat and grouped layouts, with and without city headings, through those consumers.",
+    "counterexample": "With each heading on its own line, # Vienna / ## Places / ### Belvedere / ## Cultural insight moments / ### Day 9 / #### Imagined place, then Book ahead: Hypothetical ticket, yields [Belvedere, Imagined place] at 5b2e620 and [Belvedere] at cfe3ec5. An unrelated text edit then fails samePlanPlaces. The same promotion occurs with no city heading, an overview-only or list-only Route, or a Route of day dividers. ## Route / ### Day 1 / ## Day 2 / ### Belvedere yields [Route, Belvedere] at HEAD and [Belvedere] at baseline. A ## Stops alias yields [s, Belvedere]. ## Route / ### Belvedere / #### Cultural insight moments / ##### Day 9 / ###### Imagined place splits the unrelated detail into a separate Stop. ## Route / ### Prater / ## Day 1 / #### Transport Museum omits the museum and treats editing its booking line as text-only, while the same museum under a day inside Route is extracted. The exact previous rejection and the active-Route control with a separate Cultural insight moments block are fixed or clean."
   }
 ]
 ```
@@ -384,7 +733,7 @@ Verify each prior finding's FAMILY across every consumer in the repository.
 ## Check against the contract
 
 - [ ] **ac-1** — At the savePlanRevision boundary, exercised through Playwright, apply an explicit one-city revision on a three-city trip with manual order, a hand-added place mid-route, a personal note, a ticked item, an off-route place, a returned place and a visited place with a Moment outside scope. The saved preamble and out-of-scope Markdown are exact. Unaffected Stops keep every field and route state and their relative order, with only order numbers allowed to change. No other city's Stop is offered or accepted as a match, including a legacy unassigned Stop whose plan source identifies that city. On Vienna–Salzburg–Vienna, revising Salzburg preserves every Vienna place, including unassigned examples, and both saved Vienna blocks in their original positions. A stale base or changed Stops/legs refuses Apply atomically and leaves the draft available. In-scope reconciliation retains matching, personal data and visit history. _(proof: manual:Playwright journeys gate "an explicitly scoped revision preserves every other city's plan and Stops" in tests/e2e/plan-capture-revision.spec.ts)_
-- [ ] **ac-2** — On Verona–Tirana, Plan tab > Paste revised plan requires a City or Whole trip choice even for an answer with a clear Verona heading, and the prompt's Verona action supplies that city directly. From the same saved state, both city paths save the same text and Stops for a compatible one-block answer with introductory prose; Tirana's text, booking, personal note, visited Stop and Moment are preserved. Headingless answers work after a city is chosen. A mislabelled or mixed-case ambiguous heading, a multi-block paste or a city visited on several legs cannot be applied as one city; neither can an answer or replaced block holding raw HTML or a heading that names another city as rendered, nor a change that would make any other part of the plan render differently. Preserve the draft and require corrected text or an explicit whole-trip choice. Whole-trip review retains the submitted structure and existing reconciliation. On a legacy Vienna–Salzburg–Vienna plan with qualified headings and mixed Route and fallback sections, the Plan filter and city prompt include both Vienna visits; Stop extraction includes their places and derived plan needs remain settled for written cities. A formatting-only Edit plan that leaves the extracted candidates the same saves the submitted Markdown verbatim with no Stop writes; route-changing full-plan edits require explicit whole-trip review. Review Stops from plan uses the saved text. Also refuse a one-city Apply when an authored in-page link in the preamble or any other block points into the city being revised before or after the proposed change, even if the link and target heading look unchanged. Keep the draft and offer explicit whole-trip review. A link that keeps its target in unaffected content and the app-generated contents list can still work during a successful one-city replacement. _(proof: manual:Playwright journeys gate "both paste routes honour explicit scope and keep the plan structure" in tests/e2e/plan-capture-revision.spec.ts)_
+- [ ] **ac-2** — On Verona–Tirana, Plan tab > Paste revised plan requires a City or Whole trip choice even for an answer with a clear Verona heading, and the prompt's Verona action supplies that city directly. From the same saved state, both city paths save the same text and Stops for a compatible one-block answer with introductory prose; Tirana's text, booking, personal note, visited Stop and Moment are preserved. Headingless answers work after a city is chosen. A mislabelled or mixed-case ambiguous heading, a multi-block paste or a city visited on several legs cannot be applied as one city; neither can an answer or replaced block holding raw HTML or a heading that names another city as rendered, nor a change that would make any other part of the plan render differently. Preserve the draft and require corrected text or an explicit whole-trip choice. Whole-trip review retains the submitted structure and existing reconciliation. On a legacy Vienna–Salzburg–Vienna plan with qualified headings, one Vienna visit written as flat place headings and the other under a Route section, the Plan filter and city prompt include both Vienna visits. Stop extraction reads every city block, tags each visit's places Vienna, and within each block extracts exactly the places main (cfe3ec5) extracts; derived plan needs remain settled for written cities. A formatting-only Edit plan that leaves the extracted candidates the same, including a change to text main's extraction does not read as a place, saves the submitted Markdown verbatim with no Stop writes; route-changing full-plan edits require explicit whole-trip review. Review Stops from plan uses the saved text. Also refuse a one-city Apply when an authored in-page link in the preamble or any other block points into the city being revised before or after the proposed change, even if the link and target heading look unchanged. Keep the draft and offer explicit whole-trip review. A link that keeps its target in unaffected content and the app-generated contents list can still work during a successful one-city replacement. _(proof: manual:Playwright journeys gate "both paste routes honour explicit scope and keep the plan structure" in tests/e2e/plan-capture-revision.spec.ts)_
 - [ ] **ac-3** — Recovery: from the affected state (planText missing Tirana; Tirana Stops off the route, one visited with a Moment), pasting Tirana's plan through the scoped paste puts the same Stop ids back on the route with visits, notes and the Moment link intact, and creates no duplicate Stops. _(proof: manual:Playwright journeys gate "re-pasting a lost city brings its kept-off-route places back with their visits" in tests/e2e/plan-capture-revision.spec.ts)_
 - [ ] **ac-4** — Compare the same saved Finder CSV with its numbered JupyterLab Tab view copy. All supported rows match field for field except generated option IDs, including literal quotes. The Tab view preserves numbered physical lines of quoted multiline cells and requires a complete numbered row and the complete results header before caption filtering or unfinished-search skipping, so a numbered caption, a row clipped after a valid date or flight, or a header clipped with its rows is refused with its line and the saved CSV fallback. A structurally complete unfinished-search row still counts as skipped. A stray tab in a comma cell is refused before import. A TAB-led copy of cells (JupyterLab's Comma view, or pandas to_clipboard) is refused whole, naming the Tab view and the saved CSV, because a TAB inside a cell cannot be told from a cell boundary. Preserve existing price-map and old-format refusals. _(proof: reads a finder copy with a row number and tab before each comma line)_
 - [ ] **ac-5** — Seed two numbered Nantes, France destinations with different research and option notes, overlapping option IDs, a numbered Nantes in another country, and an unrelated control. Home lists the three originals under Earlier Finder imports with clean labels and known countries. Each destination opens separately and retains research viewing and editing, option comparison, editing and choosing. Choosing a legacy option creates a new trip with a clean city name and the original destination and option IDs. Previously saved trips retain their data. The research prompt claims a previous visit only for a destination with no country, from a completed trip to its city chosen from it or from no destination; a destination with a country claims none, because no trip records a country and an older device can add one after the trip was chosen. Chosen indicators, removal warnings and trip research links use the original destination and option pair; legacy destination-only links still open the original research. Opening the disclosure and records makes no data writes to destinations, options, trips or backup/sync records. A fresh import where only numbered records match creates one clean destination; re-importing the same results refreshes that clean destination and preserves its option IDs and notes. The numbered destinations, their contents and links stay as stored through new imports; the other country and control stay separate. Prove this at the normal Finder preview and import entry point with synthetic data. _(proof: manual:Playwright journeys gate "earlier Finder destinations stay usable and repeat imports refresh the clean destination" in tests/e2e/opportunities.spec.ts)_
@@ -452,10 +801,6 @@ Opening an earlier Finder entry reads the original destination. Backup and resto
 
 Rule actions read the stored legs. Reword and recovery editors retain their draft until saved or cancelled. Preparation and documents use a recorded start or a timely, confirmed ride.
 
-## follow-stops-and-record-visits — truth-proposed
-
-Extraction, saved-plan Review Stops, new-place detection and guide backfill share the ordered Stop candidates. An independent Day section contributes places before or after Route; a day under an unrelated section does not.
-
 ## consider-destinations-and-choose-trip — truth-proposed
 
 Paste and file selection use the opening header to select one format. Notes cannot start a second table. A truncated numbered header reports its physical line with the saved CSV fallback. Destination and option identities stay as stored.
@@ -467,6 +812,10 @@ Steps: 1
 Plan and Research share the same preview and Apply guard. A written jump from retained content into the selected city requires whole-trip review whether it already resolves there or the edit would create that target. Other plan links and the generated contents list remain usable. A refusal keeps the draft and leaves the saved plan and Stops untouched.
 
 Steps: 2, 3
+
+## follow-stops-and-record-visits — truth-proposed
+
+Extraction, saved-plan Review Stops, new-place detection and guide backfill share the ordered Stop candidates. Every city block, each visit of a returning city included, is read and tagged with its city; within a block the places are exactly the ones main read.
 
 
 **Gaps between detected and reported:**
