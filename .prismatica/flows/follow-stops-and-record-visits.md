@@ -24,8 +24,9 @@ truth:
         remembered locally for the session, across opening a Stop and returning.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-12-12T00:40:56.666Z
+        method: manual
+        at: 2026-12-12T16:48:23.636Z
+        commit: 2d9eeaa8ae84a1cf1bf13a16c6927e5f586cacf1
     - actor: Traveller
       action: Open directions for a Stop with a pin.
       shows: Google Maps opens for the destination.
@@ -33,8 +34,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:03:35.590Z
-        commit: 476b6fb1ae9c952ce0e4fc2843325aed30c4bc4e
+        at: 2026-12-12T16:48:23.636Z
+        commit: 2d9eeaa8ae84a1cf1bf13a16c6927e5f586cacf1
     - actor: Traveller
       action: Mark a visit, correct its time, or edit notes, checklist and photos.
       shows: Saved feedback and the Visited view show the recorded history; a photo
@@ -45,8 +46,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:03:35.590Z
-        commit: 476b6fb1ae9c952ce0e4fc2843325aed30c4bc4e
+        at: 2026-12-12T16:48:23.636Z
+        commit: 2d9eeaa8ae84a1cf1bf13a16c6927e5f586cacf1
   endsWith: Actual visits are recorded while the planned order remains distinct.
   variations:
     - name: Add a place by hand
@@ -169,4 +170,3 @@ _none stated_
 ## Involves
 
 _not specified_
-
