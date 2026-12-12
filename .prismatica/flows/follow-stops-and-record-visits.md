@@ -13,14 +13,19 @@ truth:
   steps:
     - actor: Traveller
       action: Open the list or map, choose a city and open a Stop.
-      shows: Planned order, notes, visit guidance, checklists and available pins
-        appear.
-      changes: The chosen view is remembered locally.
+      shows: On a multi-leg route, each leg has a heading with stop and visited
+        counts. A leg with a later leg to follow folds at its own departure or
+        when you set off for a booked ride that meets the departure buffer. A
+        suspect or too-tight ride leaves the fold tied to departure. Untimed
+        legs stay open by default. Reordering opens every group. A planned ride
+        leaves the list open until departure. A confirmed return ticket covering
+        the ride counts as booked.
+      changes: The chosen view, and any fold or unfold the traveller makes, are
+        remembered locally for the session, across opening a Stop and returning.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-28T02:03:35.590Z
-        commit: 476b6fb1ae9c952ce0e4fc2843325aed30c4bc4e
+        method: inferred
+        at: 2026-12-12T00:40:56.666Z
     - actor: Traveller
       action: Open directions for a Stop with a pin.
       shows: Google Maps opens for the destination.
@@ -50,6 +55,21 @@ truth:
         repeated cities are labelled by leg — and sits with that leg's places.
         With several legs and no route it stays unassigned until chosen.
       status: works
+    - name: Extract or review Stops from the saved plan
+      differs: "Extract reads each saved city block, including both visits to a
+        returning city. Extract and Review Stops use trip order when a saved
+        heading matches equal-length city names. Applying the same plan again
+        keeps the existing Stop and its booking instruction in that case. Within
+        a block, the existing Route and fallback rules decide which headings are
+        places. In the fallback, a ### place under ## Day 1 can become a Stop,
+        while a #### place in that layout stays in the plan. A place read inside
+        Route keeps its nested details, including the anchor, booking, location
+        and tasks. Extract checks the current saved plan before adding places or
+        filling guides, and asks the traveller to try again after a change.
+        Re-pasting a missing city can restore an unassigned Stop with its
+        original visit and Moment link when the saved heading identifies its
+        city."
+      status: works
   rules: []
   involves: []
 mechanics:
@@ -64,6 +84,8 @@ mechanics:
     - src/lib/moments.ts
     - src/lib/tz.ts
     - src/lib/db.ts
+    - src/lib/trip-shape.ts
+    - src/lib/headings.ts
   routes:
     - "#/trip/:id/stops"
     - "#/trip/:id/stops/:stopId"
@@ -85,11 +107,16 @@ mechanics:
     - file: tests/e2e/travel-reliability.spec.ts
       steps:
         - 3
+    - file: tests/unit/prep.test.ts
+      steps:
+        - 1
+    - file: tests/e2e/plan-capture-revision.spec.ts
+      steps: []
 approval:
-  hash: 514fa6d9edd3601e194d740a43d0a3d5ea0db7074158fa907b1ff5aa9b9ff9a5
-  at: 2026-11-09T20:00:55.170Z
+  hash: d96c7c529143a5a2825cb2c4b55e45d19e9b27dc2a1ca767cd5d36d315d557c5
+  at: 2026-12-12T16:46:36.073Z
   by: owner
-  signature: 3D6/6MBnleMRDa8NVN6nliyLOLa6SKXpFDt8cvM/fE0+pgVBnkv0Uq0KSZ3BMXYpXGCSBBvXzIr668nHbQOtCw==
+  signature: BKmVIZYyO/cAxwD6FXcUuENBeqowlpZzlIBN3+RnAGAKvrywXxUrt3hjI6iM0eHhVuXLND7KU59tWg1+Unj7BA==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -98,7 +125,7 @@ approval:
 
 # Follow Stops and record visits
 
-_Works now · approved 2026-11-09T20:00:55.170Z by owner (signed)_
+_Works now · approved 2026-12-12T16:46:36.073Z by owner (signed)_
 
 ## Goal
 
@@ -115,8 +142,8 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Open the list or map, choose a city and open a Stop.
-   - Shows: Planned order, notes, visit guidance, checklists and available pins appear.
-   - Changes: The chosen view is remembered locally.
+   - Shows: On a multi-leg route, each leg has a heading with stop and visited counts. A leg with a later leg to follow folds at its own departure or when you set off for a booked ride that meets the departure buffer. A suspect or too-tight ride leaves the fold tied to departure. Untimed legs stay open by default. Reordering opens every group. A planned ride leaves the list open until departure. A confirmed return ticket covering the ride counts as booked.
+   - Changes: The chosen view, and any fold or unfold the traveller makes, are remembered locally for the session, across opening a Stop and returning.
 
 2. **Traveller** Open directions for a Stop with a pin.
    - Shows: Google Maps opens for the destination.
@@ -133,6 +160,7 @@ Actual visits are recorded while the planned order remains distinct.
 ## Variations
 
 - **Add a place by hand** — The new place joins the leg the planned route ends in (places kept off the route don't count), the only leg, or a leg chosen beside the box — repeated cities are labelled by leg — and sits with that leg's places. With several legs and no route it stays unassigned until chosen. _(Works now)_
+- **Extract or review Stops from the saved plan** — Extract reads each saved city block, including both visits to a returning city. Extract and Review Stops use trip order when a saved heading matches equal-length city names. Applying the same plan again keeps the existing Stop and its booking instruction in that case. Within a block, the existing Route and fallback rules decide which headings are places. In the fallback, a ### place under ## Day 1 can become a Stop, while a #### place in that layout stays in the plan. A place read inside Route keeps its nested details, including the anchor, booking, location and tasks. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
 
 ## Rules
 
@@ -141,3 +169,4 @@ _none stated_
 ## Involves
 
 _not specified_
+

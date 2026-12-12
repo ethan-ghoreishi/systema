@@ -14,39 +14,66 @@ truth:
   steps:
     - actor: Traveller
       action: Choose research preferences and copy a trip or city prompt.
-      shows: A prompt is copied or offered through the copy fallback.
-      changes: Preferences are remembered; the app makes no AI request.
+      shows: Saved app defaults describe the current party. The editor uses literal
+        companions edits in preview, city copy, whole-trip copy and download,
+        including after saving by copying.
+      changes: Copy saves only the answers changed on this screen over the currently
+        stored trip. The app makes no AI request.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-28T02:04:15.283Z
-        commit: 8d86fa4900189dbfd673209f07fe2ce9c6f31f03
+        method: inferred
+        at: 2026-12-11T21:25:21.550Z
     - actor: Traveller
-      action: Run the prompt outside Systema and paste the answer, or edit the
-        existing plan.
-      shows: Review Stops shows extracted places, proposed matches and retained
-        places; a place two or more existing records could be is marked and
-        offers only those records (with leg and visit) or a new place.
-      changes: The plan remains a draft until review is applied.
+      action: Run the prompt outside Systema. Paste the answer through the Research
+        prompt’s city action or the Plan tab’s Paste revised plan. You can also
+        use Edit plan on the Plan tab or Review Stops from plan on the Stops
+        tab.
+      shows: "A Plan-tab paste for a multi-city trip asks for one city or the whole
+        trip. The Research city action supplies its city. The review names the
+        scope. A city's plan is every level-1 heading that contains its name,
+        read the same way by the Plan filter, city prompts, plan needs, Stop
+        extraction and revision scope; a returning city's blocks are read
+        together, and a lower heading naming a city stays in its level-1 block.
+        The one-city review refuses and keeps the draft, offering whole-trip
+        review, when a heading at any level in the answer or the replaced block
+        names another city, in the Markdown or as displayed, including names
+        containing invisible characters, when either holds raw HTML, when the
+        rendered page shows a level-1 heading the plan is not read by or any
+        other part of the all-cities view or another city filter would render
+        differently, or an existing plan link would lose or change its
+        destination, or when the city has several blocks or visits. A link
+        written in the overview or another city that would jump into the revised
+        block before or after the edit also requires whole-trip review. Links
+        with stable targets in retained content still work: a jump written in
+        the plan or journal, and the generated contents, scroll to that heading
+        in the view being read and never leave the Plan tab, even when an app
+        heading shares its id. Reopening Edit plan after a saved-plan change, a
+        city paste included, brings back the draft against its original base and
+        offers to load the new saved plan."
+      changes: A city paste replaces only that city's one level-1 block, or adds a
+        missing one, and keeps every other city's text as it was; an added block
+        may get a blank line before it. Edit plan keeps the submitted text.
+        Formatting that yields the same places leaves Stops as saved. Route
+        changes require whole-trip review.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-28T02:04:15.283Z
-        commit: 8d86fa4900189dbfd673209f07fe2ce9c6f31f03
+        method: inferred
+        at: 2026-12-11T21:25:21.550Z
     - actor: Traveller
       action: Decide each ambiguous place, review the other matches and apply the plan.
-      shows: Apply stays unavailable until every ambiguous place is decided; the plan
-        and Stops update together; a failed save retains the draft.
-      changes: Personal edits, visits, photos, bookings and linked Moments are
-        retained; visited places removed from the route stay off it; a new place
-        under a city the trip visits more than once stays unassigned; unticked
-        checklist items the plan wrote and no longer lists are retired, while
-        ticked, hand-added and older items stay.
+      shows: Apply checks the saved plan, Stops and legs, validates the reviewed
+        matches and applies the same rendering checks as preview. A refusal
+        keeps the draft.
+      changes: The revision and reviewed Stops save together. Other cities retain
+        their text, relative order, fields and route state. Matching retains
+        personal edits, visit history, checklists, photos, bookings and Moment
+        links. Re-pasting a missing city can put its original places back on the
+        route. A Stop imported before legs existed can be recovered with its
+        original visit and links when its heading identifies the city.
       assumes: []
       evidence:
-        method: manual
-        at: 2026-11-28T02:04:15.283Z
-        commit: 8d86fa4900189dbfd673209f07fe2ce9c6f31f03
+        method: inferred
+        at: 2026-12-11T21:25:21.550Z
   endsWith: The revised plan and Stops are saved together with personal records retained.
   variations: []
   rules:
@@ -64,6 +91,8 @@ mechanics:
     - src/lib/headings.ts
     - src/lib/copy.svelte.ts
     - src/lib/db.ts
+    - src/lib/needs.ts
+    - src/lib/markdown.ts
   routes:
     - "#/trip/:id/prompt"
     - "#/trip/:id/plan"
@@ -90,11 +119,17 @@ mechanics:
     - file: tests/unit/compat.test.ts
       steps:
         - 3
+    - file: tests/unit/headings.test.ts
+      steps:
+        - 2
+    - file: tests/unit/prompt.test.ts
+      steps:
+        - 1
 approval:
-  hash: 0621827b47f3a23e54170596702cd665d94525599cd4474ab59214954d39c48e
-  at: 2026-11-09T20:00:55.191Z
+  hash: 5d7638843f735afd31b7a44137f3a4234a97f11926a2966e63feb9a6555e992c
+  at: 2026-12-12T16:46:36.095Z
   by: owner
-  signature: 1W3VOPli3sDAcvV3j+9zNip05EGVt0uvwu8HlSBxunpWZCWxkrQsniylL5FMRUy+ZHxc20nJs48gL17aq5+FDg==
+  signature: gSJtrbWOJzV9mw+kY+X5Oq1PQhcIScF1rcznt45vYo3cdkMDQrBrOYU+2RFAy5AorhW/Vv6CuekgnnpG2ymvBw==
   publicKey: |
     -----BEGIN PUBLIC KEY-----
     MCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=
@@ -103,7 +138,7 @@ approval:
 
 # Research and revise a plan
 
-_Works now · approved 2026-11-09T20:00:55.191Z by owner (signed)_
+_Works now · approved 2026-12-12T16:46:36.095Z by owner (signed)_
 
 ## Goal
 
@@ -120,16 +155,16 @@ _nothing extra required_
 ## Steps
 
 1. **Traveller** Choose research preferences and copy a trip or city prompt.
-   - Shows: A prompt is copied or offered through the copy fallback.
-   - Changes: Preferences are remembered; the app makes no AI request.
+   - Shows: Saved app defaults describe the current party. The editor uses literal companions edits in preview, city copy, whole-trip copy and download, including after saving by copying.
+   - Changes: Copy saves only the answers changed on this screen over the currently stored trip. The app makes no AI request.
 
-2. **Traveller** Run the prompt outside Systema and paste the answer, or edit the existing plan.
-   - Shows: Review Stops shows extracted places, proposed matches and retained places; a place two or more existing records could be is marked and offers only those records (with leg and visit) or a new place.
-   - Changes: The plan remains a draft until review is applied.
+2. **Traveller** Run the prompt outside Systema. Paste the answer through the Research prompt’s city action or the Plan tab’s Paste revised plan. You can also use Edit plan on the Plan tab or Review Stops from plan on the Stops tab.
+   - Shows: A Plan-tab paste for a multi-city trip asks for one city or the whole trip. The Research city action supplies its city. The review names the scope. A city's plan is every level-1 heading that contains its name, read the same way by the Plan filter, city prompts, plan needs, Stop extraction and revision scope; a returning city's blocks are read together, and a lower heading naming a city stays in its level-1 block. The one-city review refuses and keeps the draft, offering whole-trip review, when a heading at any level in the answer or the replaced block names another city, in the Markdown or as displayed, including names containing invisible characters, when either holds raw HTML, when the rendered page shows a level-1 heading the plan is not read by or any other part of the all-cities view or another city filter would render differently, or an existing plan link would lose or change its destination, or when the city has several blocks or visits. A link written in the overview or another city that would jump into the revised block before or after the edit also requires whole-trip review. Links with stable targets in retained content still work: a jump written in the plan or journal, and the generated contents, scroll to that heading in the view being read and never leave the Plan tab, even when an app heading shares its id. Reopening Edit plan after a saved-plan change, a city paste included, brings back the draft against its original base and offers to load the new saved plan.
+   - Changes: A city paste replaces only that city's one level-1 block, or adds a missing one, and keeps every other city's text as it was; an added block may get a blank line before it. Edit plan keeps the submitted text. Formatting that yields the same places leaves Stops as saved. Route changes require whole-trip review.
 
 3. **Traveller** Decide each ambiguous place, review the other matches and apply the plan.
-   - Shows: Apply stays unavailable until every ambiguous place is decided; the plan and Stops update together; a failed save retains the draft.
-   - Changes: Personal edits, visits, photos, bookings and linked Moments are retained; visited places removed from the route stay off it; a new place under a city the trip visits more than once stays unassigned; unticked checklist items the plan wrote and no longer lists are retired, while ticked, hand-added and older items stay.
+   - Shows: Apply checks the saved plan, Stops and legs, validates the reviewed matches and applies the same rendering checks as preview. A refusal keeps the draft.
+   - Changes: The revision and reviewed Stops save together. Other cities retain their text, relative order, fields and route state. Matching retains personal edits, visit history, checklists, photos, bookings and Moment links. Re-pasting a missing city can put its original places back on the route. A Stop imported before legs existed can be recovered with its original visit and links when its heading identifies the city.
 
 ## Ends with
 
@@ -146,3 +181,4 @@ _none_
 ## Involves
 
 _not specified_
+
