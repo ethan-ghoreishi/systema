@@ -188,7 +188,8 @@ describe('getting yourself ready', () => {
     const transfer = {
       tz: 'Europe/London',
       at: '2026-12-11T06:30',
-      transferAt: '07:00', transferRef: 'COACH',
+      transferAt: '07:00',
+      transferRef: 'COACH',
       mode: 'flight' as const,
     };
     const returnOnly = trip({ outbound: undefined, startDate: '' });
@@ -213,7 +214,13 @@ describe('getting yourself ready', () => {
   it('starts the trip, and leaves a city, with its booked ride to the airport', () => {
     const at = (wall: string) => Date.parse(`${wall}:00Z`); // London is UTC in December
     const coach = trip({
-      outbound: { at: '2026-12-11T10:00', tz: 'Europe/London', hub: 'STN', transferAt: '06:00', transferRef: 'COACH' },
+      outbound: {
+        at: '2026-12-11T10:00',
+        tz: 'Europe/London',
+        hub: 'STN',
+        transferAt: '06:00',
+        transferRef: 'COACH',
+      },
     });
     expect(tripUnderway(coach, [leg()], at('2026-12-11T05:59'))).toBe(false);
     expect(tripUnderway(coach, [leg()], at('2026-12-11T06:30'))).toBe(true);

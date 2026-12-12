@@ -211,7 +211,10 @@
                 onclick={() => void saveReword(item.label)}
                 disabled={editingSave || !editText.trim()}>Save</button
               >
-              <button class="btn btn--ghost btn--sm" disabled={editingSave} onclick={() => (editing = null)}>Cancel</button
+              <button
+                class="btn btn--ghost btn--sm"
+                disabled={editingSave}
+                onclick={() => (editing = null)}>Cancel</button
               >
             </div>
           {:else}
@@ -314,7 +317,9 @@
         onclick={() => void saveReword()}
         disabled={editingSave || !editText.trim()}>Add as a new line</button
       >
-      <button class="btn btn--ghost btn--sm" disabled={editingSave} onclick={() => (editing = null)}>Cancel</button>
+      <button class="btn btn--ghost btn--sm" disabled={editingSave} onclick={() => (editing = null)}
+        >Cancel</button
+      >
     </div>
   {/if}
   {#if error}<p class="hint hint--warn" role="alert">{error}</p>{/if}
@@ -335,10 +340,14 @@
       {/each}
     </div>
     <div class="cluster">
-      <button class="btn btn--primary btn--sm" onclick={() => void add()} disabled={editingSave || !text.trim()}
-        >Add</button
+      <button
+        class="btn btn--primary btn--sm"
+        onclick={() => void add()}
+        disabled={editingSave || !text.trim()}>Add</button
       >
-      <button class="btn btn--ghost btn--sm" disabled={editingSave} onclick={() => (adding = false)}>Cancel</button>
+      <button class="btn btn--ghost btn--sm" disabled={editingSave} onclick={() => (adding = false)}
+        >Cancel</button
+      >
     </div>
     {#if suggestions.length}
       <span class="section-title">From your other trips</span>

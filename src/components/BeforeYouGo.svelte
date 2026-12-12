@@ -29,7 +29,8 @@
    * Under them, in the same card, the traveller's own list (PersonalPrep): the
    * card shows while either half has something to say.
    */
-  let { trip, cities, needs, now }: { trip: Trip; cities: City[]; needs: Need[]; now: number } = $props();
+  let { trip, cities, needs, now }: { trip: Trip; cities: City[]; needs: Need[]; now: number } =
+    $props();
   const over = $derived(tripIsOver(trip, cities, now));
   const todo = $derived(outstanding(needs));
   const done = $derived(needs.filter((n) => n.done));

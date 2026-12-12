@@ -138,7 +138,8 @@ export function prepareCityRevision(
     }
     // The automatic contents list regenerates both sides of its links together.
     for (const section of [block, nextKept[i]])
-      for (const heading of section.content.querySelectorAll(headings)) heading.removeAttribute('id');
+      for (const heading of section.content.querySelectorAll(headings))
+        heading.removeAttribute('id');
     if (block.innerHTML !== nextKept[i].innerHTML) throw changedView();
   }
 
@@ -157,7 +158,10 @@ export function prepareCityRevision(
   for (const view of plansByCity(previous, names)) {
     if (key(view.city) === key(city)) continue;
     const next = nextViews.find((s) => s.city === view.city);
-    if (!next || (view.text !== next.text && renderPlan(view.text).html !== renderPlan(next.text).html))
+    if (
+      !next ||
+      (view.text !== next.text && renderPlan(view.text).html !== renderPlan(next.text).html)
+    )
       throw changedView();
   }
   return text;
@@ -430,7 +434,9 @@ function scopedRoute(
   const leg = cities.find((city) => key(city.name) === key(scope))!;
   const touched = new Set([...revised, ...retired].map((s) => s.id));
   const onRoute = stops.filter((s) => !s.offPlan);
-  const first = onRoute.find((s) => s.cityId === leg.id || stopScope(s, cities, key(scope)) === 'in');
+  const first = onRoute.find(
+    (s) => s.cityId === leg.id || stopScope(s, cities, key(scope)) === 'in',
+  );
   const kept = onRoute.filter((s) => !touched.has(s.id));
   const next = kept.findIndex((s) =>
     first ? s.order >= first.order : cities.some((c) => c.id === s.cityId && c.order > leg.order),

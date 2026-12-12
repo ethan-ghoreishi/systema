@@ -203,7 +203,9 @@
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
         return;
       const link = (e.target as Element).closest('article.prose a[href]');
-      const id = link ? fragmentId(link.getAttribute('href')!, document.URL.split('#')[0]) : undefined;
+      const id = link
+        ? fragmentId(link.getAttribute('href')!, document.URL.split('#')[0])
+        : undefined;
       if (id === undefined || id.startsWith('/')) return;
       e.preventDefault();
       if (id) scrollTo(id);
@@ -302,13 +304,18 @@
       <button class="btn btn--primary" disabled={staleDraft} onclick={done}
         >{editing !== 'planText' || draft === original
           ? 'Done'
-          : samePlanPlaces(original, draft, cities) ? 'Review Stops' : 'Review Stops for whole trip'}</button
+          : samePlanPlaces(original, draft, cities)
+            ? 'Review Stops'
+            : 'Review Stops for whole trip'}</button
       >
       {#if staleDraft}
-        <button class="btn btn--ghost" onclick={() => {
-          original = trip.planText;
-          draft = original;
-        }}>
+        <button
+          class="btn btn--ghost"
+          onclick={() => {
+            original = trip.planText;
+            draft = original;
+          }}
+        >
           Discard draft and load saved plan
         </button>
       {:else if draft !== original}

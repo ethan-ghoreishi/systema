@@ -600,17 +600,36 @@ test('while travelling, finished cities and documents start folded and a choice 
     const dateOnly = await createTrip('custom');
     await updateTrip(dateOnly, { outbound: { day: '2027-03-12', tz: 'Europe/London' } });
     const tight = await make('2027-03-12T10:00');
-    const departure = { at: '2027-03-12T10:00', tz: 'Europe/London', hub: 'STN', mode: 'flight' as const,
-      transferAt: '09:00', transferArr: '09:50', transferRef: 'COACH', bufferMin: 60 };
+    const departure = {
+      at: '2027-03-12T10:00',
+      tz: 'Europe/London',
+      hub: 'STN',
+      mode: 'flight' as const,
+      transferAt: '09:00',
+      transferArr: '09:50',
+      transferRef: 'COACH',
+      bufferMin: 60,
+    };
     await updateTrip(tight, { outbound: departure });
     const first = (await db.cities.where('tripId').equals(tight).sortBy('order'))[0];
     await db.cities.update(first.id, { tz: 'Europe/London', exit: departure });
     const planned = await make('2027-03-12T10:00');
-    const ride = { ...departure, transferAt: '08:00', transferArr: '08:30', transferRef: undefined };
+    const ride = {
+      ...departure,
+      transferAt: '08:00',
+      transferArr: '08:30',
+      transferRef: undefined,
+    };
     await updateTrip(planned, { outbound: ride });
     const leg = (await db.cities.where('tripId').equals(planned).sortBy('order'))[0];
     await db.cities.update(leg.id, { tz: 'Europe/London', exit: ride });
-    return { trip: await make('2027-03-14T10:00'), untimed: await make(), dateOnly, tight, planned };
+    return {
+      trip: await make('2027-03-14T10:00'),
+      untimed: await make(),
+      dateOnly,
+      tight,
+      planned,
+    };
   });
   const group = (city: string) => page.locator('details.stop-group', { hasText: city });
   const docs = page
@@ -624,7 +643,9 @@ test('while travelling, finished cities and documents start folded and a choice 
   await page.goto(`/#/trip/${ids.trip}/plan`);
   await expect(docs).toHaveJSProperty('open', true);
 
-  const ready = page.locator('details', { has: page.locator('summary', { hasText: 'Getting ready' }) });
+  const ready = page.locator('details', {
+    has: page.locator('summary', { hasText: 'Getting ready' }),
+  });
   await page.goto(`/#/trip/${ids.dateOnly}/plan`);
   await expect(ready).toHaveJSProperty('open', true);
   await page.clock.setFixedTime(new Date('2027-03-12T09:20:00Z'));
@@ -637,11 +658,15 @@ test('while travelling, finished cities and documents start folded and a choice 
   await page.evaluate(async (id) => {
     const { db } = await import('/src/lib/db.ts');
     const trip = (await db.trips.get(id))!;
-    await db.trips.update(id, { outbound: { ...trip.outbound, coveredBy: 'transfer-uk:back' },
-      homeward: { ...trip.homeward, transferRef: 'RETURN' } });
+    await db.trips.update(id, {
+      outbound: { ...trip.outbound, coveredBy: 'transfer-uk:back' },
+      homeward: { ...trip.homeward, transferRef: 'RETURN' },
+    });
     const leg = (await db.cities.where('tripId').equals(id).sortBy('order'))[0];
-    await db.cities.update(leg.id, { exit: { ...leg.exit, coveredBy: `transfer-in:${leg.id}` },
-      entry: { ...leg.entry, transferRef: 'RETURN' } });
+    await db.cities.update(leg.id, {
+      exit: { ...leg.exit, coveredBy: `transfer-in:${leg.id}` },
+      entry: { ...leg.entry, transferRef: 'RETURN' },
+    });
   }, ids.planned);
   await expect(group('Verona')).toHaveJSProperty('open', false);
   await page.goto(`/#/trip/${ids.planned}/plan`);
@@ -814,7 +839,13 @@ test('a fold follows the trip start and the time now, and only your choice overr
     const { addStop } = await import('/src/lib/stops.ts');
     const id = await createTrip('custom');
     await updateTrip(id, {
-      outbound: { at: '2027-03-20T10:00', tz: 'Europe/London', hub: 'STN', transferAt: '06:00', transferRef: 'COACH' },
+      outbound: {
+        at: '2027-03-20T10:00',
+        tz: 'Europe/London',
+        hub: 'STN',
+        transferAt: '06:00',
+        transferRef: 'COACH',
+      },
     });
     const porto = await addCity(id, 'Porto', 'EUR', {
       tz: 'Europe/Lisbon',

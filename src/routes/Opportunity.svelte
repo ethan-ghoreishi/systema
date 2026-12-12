@@ -95,7 +95,11 @@
       trips.some((trip) => {
         if (trip.status !== 'done') return false;
         const city = finderCity(opp.city).toLowerCase();
-        if (!($citiesQ ?? []).some((leg) => leg.tripId === trip.id && finderCity(leg.name).toLowerCase() === city))
+        if (
+          !($citiesQ ?? []).some(
+            (leg) => leg.tripId === trip.id && finderCity(leg.name).toLowerCase() === city,
+          )
+        )
           return false;
         return !trip.opportunityId || trip.opportunityId === opp.id;
       }),
@@ -503,8 +507,10 @@
             </p>
           {/if}
           <div class="cluster cluster--wrap">
-            <button class="btn btn--ghost btn--sm" disabled={!$tripsQ || !$citiesQ} onclick={copyResearchPrompt}
-              >Copy a prompt</button
+            <button
+              class="btn btn--ghost btn--sm"
+              disabled={!$tripsQ || !$citiesQ}
+              onclick={copyResearchPrompt}>Copy a prompt</button
             >
             <button class="btn btn--ghost btn--sm" onclick={() => (pasting = true)}
               >Paste an answer</button

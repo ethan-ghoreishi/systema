@@ -30,13 +30,17 @@
   // Only fields touched here are local. Untouched fields follow the stored trip.
   let edits = $state<Partial<PromptPrefs>>({});
   let copiedCompanions = $state<string>();
-  const prefs = $derived(trip ? {
-    ...promptPrefsFor(trip, cities),
-    ...(copiedCompanions !== undefined && trip.promptPrefs?.companions === copiedCompanions
-      ? { companions: copiedCompanions }
-      : {}),
-    ...edits,
-  } : null);
+  const prefs = $derived(
+    trip
+      ? {
+          ...promptPrefsFor(trip, cities),
+          ...(copiedCompanions !== undefined && trip.promptPrefs?.companions === copiedCompanions
+            ? { companions: copiedCompanions }
+            : {}),
+          ...edits,
+        }
+      : null,
+  );
   const promptText = $derived(prefs && trip ? buildResearchPrompt(prefs, trip, cities) : '');
 
   // Multi-city: one prompt per city, researched and pasted in order.

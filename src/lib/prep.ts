@@ -335,14 +335,23 @@ export function prepIsDue(trip: Trip, cities: City[], now = Date.now(), booked?:
  * otherwise from the trip's first day in the zone that supplied it. A later
  * leg's timed departure is never taken for the start of a trip already begun.
  */
-function tripStart(trip: Trip, cities: City[], booked = !!trip.outbound?.transferRef?.trim()): number | undefined {
+function tripStart(
+  trip: Trip,
+  cities: City[],
+  booked = !!trip.outbound?.transferRef?.trim(),
+): number | undefined {
   const deps = tripDepartures(trip, cities);
   const out = deps.find((d) => d.key === 'outbound');
   if (out) return booked ? setOffAt(out.at, out) : out.at;
   return tripStartDayInstant(trip, cities);
 }
 
-export function tripUnderway(trip: Trip, cities: City[], now = Date.now(), booked?: boolean): boolean {
+export function tripUnderway(
+  trip: Trip,
+  cities: City[],
+  now = Date.now(),
+  booked?: boolean,
+): boolean {
   const start = tripStart(trip, cities, booked);
   return start != null && start <= now;
 }
@@ -376,7 +385,11 @@ const prepOf = (trip: Trip) => ({
  * sync landing between them, would otherwise each write back a list missing
  * the other's change. A refusal throws a message meant for the screen.
  */
-async function writePrep(trip: Trip, change: (prep: Prep) => void, ruleKey?: string): Promise<void> {
+async function writePrep(
+  trip: Trip,
+  change: (prep: Prep) => void,
+  ruleKey?: string,
+): Promise<void> {
   await db.transaction('rw', [db.trips, db.cities], async () => {
     const stored = await db.trips.get(trip.id);
     if (!stored)
@@ -434,10 +447,14 @@ export async function setPrepDone(
   value: boolean,
   group?: PrepGroup,
 ): Promise<void> {
-  await writePrep(trip, (prep) => {
-    current(prep, trip, key, group);
-    prep.done = value ? [...new Set([...prep.done, key])] : prep.done.filter((k) => k !== key);
-  }, key);
+  await writePrep(
+    trip,
+    (prep) => {
+      current(prep, trip, key, group);
+      prep.done = value ? [...new Set([...prep.done, key])] : prep.done.filter((k) => k !== key);
+    },
+    key,
+  );
 }
 
 /** Put a line aside as not applying to this trip, or bring it back. */
@@ -447,12 +464,16 @@ export async function setPrepSkipped(
   value: boolean,
   group?: PrepGroup,
 ): Promise<void> {
-  await writePrep(trip, (prep) => {
-    current(prep, trip, key, group);
-    prep.skipped = value
-      ? [...new Set([...prep.skipped, key])]
-      : prep.skipped.filter((k) => k !== key);
-  }, key);
+  await writePrep(
+    trip,
+    (prep) => {
+      current(prep, trip, key, group);
+      prep.skipped = value
+        ? [...new Set([...prep.skipped, key])]
+        : prep.skipped.filter((k) => k !== key);
+    },
+    key,
+  );
 }
 
 /**

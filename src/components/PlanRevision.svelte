@@ -57,17 +57,26 @@
     if (snapshot.trip.planText !== previousText)
       return {
         text,
-        problem: 'The saved plan changed after this text was started from it. Copy your text, then start again from the saved plan',
+        problem:
+          'The saved plan changed after this text was started from it. Copy your text, then start again from the saved plan',
       };
     try {
-      return { text: scope && text.trim() ? prepareCityRevision(previousText, scope, text, names) : text };
+      return {
+        text: scope && text.trim() ? prepareCityRevision(previousText, scope, text, names) : text,
+      };
     } catch (err) {
       return { text, problem: err instanceof Error ? err.message : String(err) };
     }
   });
   const problem = $derived(prepared.problem);
-  let reviewing = $state(untrack(() => !!initialText.trim() && !mustChoose &&
-    (!problem || snapshot.trip.planText !== previousText)));
+  let reviewing = $state(
+    untrack(
+      () =>
+        !!initialText.trim() &&
+        !mustChoose &&
+        (!problem || snapshot.trip.planText !== previousText),
+    ),
+  );
   let saving = $state(false);
   let error = $state('');
   let dialog: HTMLDialogElement;
@@ -157,7 +166,8 @@
         <button
           class="btn btn--primary btn--sm"
           disabled={!text.trim() || (mustChoose && !chosen) || !!problem}
-          onclick={review}>{mode === 'edit' && !textOnly ? 'Review Stops for whole trip' : 'Review Stops'}</button
+          onclick={review}
+          >{mode === 'edit' && !textOnly ? 'Review Stops for whole trip' : 'Review Stops'}</button
         >
       {/if}
     </header>
@@ -172,7 +182,9 @@
             ? scopeSummary(scope, snapshot.cities)
             : mode === 'saved'
               ? 'Reviews the whole saved plan.'
-              : textOnly ? 'Keeps the existing Stops.' : "Replaces the whole trip's plan."}
+              : textOnly
+                ? 'Keeps the existing Stops.'
+                : "Replaces the whole trip's plan."}
         </p>
         <p class="hint">
           {candidates.length} places in the new order. Existing places keep their city, personal edits,
@@ -222,7 +234,7 @@
                   <option value={UNDECIDED} disabled>Choose…</option>
                 {/if}
                 <option value="">Add as a new place</option>
-                {#each (deciding ? pool.filter((s) => choices[i].includes(s.id)) : pool) as s (s.id)}
+                {#each deciding ? pool.filter((s) => choices[i].includes(s.id)) : pool as s (s.id)}
                   <option value={s.id}>{recordLabel(s)} · keep this record</option>
                 {/each}
               </select>

@@ -198,8 +198,13 @@ export function plansByCity(planText: string, cityNames: string[]): PlanSegment[
 
 /** A name inside a longer one ("Nice" in "Venice") belongs to the longer. */
 export function headingNamesAnotherCity(line: string, city: string, cityNames: string[]): boolean {
-  const visibleKey = (text: string) => key(text.normalize('NFKC')
-    .replace(/\p{Default_Ignorable_Code_Point}/gu, '').replace(/\s+/g, ' '));
+  const visibleKey = (text: string) =>
+    key(
+      text
+        .normalize('NFKC')
+        .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+        .replace(/\s+/g, ' '),
+    );
   let rest = visibleKey(line);
   const mine = visibleKey(city);
   for (const name of [...new Set(cityNames.map(visibleKey).filter(Boolean))].sort(
@@ -254,12 +259,7 @@ function hasHtml(markdown: string): boolean {
  * Compose one city block in the original Markdown. The revision also checks
  * the actual Plan views before preview and Apply.
  */
-export function composeCityBlock(
-  planText: string,
-  city: string,
-  pasted: string,
-  order: string[],
-) {
+export function composeCityBlock(planText: string, city: string, pasted: string, order: string[]) {
   const mine = key(city);
   if (!pasted.trim()) throw new Error('Paste a city plan before applying');
   const legs = order.filter((name) => key(name) === mine).length;

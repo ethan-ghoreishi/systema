@@ -386,7 +386,10 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   const delimiter = !tabView && lines[headerLine]?.includes('\t') ? '\t' : ',';
   // Every refusal the header decides comes before a row is read: a cell's
   // literal quote, or a Tab view line, must never stand in for it.
-  const [written] = tableRows(tabView ? lines[headerLine].slice(1) : (lines[headerLine] ?? ''), delimiter).rows;
+  const [written] = tableRows(
+    tabView ? lines[headerLine].slice(1) : (lines[headerLine] ?? ''),
+    delimiter,
+  ).rows;
   const line = tabView ? `Line ${headerLine + 1}: ` : '';
   if (!written || !isHeader(written))
     throw new OptionParseError(
@@ -433,9 +436,10 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   const records = rows.slice(1);
   // A notebook's caption under the table ("3 rows × 24 columns") is not a
   // row of it. Anything else is, and has to line up (see parseFinderCsv).
-  let body = file == null
-    ? records.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)))
-    : records;
+  let body =
+    file == null
+      ? records.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)))
+      : records;
   const width = head.length;
   const startsWithNumber = (r: string[]) => /^\d+$/.test(r[0]);
   if (body.some((r) => r.length === width + 1)) {
@@ -528,7 +532,7 @@ export interface ParsedSearch {
  */
 export function parseFinderCsv(text: string): ParsedSearch {
   const { head, body } = finderTable(text);
-  const at =(r: string[], name: string) => {
+  const at = (r: string[], name: string) => {
     const i = head.indexOf(name);
     return i < 0 ? undefined : blankCell(r[i]);
   };

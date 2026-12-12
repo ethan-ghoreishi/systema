@@ -335,7 +335,9 @@ test('a Finder preview preserves literal quotes and refuses an unmarked clipboar
   await sheet.getByText('Or paste the table').click();
   const table = sheet.getByLabel('Finder table');
   const read = sheet.getByRole('button', { name: 'Read the table' });
-  const quotedHeader = commaView.replace('\tCity\t', '\t"City"\t').replace('\tOut date\t', '\t"Out date"\t');
+  const quotedHeader = commaView
+    .replace('\tCity\t', '\t"City"\t')
+    .replace('\tOut date\t', '\t"Out date"\t');
   // Review 11: a note opening with a literal quote is never read before the header refuses the copy.
   const literalQuote = commaView.replace(/"Check"$/, '"Gate');
   for (const unsupported of [commaView, quotedHeader, literalQuote]) {
@@ -344,15 +346,19 @@ test('a Finder preview preserves literal quotes and refuses an unmarked clipboar
     await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
     await expect(sheet.locator('.finder-row')).toHaveCount(0);
   }
-  const embedded = `${header}\n${row}"Outer note\n${header.replaceAll(',', '\t')}\n` +
-    row.replaceAll(',', '\t').replace('Testhaven', 'Wronghaven') + 'Inner note"';
+  const embedded =
+    `${header}\n${row}"Outer note\n${header.replaceAll(',', '\t')}\n` +
+    row.replaceAll(',', '\t').replace('Testhaven', 'Wronghaven') +
+    'Inner note"';
   for (const unsupported of [quotedHeader, literalQuote]) {
     // A different refusal first, so the file's own message is the one seen.
     await table.fill(embedded);
     await read.click();
     await expect(sheet.getByRole('alert')).toContainText(/tab inside a cell/);
     await sheet.locator('input[type=file]').setInputFiles({
-      name: 'finder-copy.csv', mimeType: 'text/csv', buffer: Buffer.from(unsupported),
+      name: 'finder-copy.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(unsupported),
     });
     await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
     await expect(sheet.locator('.finder-row')).toHaveCount(0);
@@ -362,7 +368,9 @@ test('a Finder preview preserves literal quotes and refuses an unmarked clipboar
   await expect(sheet.getByRole('alert')).toContainText(/tab inside a cell/);
   await expect(sheet.locator('.finder-row')).toHaveCount(0);
   await sheet.locator('input[type=file]').setInputFiles({
-    name: 'finder-results.csv', mimeType: 'text/csv', buffer: Buffer.from(embedded),
+    name: 'finder-results.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(embedded),
   });
   await expect(sheet.getByRole('alert')).toContainText(/tab inside a cell/);
   await expect(sheet.locator('.finder-row')).toHaveCount(0);
@@ -857,8 +865,16 @@ test('a personal line is changed only while its words are on the list', async ({
     };
     // This screen drew "Pack"; another reworded it to "Pack camera".
     const stale = (await db.trips.get('mine'))!;
-    const city = { id: 'prep-leg', tripId: 'mine', name: 'Faro', currency: 'EUR', order: 0,
-      sleep: 'hotel' as const, arrival: '2027-03-12', departure: '2027-03-15' };
+    const city = {
+      id: 'prep-leg',
+      tripId: 'mine',
+      name: 'Faro',
+      currency: 'EUR',
+      order: 0,
+      sleep: 'hotel' as const,
+      arrival: '2027-03-12',
+      departure: '2027-03-15',
+    };
     await db.cities.put(city);
     const hadRule = prep.prepItems(stale, [city]).some((item) => item.key === 'home:leaving');
     await db.cities.update(city.id, { departure: city.arrival });
@@ -900,7 +916,10 @@ test('a personal line is changed only while its words are on the list', async ({
       del,
       afterStale,
       added: await read(),
-      hadRule, staleRules, beforeRules, afterRules,
+      hadRule,
+      staleRules,
+      beforeRules,
+      afterRules,
       replacementWrites,
       afterReplacement,
     };
@@ -1980,10 +1999,16 @@ test('Finder chosen badges, removal warnings and research links use the destinat
   );
 });
 
-test('earlier Finder destinations stay usable and repeat imports refresh the clean destination', async ({ page }) => {
+test('earlier Finder destinations stay usable and repeat imports refresh the clean destination', async ({
+  page,
+}) => {
   await page.addInitScript(() =>
     Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: async (text: string) => { (window as any).copiedPrompt = text; } },
+      value: {
+        writeText: async (text: string) => {
+          (window as any).copiedPrompt = text;
+        },
+      },
     }),
   );
   const copiedPrompt = () => page.evaluate(() => (window as any).copiedPrompt as string);
@@ -1995,7 +2020,7 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
     const { parseFinderCsv } = await import('/src/lib/options.ts');
     const { chooseOption } = await import('/src/lib/opportunities.ts');
     const option = parseFinderCsv(csv).rows[0].option;
-    const rows = ['fr1','fr2','be','control'].map((id, order) => ({
+    const rows = ['fr1', 'fr2', 'be', 'control'].map((id, order) => ({
       id,
       city: id === 'control' ? 'Faro' : '31\tNantes',
       country: ['France', 'France', 'Belgium', 'Portugal'][order],
@@ -2011,17 +2036,20 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
     return oldTrip;
   }, copy);
 
-  const snapshot = () => page.evaluate(async () => {
-    const { db } = await import('/src/lib/db.ts');
-    return {
-      destinations: await db.opportunities.toArray(),
-      trips: await db.trips.toArray(),
-      cities: await db.cities.toArray(),
-      settings: await db.kv.toArray(),
-    };
-  });
+  const snapshot = () =>
+    page.evaluate(async () => {
+      const { db } = await import('/src/lib/db.ts');
+      return {
+        destinations: await db.opportunities.toArray(),
+        trips: await db.trips.toArray(),
+        cities: await db.cities.toArray(),
+        settings: await db.kv.toArray(),
+      };
+    });
   await page.reload();
-  const earlier = page.locator('details', { has: page.locator('summary', { hasText: 'Earlier Finder imports' }) });
+  const earlier = page.locator('details', {
+    has: page.locator('summary', { hasText: 'Earlier Finder imports' }),
+  });
   const before = await snapshot();
   await earlier.locator('summary').click();
   await expect(earlier.getByRole('link')).toHaveCount(3);
@@ -2041,7 +2069,10 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(page.getByText('Old bridge, opened in 1900')).toBeVisible();
   await page.goto(`/#/trip/${legacy}/plan`);
-  await expect(page.getByRole('link', { name: /What you know about/ })).toHaveAttribute('href', '#/opp/fr1');
+  await expect(page.getByRole('link', { name: /What you know about/ })).toHaveAttribute(
+    'href',
+    '#/opp/fr1',
+  );
 
   await page.goto('/#/opp/fr2');
   await expect(page.getByText('Sunday market')).toBeVisible();
@@ -2064,7 +2095,10 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await warning.dismiss();
   await clickRemove;
   await page.goto(`/#/trip/${chosen.id}/plan`);
-  await expect(page.getByRole('link', { name: /What you know about/ })).toHaveAttribute('href', '#/opp/fr2');
+  await expect(page.getByRole('link', { name: /What you know about/ })).toHaveAttribute(
+    'href',
+    '#/opp/fr2',
+  );
 
   await page.goto('/');
   const importCopy = async (label: string) => {
@@ -2080,7 +2114,11 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await importCopy('Add 1');
   const first = (await snapshot()).destinations.find((o) => o.city === 'Nantes')!;
   expect(first.country).toBe('France');
-  for (const [id, expected] of [['fr1', 'There is no confirmed previous visit to Nantes'], [first.id, 'There is no confirmed previous visit to Nantes'], ['be', 'There is no confirmed previous visit to Nantes']]) {
+  for (const [id, expected] of [
+    ['fr1', 'There is no confirmed previous visit to Nantes'],
+    [first.id, 'There is no confirmed previous visit to Nantes'],
+    ['be', 'There is no confirmed previous visit to Nantes'],
+  ]) {
     await page.goto(`/#/opp/${id}`);
     await page.getByRole('button', { name: 'Copy a prompt' }).click();
     expect(await copiedPrompt()).toContain(expected);
@@ -2094,8 +2132,11 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   await importCopy('Add 1');
   await expect(page.getByText(/1 with a fresher fare/)).toBeVisible();
   const after = await snapshot();
-  expect(after.destinations.filter((o) => o.city === 'Nantes').map((o) => [o.id, o.options[0].id, o.options[0].note]))
-    .toEqual([[first.id, first.options[0].id, 'New trip note']]);
+  expect(
+    after.destinations
+      .filter((o) => o.city === 'Nantes')
+      .map((o) => [o.id, o.options[0].id, o.options[0].note]),
+  ).toEqual([[first.id, first.options[0].id, 'New trip note']]);
   expect(after.destinations.filter((o) => o.id !== first.id)).toEqual(afterChoice.destinations);
   expect(after.trips).toEqual(afterChoice.trips);
   expect(after.settings).toEqual(afterChoice.settings);
@@ -2111,26 +2152,65 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
     const valencias = async () =>
       (await db.opportunities.toArray())
         .filter((o) => o.city.endsWith('Valencia'))
-        .map((o) => [o.city, o.country ?? '', o.options.map((x) => x.id).sort().join()])
+        .map((o) => [
+          o.city,
+          o.country ?? '',
+          o.options
+            .map((x) => x.id)
+            .sort()
+            .join(),
+        ])
         .sort();
     const clear = async () =>
       db.opportunities.bulkDelete(
-        (await db.opportunities.toArray()).filter((o) => o.city.endsWith('Valencia')).map((o) => o.id),
+        (await db.opportunities.toArray())
+          .filter((o) => o.city.endsWith('Valencia'))
+          .map((o) => o.id),
       );
-    const spain = { ...row, city: 'Valencia', country: 'Spain', option: { ...row.option, id: 'es' } };
-    const blank = { ...row, city: 'Valencia', country: undefined, option: { ...row.option, id: 'blank' } };
+    const spain = {
+      ...row,
+      city: 'Valencia',
+      country: 'Spain',
+      option: { ...row.option, id: 'es' },
+    };
+    const blank = {
+      ...row,
+      city: 'Valencia',
+      country: undefined,
+      option: { ...row.option, id: 'blank' },
+    };
     const orders = [];
-    for (const rows of [[spain, blank], [blank, spain]]) {
+    for (const rows of [
+      [spain, blank],
+      [blank, spain],
+    ]) {
       await clear();
-      orders.push([await addFinderRows(rows.map((r) => ({ ...r, option: { ...r.option } }))), await valencias()]);
+      orders.push([
+        await addFinderRows(rows.map((r) => ({ ...r, option: { ...r.option } }))),
+        await valencias(),
+      ]);
     }
     await clear();
     const known = [
-      { id: 'va-es', city: 'Valencia', country: 'Spain', options: [{ ...row.option, id: 'es-opt' }], createdAt: 1 },
-      { id: 'va-ve', city: '5\tValencia', country: 'Venezuela', options: [{ ...row.option, id: 've-opt' }], createdAt: 2 },
+      {
+        id: 'va-es',
+        city: 'Valencia',
+        country: 'Spain',
+        options: [{ ...row.option, id: 'es-opt' }],
+        createdAt: 1,
+      },
+      {
+        id: 'va-ve',
+        city: '5\tValencia',
+        country: 'Venezuela',
+        options: [{ ...row.option, id: 've-opt' }],
+        createdAt: 2,
+      },
     ];
     await db.opportunities.bulkPut(known);
-    const countryless = await addFinderRows([{ ...blank, option: { ...row.option, id: 'new-opt' } }]);
+    const countryless = await addFinderRows([
+      { ...blank, option: { ...row.option, id: 'new-opt' } },
+    ]);
     return {
       orders,
       countryless,
@@ -2145,7 +2225,9 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
     ['Valencia', 'Spain', 'es'],
   ]);
   expect(split.countryless).toEqual({ opportunities: 1, added: 1, refreshed: 0 });
-  expect(split.kept.map((o: any) => ({ ...o, updatedAt: undefined }))).toEqual(split.known.map((o) => ({ ...o, updatedAt: undefined })));
+  expect(split.kept.map((o: any) => ({ ...o, updatedAt: undefined }))).toEqual(
+    split.known.map((o) => ({ ...o, updatedAt: undefined })),
+  );
   expect(split.valencias).toEqual([
     ['5\tValencia', 'Venezuela', 've-opt'],
     ['Valencia', '', 'new-opt'],
@@ -2153,10 +2235,16 @@ test('earlier Finder destinations stay usable and repeat imports refresh the cle
   ]);
 });
 
-test('Finder imports cannot supply country evidence for an earlier completed trip', async ({ page }) => {
+test('Finder imports cannot supply country evidence for an earlier completed trip', async ({
+  page,
+}) => {
   await page.addInitScript(() =>
     Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: async (text: string) => { (window as any).copiedPrompt = text; } },
+      value: {
+        writeText: async (text: string) => {
+          (window as any).copiedPrompt = text;
+        },
+      },
     }),
   );
   await page.goto('/');
@@ -2222,7 +2310,10 @@ test('Finder imports cannot supply country evidence for an earlier completed tri
   const after = await page.evaluate(async () => {
     const { db } = await import('/src/lib/db.ts');
     const destinations = await db.opportunities.toArray();
-    return { original: destinations.find((o) => o.id === 'old'), fresh: destinations.find((o) => o.city === 'Valencia' && o.country === 'Spain') };
+    return {
+      original: destinations.find((o) => o.id === 'old'),
+      fresh: destinations.find((o) => o.city === 'Valencia' && o.country === 'Spain'),
+    };
   });
   expect(after.original).toEqual(before);
   expect(after.fresh?.id).toBeTruthy();

@@ -364,8 +364,10 @@
               <span class="trip-card-name">
                 {finderCity(opp.city)}{#if opp.country}<small>, {opp.country}</small>{/if}
               </span>
-              <span class="trip-card-meta">Import {i + 1} · Row {opp.city.split('\t')[0]} · {opp.options.length}
-                {opp.options.length === 1 ? 'option' : 'options'}</span>
+              <span class="trip-card-meta"
+                >Import {i + 1} · Row {opp.city.split('\t')[0]} · {opp.options.length}
+                {opp.options.length === 1 ? 'option' : 'options'}</span
+              >
             </a>
           {/each}
         </div>

@@ -984,9 +984,11 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
     r.map((c, i) => (i === checkedAt ? r[backLinkAt] : i === backLinkAt ? r[checkedAt] : c));
   const withoutNotes = commaRow.slice(0, -1);
   const quoteHeader = (r: string[]) =>
-    r.map((c) => c === 'City' || c === 'Out date' ? `"${c}"` : c).join('\t');
+    r.map((c) => (c === 'City' || c === 'Out date' ? `"${c}"` : c)).join('\t');
   const note = 'Connection notes\n\tCity\tOut date\nCheck the next train';
-  const plain = [quoteHeader(commaHeader.slice(1)), [...withoutNotes, `"${note}"`].join('\t')].join('\n');
+  const plain = [quoteHeader(commaHeader.slice(1)), [...withoutNotes, `"${note}"`].join('\t')].join(
+    '\n',
+  );
   expect(fields(plain)).toEqual([{ ...saved[0], notes: note }]);
   for (const view of [
     commaView,
@@ -1011,12 +1013,17 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   const refuse = (text: string, why = /Pick the \.csv file the search saved/) =>
     expect(() => parseFinderCsv(text)).toThrow(why);
   const innerHeader = cells(header).join('\t');
-  const innerRow = [...cells(first).slice(0, -1), 'Inner note'].join('\t').replace('Testhaven', 'Wronghaven');
+  const innerRow = [...cells(first).slice(0, -1), 'Inner note']
+    .join('\t')
+    .replace('Testhaven', 'Wronghaven');
   for (const outerHeader of [header, header.replace(/^City,Country/, '"City","Country"')]) {
     const embedded = [outerHeader, `${first}"Outer note`, innerHeader, `${innerRow}"`];
     refuse(embedded.join('\n'), /tab inside a cell/);
     const [head, ...body] = embedded;
-    refuse([`\t${head}`, ...body.map((row, i) => `${i + 1}\t${row}`)].join('\n'), /tab inside a cell/);
+    refuse(
+      [`\t${head}`, ...body.map((row, i) => `${i + 1}\t${row}`)].join('\n'),
+      /tab inside a cell/,
+    );
   }
   refuse(copy.replace('Testhaven,Portugal', 'Testhaven\tTown,Portugal'), /tab inside a cell/);
   refuse(copy.replace(',OK,', ',O\tK,'), /tab inside a cell/);
@@ -1093,7 +1100,9 @@ it('reads a finder copy with a row number and tab before each comma line', () =>
   expect(fields(gateFile)).toEqual([{ ...saved[0], notes: gate }]);
   expect(fields(`\t${header}\n1\t${gateLine}\n`)).toEqual(fields(gateFile));
   const tsvCell = (c: string) => (/["\t\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
-  const plainTab = [cells(header), cells(gateLine)].map((r) => r.map(tsvCell).join('\t')).join('\n');
+  const plainTab = [cells(header), cells(gateLine)]
+    .map((r) => r.map(tsvCell).join('\t'))
+    .join('\n');
   expect(fields(plainTab)).toEqual(fields(gateFile));
   const gateRow = ['1', ...cells(gateLine)].join('\t');
   for (const index of ['', '""'])

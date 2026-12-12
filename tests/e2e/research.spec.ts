@@ -171,16 +171,22 @@ test('every prompt on an open screen describes the party from the trip size now'
   await expect(preview).toContainText('Companion context: party of 3');
   await page.getByRole('button', { name: 'Research Bologna' }).click();
   await expect.poll(async () => (await copies()).at(-1)).toContain('Companion context: party of 3');
-  await expect.poll(() => page.evaluate(async (id) => {
-    const { db } = await import('/src/lib/db.ts');
-    return (await db.trips.get(id))?.promptPrefs?.companions;
-  }, id)).toBe('party of 3');
+  await expect
+    .poll(() =>
+      page.evaluate(async (id) => {
+        const { db } = await import('/src/lib/db.ts');
+        return (await db.trips.get(id))?.promptPrefs?.companions;
+      }, id),
+    )
+    .toBe('party of 3');
   await expect(preview).toContainText('Companion context: party of 3');
   await page.getByRole('button', { name: 'Copy whole-trip prompt' }).click();
   await expect.poll(async () => (await copies()).at(-1)).toContain('Companion context: party of 3');
   const typedDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download (.md)' }).click();
-  expect(readFileSync(await (await typedDownload).path(), 'utf8')).toContain('Companion context: party of 3');
+  expect(readFileSync(await (await typedDownload).path(), 'utf8')).toContain(
+    'Companion context: party of 3',
+  );
 
   // Start a clean form, then edit only the hotel while another device updates
   // the saved companions. Both copy routes and the download read the saved
