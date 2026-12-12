@@ -1383,6 +1383,25 @@ input.city-ccy {
 .stop-city-head:first-child {
   margin-top: 0;
 }
+/* A leg of the list, folded once you have left it; the heading keeps its counts. */
+.stop-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-height: var(--tap);
+  cursor: pointer;
+}
+.stop-group-head .stop-city-head {
+  margin: 0;
+}
+.stop-city-count {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.stop-group > .stop-list {
+  margin-top: var(--s2);
+}
 
 .stop-row {
   display: flex;
@@ -2618,11 +2637,20 @@ input.city-ccy {
 .prep {
   gap: var(--s2);
 }
-/* The getting-ready card's own body, which folds away until the week before. */
-.prep details > *:not(summary) {
+/* The traveller's own list, the second half of Before you go: it folds away
+   until the week before and again once the trip is under way. */
+.prep {
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--s2);
+  border-top: 1px solid var(--hairline);
+}
+.prep details > *:not(summary),
+.docs-fold > *:not(summary) {
   margin-top: var(--s2);
 }
-.before-count {
+.before-count,
+.prep-count {
   font-size: 13px;
   color: var(--ink-soft);
   white-space: nowrap;

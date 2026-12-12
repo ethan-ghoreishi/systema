@@ -200,51 +200,102 @@ export function flightLinkFacts(link: string | undefined): LinkFacts | null {
 
 // ---- Reading the finder's CSV ----
 
+const TAB_IN_CELL =
+  'That table has a tab inside a cell, so its columns cannot be told apart. Pick the .csv file the search saved.';
+/** The line a notebook puts under a table it shows: not a row of it. */
+const CAPTION = /^\d+ rows? [×x] \d+ columns?$/;
+
 /**
- * A delimited table as rows of cells. A quote opens a quoted cell only where
- * the cell starts: a copied table isn't quoted at all, and a note that says
- * `a "long" layover` half-way through would otherwise swallow the rest of it.
+ * JupyterLab's Tab view of a saved results file shows each line of the file
+ * whole, so a copy of it is a TAB before the header line and a row number and
+ * a TAB before every other line — each line of a note that runs over several
+ * lines included. Without those it is the saved file, line for line, and is
+ * read as the file is. A line that has lost its number, or any other TAB, is
+ * refused: never guessed at, never stored. finderTable knows it by its header line.
  */
-function tableRows(text: string, delimiter: string): string[][] {
-  const src = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+function fromTabView(lines: string[], at: number): string {
+  const file = lines.slice(at, lines.findLastIndex((line) => line !== '') + 1).map((line, i) => {
+    if (i === 0) return line.slice(1);
+    const number = /^\d+\t/.exec(line);
+    if (!number)
+      throw new OptionParseError(
+        `Line ${at + i + 1} of that copy has no row number in front of it, so it cannot be told which row it belongs to. Pick the .csv file the search saved.`,
+      );
+    return line.slice(number[0].length);
+  });
+  if (file.some((line) => line.includes('\t'))) throw new OptionParseError(TAB_IN_CELL);
+  return '\n'.repeat(at) + file.join('\n') + '\n';
+}
+
+/** Read logical records, including cells framed by quotes across multiple lines. */
+function tableRows(
+  src: string,
+  delimiter: string,
+  numberedCsv = false,
+): { rows: string[][]; tabs: number } {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
   let quoted = false;
+  let closedQuote = false;
   let fresh = true; // nothing of this cell read yet
+  let tabs = 0;
   const endCell = () => {
     row.push(cell.trim());
     cell = '';
+    closedQuote = false;
     fresh = true;
+  };
+  let line = 1;
+  let start = 1;
+  const endRow = () => {
+    endCell();
+    if (numberedCsv && rows.length && row.length !== rows[0].length)
+      throw new OptionParseError(
+        `Line ${start} of that copy has ${row.length} cells; the header has ${rows[0].length}. Pick the .csv file the search saved.`,
+      );
+    if (!numberedCsv || rows.length || row.some(Boolean)) rows.push(row);
+    row = [];
+    start = line + 1;
   };
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
-    if (quoted) {
+    if (ch === '\t' && delimiter !== '\t') {
+      tabs += 1;
+      cell += ch;
+      fresh = false;
+    } else if (quoted) {
       if (ch === '"' && src[i + 1] === '"') {
         cell += '"';
         i += 1;
-      } else if (ch === '"') quoted = false;
-      else cell += ch;
+      } else if (ch === '"') {
+        quoted = false;
+        closedQuote = true;
+      } else cell += ch;
     } else if (ch === '"' && fresh) {
       quoted = true;
       fresh = false;
     } else if (ch === delimiter) endCell();
     else if (ch === '\n') {
-      endCell();
-      rows.push(row);
-      row = [];
+      endRow();
     } else {
+      if (numberedCsv && (closedQuote || ch === '"'))
+        throw new OptionParseError(
+          `Line ${line} of that copy has an invalid quoted cell. Pick the .csv file the search saved.`,
+        );
       cell += ch;
       fresh = false;
     }
+    if (ch === '\n') line += 1;
   }
-  if (quoted)
-    throw new OptionParseError(
-      'A quotation mark in that table is never closed, so its rows cannot be told apart. Pick the .csv file the search saved instead.',
-    );
-  endCell();
-  rows.push(row);
-  return rows.filter((r) => r.some((c) => c));
+  if (quoted) {
+    const reason = numberedCsv
+      ? `Line ${start} of that copy starts a quoted cell that never closes.`
+      : 'A quotation mark in that table is never closed, so its rows cannot be told apart.';
+    throw new OptionParseError(`${reason} Pick the .csv file the search saved instead.`);
+  }
+  if (cell || row.length || !src.endsWith('\n')) endRow();
+  return { rows: numberedCsv ? rows : rows.filter((r) => r.some((c) => c)), tabs };
 }
 
 /** What a notebook shows for nothing. */
@@ -296,6 +347,25 @@ const isHeader = (r: string[]) => {
   return names.includes('City') && names.includes('Out date');
 };
 
+const isFinderPriceMap = (head: string[]) =>
+  !head.includes('Out') && head.some((c) => c === 'Fits' || c === 'Price' || c === 'Calendar £pp');
+
+const isOlderFinder = (head: string[]) =>
+  head.includes('Out') && !head.includes('Back') && head.includes('In');
+
+/** Every column a search writes into its results, in the order it writes them. */
+const RESULT_COLUMNS = COLUMNS.slice(0, COLUMNS.indexOf('Notes') + 1);
+
+/**
+ * JupyterLab's Comma view, copied: a TAB-led header, then a row number, a TAB
+ * and the cells. A TAB inside a cell looks just like the TAB between two cells,
+ * and nothing in a row can tell them apart, so the copy is refused for the Tab
+ * view, which shows each line of the file whole. A plain TAB copy, with no TAB
+ * before its header, is read as before (finderTable).
+ */
+const COMMA_VIEW =
+  'That is a copy of JupyterLab’s Comma view, which cannot show whether a TAB belongs to a cell, so it is not read. Copy the table from JupyterLab’s Tab view, or pick the .csv file the search saved.';
+
 /**
  * The table and its header, as cells under the columns they belong to.
  *
@@ -308,40 +378,72 @@ const isHeader = (r: string[]) => {
  * can't, the table is refused rather than guessed at.
  */
 function finderTable(text: string): { head: string[]; body: string[][] } {
-  let head: string[] | undefined;
-  let body: string[][] = [];
-  for (const delimiter of ['\t', ',']) {
-    const rows = tableRows(text, delimiter);
-    const at = rows.findIndex(isHeader);
-    if (at < 0) continue;
-    head = rows[at];
-    body = rows.slice(at + 1);
-    break;
-  }
-  if (!head)
+  const pasted = text.replace(/^\ufeff/, '').replace(/\r\n?/g, '\n');
+  const lines = pasted.split('\n');
+  const headerLine = lines.findIndex((line) => line.trim());
+  const tabView = /^\t[^\t]+$/.test(lines[headerLine] ?? '');
+  // The header chooses the format once. Quoted notes can contain a whole table.
+  const delimiter = !tabView && lines[headerLine]?.includes('\t') ? '\t' : ',';
+  // Every refusal the header decides comes before a row is read: a cell's
+  // literal quote, or a Tab view line, must never stand in for it.
+  const [written] = tableRows(
+    tabView ? lines[headerLine].slice(1) : (lines[headerLine] ?? ''),
+    delimiter,
+  ).rows;
+  const line = tabView ? `Line ${headerLine + 1}: ` : '';
+  if (!written || !isHeader(written))
     throw new OptionParseError(
-      'That does not look like a Cheap-Trip Finder table. Paste the table including its header row (City, Country, Out date…), or pick the .csv file the search saved.',
+      `${line}That does not look like a Cheap-Trip Finder table. Start the copy with its header row (City, Country, Out date…), or pick the .csv file the search saved.`,
     );
-  const written = head;
-  head = head.map(column);
+  if (delimiter === '\t' && written[0] === '') throw new OptionParseError(COMMA_VIEW);
+  const head = written.map(column);
   if (head.some((c) => /^(?:\.{3}|…)$/.test(c)))
     throw new OptionParseError(
-      'That copy left columns out: the notebook hides some of a wide table behind “…”. Pick the .csv file the search saved, which has them all.',
+      `${line}That copy left columns out: the notebook hides some of a wide table behind “…”. Pick the .csv file the search saved, which has them all.`,
     );
   const named = head.filter(Boolean);
   const twice = named.find((c, i) => named.indexOf(c) !== i);
   if (twice) {
-    const as = [...new Set(written.filter((c, i) => head![i] === twice))];
+    const as = [...new Set(written.filter((c, i) => head[i] === twice))];
     throw new OptionParseError(
-      `That table has two columns called “${twice}”${as.length > 1 ? ` (written ${as.map((c) => `“${c}”`).join(' and ')})` : ''}, so it cannot be told which is meant. Pick the .csv file the search saved.`,
+      `${line}That table has two columns called “${twice}”${as.length > 1 ? ` (written ${as.map((c) => `“${c}”`).join(' and ')})` : ''}, so it cannot be told which is meant. Pick the .csv file the search saved.`,
     );
   }
-  // A caption under the table ("3 rows × 24 columns") is not a row of it.
-  body = body.filter((r) => r.filter(Boolean).length > 1);
+  // The Tab view shows a header and rows cut to the same width as a whole
+  // table, so one is read only with every column a search writes.
+  if (tabView && !isFinderPriceMap(head) && !isOlderFinder(head)) {
+    const missing = RESULT_COLUMNS.filter((c) => !head.includes(c));
+    if (missing.length)
+      throw new OptionParseError(
+        `${line}That copy has no ${missing.map((c) => `“${c}”`).join(', ')} column${missing.length > 1 ? 's' : ''}, so its rows may be cut short. Pick the .csv file the search saved, or copy the whole table.`,
+      );
+  }
+  if (!head.includes('Out'))
+    throw new OptionParseError(
+      isFinderPriceMap(head)
+        ? 'That is the search’s price map — the fares it found while looking, not the trips it worked out. Pick the file of the same name without "_price_map", which has the flights and times in it.'
+        : 'That table has no flights in it, so there is nothing to compare. Pick the search’s own results .csv (its header runs "…Out,Out flights,Out £pp,Back…").',
+    );
+  if (!head.includes('Back'))
+    throw new OptionParseError(
+      isOlderFinder(head)
+        ? 'That is an older search format, from before the results table settled. Run the search again to get a table this can read.'
+        : 'That table has no “Back” column, so there is no way home in it. Pick the search’s own results .csv.',
+    );
+  const file = tabView ? fromTabView(lines, headerLine) : null;
+  const { rows, tabs } = tableRows(file ?? pasted, delimiter, tabView);
+  if (tabs) throw new OptionParseError(TAB_IN_CELL);
+  const records = rows.slice(1);
+  // A notebook's caption under the table ("3 rows × 24 columns") is not a
+  // row of it. Anything else is, and has to line up (see parseFinderCsv).
+  let body =
+    file == null
+      ? records.filter((r) => !(r.filter(Boolean).length === 1 && CAPTION.test(r.find(Boolean)!)))
+      : records;
   const width = head.length;
-  const numbered = (r: string[]) => /^\d+$/.test(r[0]);
+  const startsWithNumber = (r: string[]) => /^\d+$/.test(r[0]);
   if (body.some((r) => r.length === width + 1)) {
-    if (!body.every((r) => numbered(r) && r.length <= width + 1))
+    if (!body.every((r) => startsWithNumber(r) && r.length <= width + 1))
       throw new OptionParseError(
         'The rows of that table are not all as wide as its header, so its columns cannot be lined up. Pick the .csv file the search saved.',
       );
@@ -349,7 +451,7 @@ function finderTable(text: string): { head: string[]; body: string[][] } {
   }
   const city = head.indexOf('City');
   for (const [i, r] of body.entries())
-    if (r.length > width || (city === 0 && numbered(r)))
+    if (r.length > width || (city === 0 && startsWithNumber(r)))
       throw new OptionParseError(
         `Row ${i + 1} of that table does not line up with its header. Pick the .csv file the search saved.`,
       );
@@ -430,28 +532,20 @@ export interface ParsedSearch {
  */
 export function parseFinderCsv(text: string): ParsedSearch {
   const { head, body } = finderTable(text);
-  if (!head.includes('Out'))
-    throw new OptionParseError(
-      head.some((c) => c === 'Fits' || c === 'Price' || c === 'Calendar £pp')
-        ? 'That is the search’s price map — the fares it found while looking, not the trips it worked out. Pick the file of the same name without "_price_map", which has the flights and times in it.'
-        : 'That table has no flights in it, so there is nothing to compare. Pick the search’s own results .csv (its header runs "…Out,Out flights,Out £pp,Back…").',
-    );
-  if (!head.includes('Back'))
-    throw new OptionParseError(
-      head.includes('In')
-        ? 'That is an older search format, from before the results table settled. Run the search again to get a table this can read.'
-        : 'That table has no “Back” column, so there is no way home in it. Pick the search’s own results .csv.',
-    );
   const at = (r: string[], name: string) => {
     const i = head.indexOf(name);
     return i < 0 ? undefined : blankCell(r[i]);
   };
   const out: ParsedRow[] = [];
   let skipped = 0;
-  for (const r of body) {
+  for (const [i, r] of body.entries()) {
     const city = at(r, 'City');
     const outDate = at(r, 'Out date');
-    if (!city || !outDate) continue;
+    // A row cut short, or a stray line, is refused: never dropped unseen.
+    if (!city || !outDate)
+      throw new OptionParseError(
+        `Row ${i + 1} of that table${city ? ` (${city})` : ''} has no ${city ? 'outbound date' : 'city'}, so it is not a whole trip. Pick the .csv file the search saved.`,
+      );
     // A return day the table leaves blank is not known: never the outbound's.
     const backDate = at(r, 'Back date') ?? '';
     for (const d of [outDate, backDate].filter(Boolean))

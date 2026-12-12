@@ -77,7 +77,40 @@ subscription.**
   called the usual allowance) and tick the trips worth
   comparing. The same table pastes from the file, the notebook or a spreadsheet
   without saying which: a notebook's row numbers, which a copy leaves without a
-  heading, are lined up rather than read as a column, and a table that can't be
+  heading, are lined up rather than read as a column. From JupyterLab, copy
+  the **Tab** view: it shows each line of the file whole after its row number,
+  so it keeps the file's fields, literal quotes and notes with a line break. A
+  stray tab or malformed quoting in a Tab-view row is refused before import,
+  and the copy needs the complete results header (City through Notes), so a
+  header and rows clipped to the same width are refused with the header's line
+  number. Start a paste with the table header. The preview uses that header
+  to choose the format, and every refusal the header decides comes before any
+  row is read. A copied table inside a note never becomes a new
+  import, and a stray tab in CSV fails before preview. The **Comma** view
+  is refused whole, including when its column names are quoted or a note
+  opens with a quotation mark. Its cells
+  cannot show whether a TAB belongs to a cell. A pandas `to_clipboard` copy has
+  the same shape. Plain TAB copies without the extra blank header cell can
+  still carry quoted multiline notes. Complete rows from an unfinished search
+  count towards the preview's skipped rows.
+
+  On Home, **Earlier Finder imports** opens destinations whose names once
+  picked up a clipboard row number. Choose an original entry to read or edit
+  its research, compare its options, or choose a trip. Existing links still
+  open that entry. New results go to a clean destination for the city and
+  country. Paste the results again to refresh its options with their existing
+  IDs and notes. Each earlier entry has its own link and import number, even
+  when two source rows had the same number. A result goes to the destination
+  with the same city and the same country; a blank country counts as a country
+  of its own. A countryless result never joins a known country, and the order
+  of rows never changes where they go. A research prompt claims a previous
+  visit only for a destination with no country, from a completed trip to its
+  city chosen from it or from no destination. No trip records a country, and
+  an older device can add one to a destination after its trip was chosen, so a
+  destination with a country never claims a visit: its prompt says none is
+  confirmed and not to assume a first one. Choosing an option still belongs to
+  its original entry.
+  A table that can't be
   lined up is refused — as is one with two headings for one column (`Out date`
   and `Out Date`) or a time no clock shows. A blank return day stays unknown. The search's price map and its older calendar exports
   share their first four columns with the results, so they are refused by name
@@ -145,6 +178,7 @@ subscription.**
   touch — the search's own figures, its links, when the fare was checked — and a
   fare you change yourself replaces the search's total rather than sitting
   under it.
+
 - **Before you go** — a card on the Plan tab: what is still unresolved, worked
   out rather than ticked. Every journey between places has its ticket: out, home
   and each hop in between, bought apart or not. One that rides on another ticket
@@ -176,14 +210,21 @@ subscription.**
   return ticket is one purchase — tick "the same ticket covers the way back" and
   it settles both journeys without pretending they are one.
   Checking in is the one plain tick (the airline's window leaves no trace in the
-  data), and it only appears within 48 hours of the flight.
+  data), and it only appears within 48 hours of the flight. Under the derived
+  lines, in the same card, is your own list (**Getting ready**, below); nothing
+  on it ever settles a line above it, a payment or a booking.
 - **Tickets and documents** — screenshots and PDFs, saved to the trip the moment
   they are picked from Photos or Files and matched later, to as many bookings and
   payments as they serve. One original is stored once; taking it off a booking,
   or deleting the expense it was a receipt for, leaves it with the trip, and only
   deleting it (or the trip) removes it. They open from the trip, the booking, the
   next departure and the reopened expense with no connection. Private: never in
-  the journal, a cover, the trip pack or the shared photos.
+  the journal, a cover, the trip pack or the shared photos. The card is open
+  before the trip and folded from its start — leaving home (setting off for a
+  booked ride to the airport or station, where its time plausibly meets the
+  departure), or the first day in the zone that supplied it when leaving has no time — also with the app left open, when Next departure
+  carries the next ticket; a fold or unfold of your own is kept until the app is
+  closed.
 - **Getting ready** — the half of a trip no booking covers: food, charging, the
   bag, the flat. Not a list copied from the last trip — ten rules, each shown
   with the fact about _this_ trip that earned it, so a 04:00 dash is fed and
@@ -193,8 +234,28 @@ subscription.**
   section you choose, and it is offered again on your next trip. A line that
   does not apply is put aside and kept, so it returns if the trip changes; a
   line of your own can be reworded or deleted; a step that waits on another says
-  which one, in words. It opens itself a week before you leave, and sits folded
-  away until then.
+  which one, in words. It is the second half of **Before you go**: **Add your
+  own** is always there, the list opens a week before the recorded start,
+  including trips with a date only, and
+  folds away again once the trip is under way (from the same start as **Tickets
+  and documents**), and a fold of your own wins. Adding a line shows the list
+  until you next come back to the app or the trip starts; a reword under way
+  keeps its line in view. A timed ride can bring the start forward once the
+  booking is held or paid and the ride allows the departure buffer. A timed
+  return alone supplies no start. A tick, skip, restore, delete or reword aimed at a line moved to a different
+  section or removed elsewhere is refused. This includes rules that cease to
+  apply when the legs change. Finish or cancel a reword before editing a
+  second line, including when the first line changes on another device. The wording and section identify
+  your line, so an identical replacement in the same section looks the same.
+  Each tick and edit is made to the trip as stored, so two quick ticks, or a
+  sync landing between them, never undo each other. A line already on the list
+  is refused by name. Suggestions and saves keep other words you are typing.
+  A save that fails — the trip
+  deleted on another device, say — says so and keeps what you typed. Words
+  typed and not yet saved are kept for the session: back on the tab they are
+  where you left them; a reword whose line another device changes keeps its
+  words, to add as a line of their own; and a trip a sync deletes leaves them
+  on the trip list, to copy or dismiss.
 - A trip is described by its **legs** — each city with its arrival and
   departure (as printed on the tickets, in that city's own time zone), where you
   slept (nothing / airport / hotel), an optional hotel/base, how you get in from
@@ -230,13 +291,20 @@ subscription.**
      Claude prompts — for a multi-city trip **one city at a time** (Research
      Bologna, Paste Bologna plan, then Barcelona), each with only that city's
      hours, base and transfers — in a format the app imports automatically.
+     Your answers are kept for next time, except a companions line still in
+     the app's own words ("party of 3"), which follows the trip's party size.
      Two modes: _plan a new route_, or _I already have the plan_. Once a
      journal is saved, the tab grows a Plan | Journal toggle.
   2. **Stops** — an ordered, tickable list of places grouped by city, with
      notes, discovery checklists, photos and, for major sites, a **visit
      anchor** (where to begin, the 10–20 minute version, three things to look
      for, a stretch, what can be skipped), plus off-plan moments in their
-     city. **List | Map | Visited** keeps the planned route separate from actual
+     city. Once you have left a city — its departure has passed, or the time
+     you set off for its booked ride to the airport or station, and another leg
+     follows — its places start folded under a heading with their count and
+     how many are visited; a city with no departure time never folds, a fold or
+     unfold of your own is kept while you open places and come back, and
+     **Reorder plan** shows every city. **List | Map | Visited** keeps the planned route separate from actual
      visit history. **Go** opens Google Maps directions to the saved pin;
      **Find** searches by name and city when there is no pin. The map numbers
      show planned order, joined by straight sequence lines, with a separate
@@ -252,6 +320,50 @@ subscription.**
      Unvisited places stay with the trip, ready for another visit. One tap
      **extracts stops from the plan**. Use **Paste revised plan** to review the
      new order, match renamed places, and apply the plan and Stops together.
+     On a multi-city trip, choose a city or **The whole trip's plan** before
+     reviewing a paste. The Research prompt's **Paste Verona plan** already
+     selects Verona. A one-city revision replaces just that city's `# Verona`
+     block, or adds one if it has none, and leaves every other city's text and
+     Stops as they were (an added block may get a blank line before it). A headerless answer
+     gets a city heading. The review refuses, keeps the draft and offers
+     whole-trip review when the answer names another city or has several
+     blocks, when the trip returns to the selected city or its plan has two
+     blocks, when any heading in the replaced block or the answer (at any
+     level, underlined, quoted, or once rendered, so emphasis or an entity
+     cannot hide a name) names another city, when either holds raw HTML, or
+     when the rendered page would show a level-1 heading the plan is not read
+     by or any other part would show differently in **All cities** or a city
+     filter. A link written in the overview or another city that jumps into
+     the block being replaced or added also requires whole-trip review. Links that
+     still reach the same place in the retained plan can stay, and the
+     automatic contents list keeps working. A jump written in the plan or
+     journal scrolls to that heading in the view you are reading and never
+     leaves the Plan tab; the contents list scrolls to the plan's own
+     heading even when it shares a name with one of the app's.
+     Applying a paste leaves an Edit plan
+     draft in place, to reopen against the plan it was written on.
+     Reading is unchanged: a city's plan is every `# heading` that contains
+     its name, so older headings such as **A morning in Verona**,
+     **Verona2027** or **VERONAWEEKEND** stay in the Plan filter, city prompt,
+     plan check and Stop extraction, and a returning city's blocks are read
+     together. A lower heading that names a city stays part of its `#` block.
+     Extract and Review Stops use the trip's city order when a saved heading
+     matches equal-length city names. Within each block, extraction keeps its
+     existing Route and fallback rules. For example, with only `## Day 1` and
+     `### Belvedere`, it reads Belvedere. At `#### Belvedere` the place stays
+     in the plan and can be added by hand.
+     A recovered Stop can keep its visit and Moment link even when its
+     original city heading was recorded before the trip had legs.
+     **Edit plan** saves formatting verbatim when the extracted places are
+     the same. For changes to the route, use **Review Stops for whole trip**.
+     **Review Stops from plan** on the Stops tab uses the saved text. **Extract
+     stops from the plan** asks you to try again if that text changed before
+     it could write. Apply
+     checks that the saved plan, legs and Stops still match the review. If
+     they changed, the draft stays available. If the saved plan changed while
+     you were away from **Edit plan**, reopening shows your draft for copying
+     and offers to load the saved plan. Re-paste a missing city's plan
+     to bring back its places and history from **Kept off the route**.
      When two of your places could be the same plan entry (a city the trip
      returns to, or a renamed place), the review asks which one it is, or
      whether it is new, before it applies. A city the trip visits twice never
@@ -266,7 +378,10 @@ subscription.**
      exactly as taken, HEIC included; one this browser can't show offers
      **Save the original**. If storage fills part-way through a batch, the
      photos saved stay and **Retry** offers only the rest.
-     Plan edits save after review; journal text still autosaves.
+     Plan edits save after review; journal text still autosaves. Research
+     prompts derive default companion wording from the current party size
+     without rewriting what you type. Copying a prompt saves only the answers
+     you changed, and untouched answers follow the saved trip.
   3. **Expenses** — capture is an amount and one tap: stable quick picks set the category; city, currency, date, destination and
      payment default from the leg you're in; the rest is under More details.
      What was bought under a heading before is offered as a tap; choosing it
@@ -354,10 +469,12 @@ focused proof route for Stop identity, plan revisions and photo originals.
 
 ### On the iPhone (what emulation can't show)
 
-Use the [physical iPhone acceptance](docs/iphone-mac-acceptance.md): 8–10 minutes
-on a disposable preview address with sync off and one synthetic trip restored
-from a file, for the Files and Photos pickers, a PDF in the installed app, pinch
-zoom and a cold start in Airplane Mode. The longer check from the previous
+Use the [physical iPhone acceptance](docs/iphone-mac-acceptance.md): 14–16
+minutes on a disposable preview address with sync off and one synthetic trip
+restored from a file, for the Files and Photos pickers, a PDF in the installed
+app, pinch zoom, a cold start in Airplane Mode, a copy out of JupyterLab, folds
+and kept words through Google Maps and app switches, and the iPhone keyboard.
+It also names the automated test behind each guarantee it does not repeat. The longer check from the previous
 release (Maps, Visited, camera, two devices) follows it.
 
 See the [focused reliability review](docs/reliability-review.md) for confirmed
@@ -498,6 +615,9 @@ tests/
   has moved on.
   Clearing a field is an edit like any other — never an empty space for the
   other device's old text to flow back into.
+  Coming back to the app syncs when the last attempt is over a minute old, so a
+  leg changed on the Mac reaches an open research prompt on the iPhone without
+  a tap once that change is on the NAS.
   Two devices pushing at the same moment would otherwise leave the NAS with a
   newest snapshot that is missing one of them: each push says which snapshot
   it was merged from, and the receiver (version 3) refuses one that has been

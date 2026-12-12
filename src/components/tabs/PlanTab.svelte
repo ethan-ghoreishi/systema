@@ -1,17 +1,21 @@
 <script lang="ts">
+  import { chosenOption, linkedDestination } from '../../lib/opportunities';
   import { untrack } from 'svelte';
   import { liveQuery } from 'dexie';
   import { db, type Trip } from '../../lib/db';
   import { renderPlan } from '../../lib/markdown';
-  import { splitPlanByCity } from '../../lib/headings';
+  import { plansByCity } from '../../lib/headings';
+  import { researchCities } from '../../lib/prompt';
   import { updateTrip } from '../../lib/trips';
   import { recall, remember } from '../../lib/ui-memory';
   import JournalView from '../JournalView.svelte';
   import NextDeparture from '../NextDeparture.svelte';
   import BeforeYouGo from '../BeforeYouGo.svelte';
   import PlanRevision from '../PlanRevision.svelte';
-  import PersonalPrep from '../PersonalPrep.svelte';
+  import { fragmentId, samePlanPlaces } from '../../lib/plan-revision';
   import TripDocuments from '../TripDocuments.svelte';
+  import { tripNeeds } from '../../lib/needs';
+  import { bookedRide, tripUnderway, watchClock } from '../../lib/prep';
   import { safeLink } from '../../lib/options';
   import { tripDepartures } from '../../lib/readiness';
   import { shortDateSpan, tripEndIso, tripStartIso } from '../../lib/trip-shape';
@@ -19,6 +23,7 @@
 
   let { trip }: { trip: Trip } = $props();
 
+  const expensesQ = liveQuery(() => db.expenses.where('tripId').equals(trip.id).toArray());
   const citiesQ = liveQuery(() => db.cities.where('tripId').equals(trip.id).sortBy('order'));
   const cities = $derived($citiesQ ?? []);
 
@@ -28,7 +33,9 @@
   const researchQ = liveQuery(async () =>
     trip.opportunityId ? ((await db.opportunities.get(trip.opportunityId)) ?? null) : null,
   );
-  const research = $derived($researchQ ?? null);
+  const research = $derived($researchQ && linkedDestination(trip, $researchQ) ? $researchQ : null);
+
+  const linkedOption = $derived(research && chosenOption(trip, research));
 
   // A trip with no time on it yet: what is known so far, and the way to add more.
   const isDraft = $derived(
@@ -65,9 +72,15 @@
   $effect(() => remember(viewKey, view));
   const showing = $derived(view === 'journal' && hasJournal ? 'journal' : 'plan');
 
-  // A multi-city plan (one `# City` block per city) can be filtered to one city
-  // at a time — separate spaces, and a shorter contents list for long plans.
-  const citySegments = $derived(splitPlanByCity(trip.planText));
+  // A multi-city plan (a `# City` block per city, or per visit to a city the
+  // trip returns to) can be filtered to one city at a time — all its blocks —
+  // for separate spaces and a shorter contents list for long plans.
+  const citySegments = $derived(
+    plansByCity(
+      trip.planText,
+      researchCities(cities).map((c) => c.name),
+    ),
+  );
   const multiCityPlan = $derived(citySegments.length > 1);
   const filterKey = untrack(() => `plan:${trip.id}:city`);
   let cityFilter = $state<string | null>(recall(filterKey, null));
@@ -91,8 +104,6 @@
   // itself has to survive leaving this tab (device-local, this session).
   const draftKey = untrack(() => `plan:${trip.id}:draft`);
   $effect(() => {
-    // The saved text it was started from: a draft never comes back over a plan
-    // that has changed since (a sync, or a city pasted on the prompt screen).
     if (editing === 'planText') remember(draftKey, { base: original, draft });
   });
   let saveError = $state('');
@@ -114,6 +125,9 @@
   // The text when this edit began: autosave is per keystroke, so this is the
   // way back from an accidental select-all-and-paste.
   let original = $state('');
+  const staleDraft = $derived(
+    editing === 'planText' && draft !== original && trip.planText !== original,
+  );
   async function undoEdits() {
     const what = editing === 'journalText' ? 'journal' : 'plan';
     if (confirm(`Undo every change made since you started editing this ${what}?`)) {
@@ -129,7 +143,10 @@
     if (field === 'planText') {
       view = 'plan';
       const kept = recall<{ base: string; draft: string } | null>(draftKey, null);
-      if (kept && kept.base === text && kept.draft !== text) draft = kept.draft;
+      if (kept && kept.draft !== kept.base) {
+        original = kept.base;
+        draft = kept.draft;
+      }
     }
     editing = field;
   }
@@ -141,6 +158,7 @@
     )
       return;
     if (editing === 'planText') {
+      if (staleDraft) return;
       if (draft !== original) revising = true;
       else {
         remember(draftKey, null);
@@ -151,25 +169,70 @@
     if (await scheduleSave(clearingJournal)) editing = null;
   }
 
-  function scrollTo(slug: string) {
-    document.getElementById(slug)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Folded from the trip's start, when Next departure already carries the
+  // next ticket; open before it. A fold or unfold of your own wins.
+  const docsKey = $derived(`docs-open:${trip.id}`);
+  let docsChoice = $state<Record<string, boolean>>({});
+  let now = $state(Date.now());
+  $effect(() => watchClock((t) => (now = t)));
+  const needs = $derived(tripNeeds(trip, cities, $expensesQ ?? [], $stopsQ ?? [], now));
+  const docsOpen = $derived(
+    docsChoice[docsKey] ??
+      recall<boolean | null>(docsKey, null) ??
+      !tripUnderway(trip, cities, now, bookedRide(needs, 'transfer-uk:out')),
+  );
+  function docsToggled(e: Event) {
+    const o = (e.currentTarget as HTMLDetailsElement).open;
+    if (o === docsOpen) return;
+    docsChoice[docsKey] = o;
+    remember(docsKey, o);
   }
+
+  // The plan's or journal's own heading, never an app element that shares its id.
+  let planView = $state<HTMLElement>();
+  function scrollTo(id: string) {
+    [...(planView?.querySelectorAll('article.prose [id]') ?? [])]
+      .find((el) => el.id === id)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  // A jump written in the plan stays in it: the address's # belongs to the app's router.
+  $effect(() => {
+    const view = planView;
+    if (!view) return;
+    const jump = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+        return;
+      const link = (e.target as Element).closest('article.prose a[href]');
+      const id = link
+        ? fragmentId(link.getAttribute('href')!, document.URL.split('#')[0])
+        : undefined;
+      if (id === undefined || id.startsWith('/')) return;
+      e.preventDefault();
+      if (id) scrollTo(id);
+    };
+    view.addEventListener('click', jump);
+    return () => view.removeEventListener('click', jump);
+  });
 </script>
 
 {#snippet documents()}
-  <section class="card" aria-labelledby="docs-title">
-    <div class="card-head">
-      <h2 class="section-title" id="docs-title">Tickets and documents</h2>
-    </div>
-    <p class="hint">
-      Screenshots and PDFs, saved now and matched to a booking or payment whenever you like.
-      Private: never in the journal, covers or anything you export or share.
-    </p>
-    <TripDocuments {trip} {cities} />
+  <!-- An id with a capital, which no plan heading's generated id can be. -->
+  <section class="card" aria-labelledby="docsTitle">
+    <details class="docs-fold" open={docsOpen} ontoggle={docsToggled}>
+      <summary class="card-head prep-summary">
+        <h2 class="section-title" id="docsTitle">Tickets and documents</h2>
+        <span class="prep-count" aria-hidden="true">{docsOpen ? 'Hide' : 'Show'}</span>
+      </summary>
+      <p class="hint">
+        Screenshots and PDFs, saved now and matched to a booking or payment whenever you like.
+        Private: never in the journal, covers or anything you export or share.
+      </p>
+      <TripDocuments {trip} {cities} />
+    </details>
   </section>
 {/snippet}
 
-<div class="plan">
+<div class="plan" bind:this={planView}>
   {#if isDraft}
     <section class="card" aria-label="What you know so far">
       <span class="section-title">So far</span>
@@ -200,14 +263,13 @@
 
   {#if trip.status !== 'done'}
     <NextDeparture {trip} {cities} />
-    <BeforeYouGo {trip} {cities} />
-    <PersonalPrep {trip} {cities} />
+    <BeforeYouGo {trip} {cities} {needs} {now} />
     {@render documents()}
   {/if}
 
   {#if research}
     <a class="hint plan-research" href={`#/opp/${research.id}`}
-      >What you know about {research.city}{#if research.options.length > 1}, and the
+      >What you know about {research.city}{#if linkedOption && research.options.length > 1}, and the
         {research.options.length - 1} other way{research.options.length === 2 ? '' : 's'} of getting there{/if}
       →</a
     >
@@ -233,11 +295,30 @@
       </p>
     {/if}
     {#if saveError}<p role="alert" class="hint hint--warn">{saveError}</p>{/if}
+    {#if staleDraft}
+      <p role="alert" class="hint hint--warn">
+        The saved plan changed. Copy any text you want to keep before loading the saved plan.
+      </p>
+    {/if}
     <div class="save-bar">
-      <button class="btn btn--primary" onclick={done}
-        >{editing === 'planText' && draft !== original ? 'Review Stops' : 'Done'}</button
+      <button class="btn btn--primary" disabled={staleDraft} onclick={done}
+        >{editing !== 'planText' || draft === original
+          ? 'Done'
+          : samePlanPlaces(original, draft, cities)
+            ? 'Review Stops'
+            : 'Review Stops for whole trip'}</button
       >
-      {#if draft !== original}
+      {#if staleDraft}
+        <button
+          class="btn btn--ghost"
+          onclick={() => {
+            original = trip.planText;
+            draft = original;
+          }}
+        >
+          Discard draft and load saved plan
+        </button>
+      {:else if draft !== original}
         <button class="btn btn--ghost" onclick={undoEdits}>Undo changes</button>
       {/if}
       <span class="hint"
@@ -356,8 +437,11 @@
     stops={$stopsQ}
     initialText={draft}
     previousText={original}
+    mode={editing === 'planText' ? 'edit' : 'answer'}
     onSaved={() => {
-      remember(draftKey, null);
+      // Only Edit plan's own revision settles its draft: a paste leaves it to
+      // reopen against the plan it was written on.
+      if (editing === 'planText') remember(draftKey, null);
       editing = null;
     }}
     onClose={() => (revising = false)}

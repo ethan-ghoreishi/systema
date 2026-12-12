@@ -1,10 +1,15 @@
 # Systema: physical iPhone acceptance
 
-About 8–10 minutes on the phone, after a few minutes of setup on the Mac. It
-covers only what a browser on a Mac cannot show: the Files and Photos pickers,
-a PDF in the installed app, pinch zoom, and a real cold start in Airplane Mode.
-NAS sync, backup damage, migration and hostile files are covered by automated
-checks; do not repeat them by hand.
+About 14–16 minutes, after a few minutes of setup on the Mac. It covers only
+what a browser on a Mac cannot show: the Files and Photos pickers, a PDF in the
+installed app, pinch zoom, a real cold start in Airplane Mode, a copy out of
+JupyterLab, folds and typed words that survive Google Maps and an app switch,
+and the iPhone keyboard. NAS sync, backup damage, migration and hostile files
+are covered by automated checks; do not repeat them by hand (the last section
+names the test behind each guarantee of this release). Sync stays off
+throughout, so the foreground sync that pulls another device's changes when the
+app comes back, and words kept when a sync renames their line or deletes their
+trip, rest on the automated fake-NAS checks alone.
 
 Everything here is synthetic and disposable. The preview has its own web
 address, so it has its own storage: your installed Systema, its trips and your
@@ -109,6 +114,89 @@ On the iPhone, in Safari:
   you left it. Do the same with the brown **LEFTOVER** picture under **More
   photographs**; expect LEFTOVER, and the same place after closing.
 - Turn Airplane Mode off.
+
+## 4. A copied finder table, a kept fold and a line of your own (6 minutes)
+
+The walkthrough trip is in the future, so **Tickets and documents** is open as
+in step 2; from the trip's start — leaving home, or its first day when that has
+no time — it starts folded and needs one tap.
+
+- On the Mac, open today's Finder results `.csv` in JupyterLab and choose the
+  **Tab** delimiter view: each line shows whole, after its row number. Select
+  the header and a few rows and copy. In the preview's Home → **Add a finder
+  search** → **Or paste the table**, paste and tap **Read the table**, then
+  **Add**. Expect one destination per city, with no number in front of any
+  name. Paste the same copy again: expect no new destination, and the message
+  to say the options came in with a fresher fare. Copy once from the
+  **Comma** view (cells, with row numbers) and paste it: expect it refused,
+  naming the Tab view and the saved file. The preview is disposable, so these
+  destinations go with it.
+- If the disposable preview has numbered destinations, open **Earlier Finder
+  imports** on Home and tap one. Its research and options should still open
+  under their original record. If two entries share the same city, country and
+  source row number, their import numbers distinguish the two links.
+- In **ZZ Verona and Tirana → Plan**, open **Paste plan** and paste this
+  starter itinerary. Choose **The whole trip's plan**, review and apply.
+
+  ```md
+  # Verona
+
+  ## Route
+
+  ### Arena
+
+  # Tirana
+
+  ## Route
+
+  ### Pyramid
+  ```
+
+- Open **Paste revised plan**. Paste `# Verona`, `## Route`, `### Arena` and
+  `See it at dusk.` on separate lines. Check that **Review Stops** waits until
+  you choose **Verona's plan**. Review and apply. **Pyramid** still appears in
+  Tirana's plan and Stops.
+- On the iPhone, in **ZZ Verona and Tirana → Stops**, tap the **Verona** heading
+  to fold it. The heading shows how many places it holds. Open **Pyramid**, tap
+  **Find in Google Maps**, return to ZZ Systema and tap **Done**. Verona is still
+  folded. Tap it again to unfold.
+- **Plan → Tickets and documents**: tap the heading to fold it, and again to
+  open it.
+- **Plan → Before you go**: under the derived lines, tap **Add your own**, type
+  a line with the iPhone keyboard (for example _Pick up the parcel_) and tap
+  **Add**. It appears under **Getting ready** with its own tick; tap **Edit**,
+  reword it, **Save**. The count beside **Before you go** has not changed.
+- Tap **Edit** on it again and type a few words without saving. Open **Stops**
+  and come back to **Plan**: the words are still in the box, with the list
+  open. Tap **Cancel**: the list folds, as it does for a trip more than a week
+  away.
+- Add another line, so the list shows. Switch to another app for a moment and
+  back to ZZ Systema: the list has folded again, as it would have.
+
+## What the automated checks prove for this release
+
+Each guarantee is proved by the tests named beside it; the browser ones go in
+the way a person does, through the screens, a fake NAS and the clock.
+`npx playwright test -g "<name>"` or `npx vitest -t "<name>"` runs one. The
+browser tests run in Chromium and in WebKit with an iPhone profile, which does
+not establish native iPhone or live NAS behaviour.
+
+| Guarantee                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Named evidence                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plan and Research use explicit scope. Apply preserves other cities and refuses a stale review. Legacy headings and every repeated visit remain readable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | `an explicitly scoped revision preserves every other city's plan and Stops`, `both paste routes honour explicit scope and keep the plan structure`, `the city paste keeps its target and saved base through concurrent edits`                                                               |
+| The Plan filter, city prompt and plan needs read both visits of a returning city. Extract, Review Stops, new-Stop detection, route-change detection and guide backfill read every block, each tagged with its city, and within a block read exactly the places main read: a Route place keeps everything nested under it (a Visit details heading with anchor, booking, location and tasks), so a changed detail is a route change. Without Route, `### Belvedere` under `## Day 1` can become a Stop, while `#### Belvedere` stays in the plan. Editing an unread place saves the Markdown without Stop writes. When a saved heading matches equal-length city names, Extract and Review Stops use itinerary order and reapplying the saved plan keeps one copy of the Stop and its booking instruction. | `reads a returning city's plan from every block, once per city`, `Stop extraction reads every city block as main does in every consumer`, `both paste routes honour explicit scope and keep the plan structure`                                                                             |
+| A one-city write keeps the draft and offers whole-trip review when a jump link in the overview or another city would point into the replaced block, before or after the change. Links that keep their targets in the retained plan and generated contents links still work: clicking either in All cities or a city's view scrolls to the plan's own heading and stays on the Plan tab, even beside an app heading with the same id. Review compares all-cities and filtered views and refuses ambiguous headings. The empty Stops list checks the saved plan before adding places or filling guides.                                                                                                                                                                                                     | `a one-city write changes only its own block, or refuses`, `one-city Apply preserves other rendered plans and refuses ambiguous headings`, `both paste routes honour explicit scope and keep the plan structure`, `Extract Stops refuses stale text before adding places or filling guides` |
+| Reopening Edit plan after a saved-plan change, a city paste included, restores the draft against its original base and blocks review. Loading the newer saved text requires an explicit choice.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `the city paste keeps its target and saved base through concurrent edits`                                                                                                                                                                                                                   |
+| Re-pasting a missing city restores its Stops and links, including a visit recorded under a qualified heading before legs existed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `re-pasting a lost city brings its kept-off-route places back with their visits`                                                                                                                                                                                                            |
+| Both Finder entry points choose the table format from its opening header. A complete tab-separated table hidden inside a quoted CSV note cannot become the preview. The saved CSV and numbered Tab view preserve valid quotes and multiline cells. Truncated numbered headers and rows give the physical line and the saved CSV fallback. Plain TAB copies still preserve quoted multiline notes, and TAB-led copies of cells are refused. Every refusal the header decides (Comma view, price map, older format, missing or repeated columns) comes before a row is read, so a note opening with a literal quote cannot replace it.                                                                                                                                                                      | `reads a finder copy with a row number and tab before each comma line`, `a Finder preview preserves literal quotes and refuses an unmarked clipboard line`                                                                                                                                  |
+| Earlier imports with identical row numbers open separately. A research prompt claims a previous visit only for a destination with no country, from a completed trip to its city chosen from it or from none; a destination with a country claims none, since nothing records its country when the trip was chosen. Each option stays with its original destination. New imports file under the same city and country (a blank country is its own), whatever the row order, and refresh that clean destination on repetition.                                                                                                                                                                                                                                                                              | `earlier Finder destinations stay usable and repeat imports refresh the clean destination`, `Finder chosen badges, removal warnings and research links use the destination and option pair`                                                                                                 |
+| A known-country import files quotes separately from an existing countryless destination. When an older device gives that destination a country and sync brings it here, no entry claims its completed trip, that destination included. A planned trip is never a claimed visit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `Finder imports cannot supply country evidence for an earlier completed trip`, `a planned destination never becomes an asserted previous visit in the research prompt`                                                                                                                      |
+| Preparation writes keep bookings separate and protect drafts, including a reword orphaned by sync. Rules are checked against the current legs on every tick, skip and restore.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | `a personal line in Before you go can be edited and never settles a booking`, `a personal line is changed only while its words are on the list`                                                                                                                                             |
+| Travel folds follow recorded dates and use booked or paid rides that satisfy the departure buffer. A planned coach or a lone return supplies no earlier start. Explicit choices survive navigation.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `while travelling, finished cities and documents start folded and a choice survives opening a stop`, `a fold follows the trip start and the time now, and only your choice overrides it`                                                                                                    |
+| Prompt outputs use current saved facts and literal active answers. Foreground sync updates the open prompt.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | `every prompt on an open screen describes the party from the trip size now`, `returning to the app pulls another device leg change into an open prompt`                                                                                                                                     |
+
+The browser tests use isolated records. The physical iPhone and JupyterLab
+steps remain owner acceptance.
 
 ## Clean up
 

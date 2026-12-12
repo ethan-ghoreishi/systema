@@ -1,0 +1,11 @@
+{
+  "id": "20261209-revise-one-city-safely-tidy-finder-dupli-1aca",
+  "contractId": "20261209-revise-one-city-safely-tidy-finder-dupli-1aca",
+  "patchId": "70666130306268139d1d4316b130f34d075ea1e0",
+  "decision": "approved",
+  "by": "owner",
+  "at": "2026-12-12T11:53:56.394Z",
+  "algorithm": "ed25519",
+  "signature": "kqhJFEWzhM+qSKJ0ObyKTzzJ2zIJQ82fEB45pAMW3mUWy7tPuWX4BjJHMr/9qNaga5WyI6Tkt2zIJ5E/AO9qAg==",
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=\n-----END PUBLIC KEY-----\n"
+}

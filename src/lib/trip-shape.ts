@@ -1,6 +1,7 @@
 import type { City, SleepKind, Trip } from './db';
 import { formatDateRange } from './format';
 import { HOME_TZ, isIsoDay, wallLabel, timedInstant, wallToInstant } from './tz';
+import { planTiming } from './readiness';
 
 /**
  * Everything derived from a trip's legs — pure and testable, so the UI never
@@ -78,6 +79,15 @@ export function tripCityNames(cities: City[]): string[] {
  *
  * Undefined when nothing dates the trip (older trips keep their stored dates).
  */
+function knownStart(trip: Pick<Trip, 'outbound'>, first: City | undefined) {
+  const home = trip.outbound?.tz ?? HOME_TZ;
+  if (trip.outbound?.at && wallToInstant(trip.outbound.at, home) != null)
+    return { day: trip.outbound.at.slice(0, 10), tz: home };
+  if (isIsoDay(trip.outbound?.day)) return { day: trip.outbound.day, tz: home };
+  if (first?.arrival && wallToInstant(first.arrival, first.tz) != null)
+    return { day: first.arrival.slice(0, 10), tz: first.tz };
+}
+
 function knownSpan(
   trip: Pick<Trip, 'outbound' | 'homeward'>,
   cities: City[],
@@ -87,11 +97,7 @@ function knownSpan(
   const ordered = [...cities].sort((a, b) => a.order - b.order);
   const first = ordered[0],
     last = ordered.at(-1);
-  const start =
-    day(trip.outbound?.at, trip.outbound?.tz ?? HOME_TZ) ||
-    (isIsoDay(trip.outbound?.day) ? trip.outbound.day : '') ||
-    day(first?.arrival, first?.tz) ||
-    '';
+  const start = knownStart(trip, first)?.day ?? '';
   const end =
     day(trip.homeward?.at, trip.homeward?.tz ?? HOME_TZ) ||
     (isIsoDay(trip.homeward?.day) ? trip.homeward.day : '') ||
@@ -113,6 +119,11 @@ export function tripDateSources(trip: Trip, cities: City[]) {
 
 export function tripStartIso(trip: Trip, cities: City[]): string {
   return knownSpan(trip, cities)?.start || trip.startDate || '';
+}
+
+export function tripStartDayInstant(trip: Trip, cities: City[]): number | undefined {
+  const start = knownStart(trip, [...cities].sort((a, b) => a.order - b.order)[0]);
+  return start ? wallToInstant(start.day, start.tz) : wallToInstant(trip.startDate, HOME_TZ);
 }
 
 export function tripEndIso(trip: Trip, cities: City[]): string {
@@ -576,4 +587,40 @@ export function shortDateSpan(trip: Trip, cities: City[]): string {
   const [ad, am] = a.split(' ');
   const [bd, bm] = b.split(' ');
   return am === bm ? `${ad}–${bd} ${bm}` : `${a} – ${b}`;
+}
+
+/** Use a booked ride only when its timing plausibly meets the departure. */
+export function setOffAt(
+  at: number,
+  ride?: Pick<
+    ReturnType<typeof planTiming>,
+    'serviceAt' | 'latestLeave' | 'hubDayBefore' | 'slackMin' | 'bufferMin'
+  >,
+): number {
+  return ride?.serviceAt != null &&
+    !ride.hubDayBefore &&
+    ride.slackMin != null &&
+    ride.slackMin >= ride.bufferMin
+    ? ride.latestLeave
+    : at;
+}
+
+/**
+ * A leg left behind: you have set off from it — for its booked ride to the
+ * airport or station, when you leave for that, else its own departure — and a
+ * later leg follows. An untimed leg is never taken to be over.
+ */
+export function legLeft(
+  leg: City,
+  cities: City[],
+  now = Date.now(),
+  booked = !!leg.exit?.transferRef?.trim(),
+): boolean {
+  const at = timedInstant(leg.departure, leg.tz);
+  if (at == null || !cities.some((c) => c.order > leg.order)) return false;
+  const ride =
+    booked && leg.exit?.transferAt?.trim()
+      ? planTiming(at, leg.departure!, leg.tz, leg.exit, leg.exit.mode)
+      : undefined;
+  return setOffAt(at, ride) <= now;
 }

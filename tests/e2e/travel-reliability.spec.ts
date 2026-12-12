@@ -327,6 +327,7 @@ test('extraction and reviewed revisions never choose an arbitrary repeated-city 
       (await stops()).map((s: any) => [s.name, s.cityId, s.guide?.anchor ?? null]);
     const plan =
       '# Vienna\n## Route\n### Belvedere\nAnchor: Upper palace\n### Naschmarkt\nStalls\n# Salzburg\n## Route\n### Fortress\nAnchor: Funicular\n# Vienna\n## Route\n### Prater\nWheel';
+    await m.db.trips.update(trip, { planText: plan });
     const r: Record<string, unknown> = {};
     // Legacy extraction: the Salzburg block has one leg; the Vienna blocks two.
     r.imported = await m.importStopsFromPlan(trip, plan, [], cities);

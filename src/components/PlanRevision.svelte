@@ -6,10 +6,16 @@
     planChoices,
     planCityId,
     planRetained,
+    prepareCityRevision,
     reviewMatches,
+    samePlanPlaces,
     savePlanRevision,
+    scopedCandidates,
+    scopePool,
+    scopeSummary,
     UNDECIDED,
   } from '../lib/plan-revision';
+  import { researchCities } from '../lib/prompt';
 
   let {
     trip,
@@ -17,6 +23,8 @@
     stops,
     initialText = '',
     previousText = trip.planText,
+    city: givenCity,
+    mode,
     onSaved,
     onClose,
   }: {
@@ -25,6 +33,8 @@
     stops: Stop[];
     initialText?: string;
     previousText?: string;
+    city?: string;
+    mode: 'answer' | 'edit' | 'saved';
     onSaved: () => void;
     onClose: () => void;
   } = $props();
@@ -35,17 +45,36 @@
     stops: $state.snapshot(stops),
   }));
   let text = $state(untrack(() => initialText));
-  let reviewing = $state(untrack(() => !!initialText.trim()));
-  let matches = $state<string[]>(
-    untrack(() =>
-      reviewMatches(
-        extractStopsFromPlan(
-          initialText,
-          snapshot.cities.map((c) => c.name),
-        ),
-        snapshot.stops,
-        snapshot.cities,
-      ),
+  const WHOLE = '\u0000whole';
+  const legNames = researchCities(snapshot.cities).map((c) => c.name.trim());
+  const names = snapshot.cities.map((c) => c.name);
+  let chosen = $state(untrack(() => givenCity ?? ''));
+  const chooseScope = $derived(mode === 'answer' && (legNames.length > 1 || !!givenCity));
+  const mustChoose = $derived(chooseScope && !chosen);
+  const scope = $derived(chooseScope && chosen && chosen !== WHOLE ? chosen : null);
+  const textOnly = $derived(mode === 'edit' && samePlanPlaces(previousText, text, snapshot.cities));
+  const prepared = $derived.by(() => {
+    if (snapshot.trip.planText !== previousText)
+      return {
+        text,
+        problem:
+          'The saved plan changed after this text was started from it. Copy your text, then start again from the saved plan',
+      };
+    try {
+      return {
+        text: scope && text.trim() ? prepareCityRevision(previousText, scope, text, names) : text,
+      };
+    } catch (err) {
+      return { text, problem: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  const problem = $derived(prepared.problem);
+  let reviewing = $state(
+    untrack(
+      () =>
+        !!initialText.trim() &&
+        !mustChoose &&
+        (!problem || snapshot.trip.planText !== previousText),
     ),
   );
   let saving = $state(false);
@@ -63,24 +92,29 @@
   const recordLabel = (s: { name: string; cityId: string | null; visited: boolean }) =>
     `${s.name}${cityName(s.cityId) ? ` · ${cityName(s.cityId)}` : ''}${s.visited ? ' · visited' : ''}`;
   const candidates = $derived(
-    extractStopsFromPlan(
-      text,
-      snapshot.cities.map((c) => c.name),
-    ),
+    textOnly ? [] : scopedCandidates(extractStopsFromPlan(prepared.text, names), scope),
   );
-  const retained = $derived(planRetained(snapshot.stops, matches, previousText, snapshot.cities));
-  const chosen = $derived(matches.filter((id) => id && id !== UNDECIDED));
-  const valid = $derived(new Set(chosen).size === chosen.length);
+  let matches = $state<string[]>(
+    untrack(() => reviewMatches(candidates, snapshot.stops, snapshot.cities, scope)),
+  );
+  const retained = $derived(
+    planRetained(snapshot.stops, matches, previousText, snapshot.cities, scope),
+  );
+  // Only the places this revision speaks for can be chosen as matches.
+  const pool = $derived(scopePool(snapshot.stops, snapshot.cities, scope));
+  const picked = $derived(matches.filter((id) => id && id !== UNDECIDED));
+  const valid = $derived(new Set(picked).size === picked.length);
   // Places two or more existing records could be: each needs the traveller's choice.
-  const choices = $derived(planChoices(candidates, snapshot.stops, snapshot.cities));
+  const choices = $derived(planChoices(candidates, snapshot.stops, snapshot.cities, scope));
   const undecided = $derived(matches.filter((id) => id === UNDECIDED).length);
   onMount(() => dialog.showModal());
   function review() {
-    matches = reviewMatches(candidates, snapshot.stops, snapshot.cities);
+    matches = reviewMatches(candidates, snapshot.stops, snapshot.cities, scope);
     openRows = [];
     reviewing = true;
   }
   async function save() {
+    if ((mustChoose && !chosen) || problem) return;
     saving = true;
     error = '';
     try {
@@ -92,6 +126,8 @@
         snapshot.stops,
         snapshot.cities,
         previousText,
+        scope,
+        textOnly,
       );
       onSaved();
       dialog.close();
@@ -117,22 +153,39 @@
       <button class="btn btn--ghost btn--sm" disabled={saving} onclick={() => dialog.close()}
         >Cancel</button
       >
-      <h2 class="modal-title" id="revision-title">{reviewing ? 'Review Stops' : 'Paste plan'}</h2>
+      <h2 class="modal-title" id="revision-title">
+        {reviewing ? 'Review Stops' : mode === 'edit' ? 'Edit plan' : 'Paste plan'}
+      </h2>
       {#if reviewing}
         <button
           class="btn btn--primary btn--sm"
-          disabled={saving || !valid || !!undecided}
+          disabled={saving || !valid || !!undecided || !!problem || (mustChoose && !chosen)}
           onclick={save}>Apply plan</button
         >
       {:else}
-        <button class="btn btn--primary btn--sm" disabled={!text.trim()} onclick={review}
-          >Review Stops</button
+        <button
+          class="btn btn--primary btn--sm"
+          disabled={!text.trim() || (mustChoose && !chosen) || !!problem}
+          onclick={review}
+          >{mode === 'edit' && !textOnly ? 'Review Stops for whole trip' : 'Review Stops'}</button
         >
       {/if}
     </header>
     <div class="modal-body">
       {#if error}<p class="hint hint--warn" role="alert">{error}</p>{/if}
+      {#if problem && text.trim() && !(mustChoose && !chosen)}
+        <p class="hint hint--warn revision-problem" role="alert">{problem}.</p>
+      {/if}
       {#if reviewing}
+        <p class="hint revision-scope">
+          {scope
+            ? scopeSummary(scope, snapshot.cities)
+            : mode === 'saved'
+              ? 'Reviews the whole saved plan.'
+              : textOnly
+                ? 'Keeps the existing Stops.'
+                : "Replaces the whole trip's plan."}
+        </p>
         <p class="hint">
           {candidates.length} places in the new order. Existing places keep their city, personal edits,
           visits, notes, checklists, corrected pins, bookings, photos and linked Moments. Unedited plan
@@ -181,7 +234,7 @@
                   <option value={UNDECIDED} disabled>Choose…</option>
                 {/if}
                 <option value="">Add as a new place</option>
-                {#each deciding ? snapshot.stops.filter( (s) => choices[i].includes(s.id), ) : snapshot.stops as s (s.id)}
+                {#each deciding ? pool.filter((s) => choices[i].includes(s.id)) : pool as s (s.id)}
                   <option value={s.id}>{recordLabel(s)} · keep this record</option>
                 {/each}
               </select>
@@ -231,15 +284,36 @@
             </ul>
           </section>
         {/if}
-        {#if !candidates.length}
+        {#if textOnly}
+          <p class="hint">Applying saves the text. No city's Stops change.</p>
+        {:else if !candidates.length}
           <p class="hint hint--warn" role="alert">
             No places recognised. Applying saves the text and keeps your existing route. Use a “##
             Route” section with one “### Place name” heading per stop.
           </p>
         {/if}
-        <button class="btn btn--ghost" disabled={saving} onclick={() => (reviewing = false)}
-          >Edit pasted text</button
-        >
+        {#if mode !== 'saved'}
+          <button
+            class="btn btn--ghost"
+            disabled={saving}
+            onclick={() => {
+              reviewing = false;
+            }}>Edit pasted text</button
+          >
+        {/if}
+      {/if}
+      {#if chooseScope && !reviewing}
+        <label class="label" for="revision-scope">Which plan does this answer replace?</label>
+        <select class="field" id="revision-scope" bind:value={chosen}>
+          <option value="" disabled>Choose…</option>
+          {#if givenCity && !legNames.includes(givenCity)}
+            <option value={givenCity}>{givenCity}'s plan</option>
+          {/if}
+          {#each legNames as name (name)}
+            <option value={name}>{name}'s plan</option>
+          {/each}
+          <option value={WHOLE}>The whole trip's plan</option>
+        </select>
       {/if}
       <label class="label" for="revision-text"
         >{reviewing ? 'Plan text (for copying)' : 'Plan text'}</label

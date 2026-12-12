@@ -651,8 +651,10 @@ export async function importStopsFromPlan(
   cities: City[] = [],
 ): Promise<number> {
   return db.transaction('rw', db.trips, db.stops, db.cities, async () => {
-    await requireTrip(tripId);
-    cities = await db.cities.where('tripId').equals(tripId).toArray();
+    const trip = await requireTrip(tripId);
+    if (trip.planText !== planText)
+      throw new Error('The saved plan changed. Check the updated plan and try again');
+    cities = await db.cities.where('tripId').equals(tripId).sortBy('order');
     existing = await db.stops.where('tripId').equals(tripId).toArray();
     const names = cities.map((c) => c.name);
     const cityIdByName = cityIds(cities);

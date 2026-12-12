@@ -1,4 +1,4 @@
-import { db, type City, type Opportunity, type TripOption } from './db';
+import { db, type City, type Opportunity, type Trip, type TripOption } from './db';
 import { newId } from './ids';
 import {
   DEFAULT_PARTY_SIZE,
@@ -109,25 +109,28 @@ export async function deleteOpportunity(id: string): Promise<void> {
   await db.opportunities.delete(id);
 }
 
+// The old clipboard bug left a row number followed by a tab in the city.
+export const NUMBERED = /^\d+\t/;
+export const finderCity = (city: string) => city.replace(NUMBERED, '').trim() || city;
+
 const destinationName = (value?: string) => value?.trim().toLowerCase() ?? '';
 
-function destinationFor(
-  opps: Opportunity[],
-  row: ParsedRow,
-  context: ParsedRow[],
-): Opportunity | undefined {
+/**
+ * The clean destination a row files under: the same city in the same country,
+ * a blank country being a country of its own. Nothing is inferred from other
+ * rows or records, so row order never changes where a row goes and no
+ * destination gains or lends a country. Numbered earlier imports are left as
+ * they are (Home > Earlier Finder imports).
+ */
+function destinationFor(opps: Opportunity[], row: ParsedRow): Opportunity | undefined {
   const city = destinationName(row.city);
-  const candidates = opps.filter((o) => destinationName(o.city) === city);
   const country = destinationName(row.country);
-  const exact = candidates.find((o) => destinationName(o.country) === country);
-  if (exact) return exact;
-  const countries = new Set(
-    [...candidates, ...context.filter((r) => destinationName(r.city) === city)]
-      .map((r) => destinationName(r.country))
-      .filter(Boolean),
+  return opps.find(
+    (o) =>
+      !NUMBERED.test(o.city) &&
+      destinationName(o.city) === city &&
+      destinationName(o.country) === country,
   );
-  if (countries.size !== 1) return undefined;
-  return country ? candidates.find((o) => !destinationName(o.country)) : candidates[0];
 }
 
 /** A newer quote refreshes the same services, leaving alternatives side by side. */
@@ -149,12 +152,8 @@ function sameConfiguration(a: TripOption, b: TripOption): boolean {
 }
 
 /** The option already here that a search's row is a newer look at, if there is one. */
-export function listedOption(
-  opps: Opportunity[],
-  row: ParsedRow,
-  context = [row],
-): TripOption | undefined {
-  return destinationFor(opps, row, context)?.options.find((o) => sameConfiguration(o, row.option));
+export function listedOption(opps: Opportunity[], row: ParsedRow): TripOption | undefined {
+  return destinationFor(opps, row)?.options.find((o) => sameConfiguration(o, row.option));
 }
 
 export interface AddResult {
@@ -180,7 +179,7 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
   await db.transaction('rw', db.opportunities, async () => {
     const existing = await db.opportunities.toArray();
     for (const group of byCity.values()) {
-      let opp = destinationFor(existing, group[0], rows);
+      let opp = destinationFor(existing, group[0]);
       if (!opp) {
         opp = {
           id: newId(),
@@ -205,11 +204,21 @@ export async function addFinderRows(rows: ParsedRow[]): Promise<AddResult> {
         }
       }
       opp.options = options;
-      if (!opp.country && group[0].country?.trim()) opp.country = group[0].country.trim();
       await db.opportunities.put({ ...opp, updatedAt: Date.now() });
     }
   });
   return result;
+}
+
+export function chosenOption(trip: Trip, destination: Opportunity): TripOption | undefined {
+  return trip.opportunityId === destination.id
+    ? destination.options.find((option) => option.id === trip.optionId)
+    : undefined;
+}
+
+/** A legacy trip can record only the destination, with no choice of option. */
+export function linkedDestination(trip: Trip, destination: Opportunity): boolean {
+  return trip.optionId ? !!chosenOption(trip, destination) : trip.opportunityId === destination.id;
 }
 
 // ---- Choosing one ----
@@ -340,14 +349,15 @@ export async function chooseOption(opp: Opportunity, selection: TripOption): Pro
       throw new Error('This option changed. Review the current details before choosing it again.');
     if (accommodationUndecided(option))
       throw new Error('Choose where you will sleep in Edit first.');
+    const city = finderCity(opp.city);
     const arriveAt = option.outRoute.at(-1);
     const leavesFrom = option.backRoute[0];
     const openJaw = arriveAt && leavesFrom && arriveAt !== leavesFrom;
     const scenario = openJaw ? undefined : option.scenario;
     const toFill: string[] = [];
     const allCities = await db.cities.toArray();
-    const currency = currencySeen(opp.city, allCities, opp.country);
-    if (!currency) toFill.push(`the currency for ${opp.city}`);
+    const currency = currencySeen(city, allCities, opp.country);
+    if (!currency) toFill.push(`the currency for ${city}`);
     const tripId = await createTrip(presetForOption({ ...option, scenario }));
     // The fares are per person for the party the search priced; starting the
     // trip with a different number would make its own figures disagree with the
@@ -421,7 +431,7 @@ export async function chooseOption(opp: Opportunity, selection: TripOption): Pro
         tripId,
         scenario as StopoverScenario,
         { name: stopoverName, currency: currencySeen(stopoverName, allCities) },
-        { name: opp.city, currency },
+        { name: city, currency },
       );
       const legs = await db.cities.where('tripId').equals(tripId).sortBy('order');
       const [first, second] = legs;
@@ -438,7 +448,7 @@ export async function chooseOption(opp: Opportunity, selection: TripOption): Pro
           departure: leaving,
           ...(entry && pattern.order !== 'stopover-first' ? { entry } : {}),
           exit: { ...destLeg.exit, ...homeExit },
-          ...(suggestTz(opp.city, currency) ? { tz: suggestTz(opp.city, currency) } : {}),
+          ...(suggestTz(city, currency) ? { tz: suggestTz(city, currency) } : {}),
         });
       if (stopLeg)
         await db.cities.update(stopLeg.id, {
@@ -461,7 +471,7 @@ export async function chooseOption(opp: Opportunity, selection: TripOption): Pro
       await recomputeTripDerived(tripId);
     } else {
       const night = (option.paidNights ?? 0) > 0 || /hotel/i.test(option.overnight ?? '');
-      await addCity(tripId, opp.city, currency, {
+      await addCity(tripId, city, currency, {
         arrival: landing,
         ...(entry ? { entry } : {}),
         ...(!openJaw ? { departure: leaving, exit: homeExit } : {}),
@@ -473,7 +483,7 @@ export async function chooseOption(opp: Opportunity, selection: TripOption): Pro
               : /airport sleep/i.test(option.overnight ?? '')
                 ? 'airport'
                 : 'none',
-        ...(suggestTz(opp.city, currency) ? { tz: suggestTz(opp.city, currency) } : {}),
+        ...(suggestTz(city, currency) ? { tz: suggestTz(city, currency) } : {}),
       });
       if (openJaw) await addCity(tripId, leavesFrom, '', { departure: leaving, exit: homeExit });
       if (night) toFill.push('where you are staying');

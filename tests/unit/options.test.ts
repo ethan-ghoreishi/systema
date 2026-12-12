@@ -862,12 +862,14 @@ it('reads equivalent Finder file and clipboard rows without shifting columns', (
     expected,
   );
 
-  // Copied out of a notebook with pandas (to_clipboard): tabs, quoted where it
-  // has to be, a row number under a blank heading.
+  // A spreadsheet can explicitly frame multiline cells with quotes in an unnumbered table.
   const q = (c: string) => (/["\t\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
   const tsv = (rows: string[][]) => rows.map((r) => r.map(q).join('\t')).join('\n');
   const numbered = cells.map((r, i) => [String(i + 1), ...r]);
-  expect(fields(tsv([['', ...head], ...numbered]))).toEqual(expected);
+  expect(fields(tsv([head, ...cells]))).toEqual(expected);
+  // A TAB-led copy of cells (JupyterLab's Comma view; pandas' to_clipboard has
+  // the same shape) cannot show which TAB was a cell's: refused for the Tab view.
+  expect(() => fields(tsv([['', ...head], ...numbered]))).toThrow(/Comma view.*Tab view/);
   // Selected and copied on screen: the browser drops the blank heading and
   // quotes nothing, so every row is one cell wider than the header, a note may
   // start with or contain a quotation mark, and nothing shows as NaN.
@@ -879,6 +881,8 @@ it('reads equivalent Finder file and clipboard rows without shifting columns', (
   expect(fields(copied)).toEqual(
     expected.map((e) => ({ ...e, notes: e.notes?.replace('\n', '\\n') })),
   );
+  // …or keeps it, which is the Comma view's shape: refused.
+  expect(() => fields(`\t${copied.slice(1)}`)).toThrow(/Comma view.*Tab view/);
   // Copied from a spreadsheet: no row number, trailing blank cells trimmed.
   expect(fields(tsv([head, ...cells.map((r) => (r[23] ? r : r.slice(0, 23)))]))).toEqual(expected);
 
@@ -929,6 +933,209 @@ it('reads equivalent Finder file and clipboard rows without shifting columns', (
   // Blank is unknown, and nothing is nothing.
   expect(parseFinderCsv(edit(16, '')).rows[0].option.outFarePP).toBeUndefined();
   expect(parseFinderCsv(edit(16, '0')).rows[0].option.outFarePP).toBe(0);
+});
+
+// JupyterLab's CSV viewer, where the owner opens a search's results, copies
+// two ways. Its Tab view shows each line of the file whole, so a copy is
+// "<row number>TAB<comma line>" under a TAB-led header — every line numbered,
+// the second line of a note that runs over two included. Family: that copy
+// reads as the saved file, field for field, and anything that is not a whole
+// row of it is refused by name. Its Comma view shows cells, so a copy is
+// TAB-separated cells, where a TAB inside a cell looks like a boundary: it is
+// refused whole, for the Tab view or the saved file (review 8).
+it('reads a finder copy with a row number and tab before each comma line', () => {
+  const file = readFileSync('tests/fixtures/reliability/finder-results.csv', 'utf8');
+  const copy = readFileSync('tests/fixtures/reliability/finder-copy.txt', 'utf8');
+  // Every line of the saved file, the third row's two lines included.
+  const [header, first, second, third, fourth] = file.split('\n');
+  expect(copy).toBe(`\t${header}\n1\t${first}\n2\t${second}\n3\t${third}\n4\t${fourth}\n`);
+  const fields = (text: string) =>
+    parseFinderCsv(text).rows.map(({ option: { id: _id, ...option }, ...row }) => ({
+      ...row,
+      option,
+    }));
+  const saved = fields(file);
+  expect(saved.map((r) => [r.city, r.notes])).toEqual([
+    ['Testhaven', undefined],
+    ['Examplia', 'lands MXP, returns from MXP'],
+    ['Port Sample', '* = stopover city on a "long" layover,\none ticket, connection protected'],
+  ]);
+  expect(fields(copy)).toEqual(saved);
+  const cells = (line: string) =>
+    [...line.matchAll(/(?:^|,)("(?:[^"]|"")*"|[^,]*)/g)].map((m) =>
+      m[1].replace(/^"([\s\S]*)"$/, '$1').replace(/""/g, '"'),
+    );
+  const commaView = [
+    ['', ...cells(header)],
+    ['1', ...cells(first)],
+    ['2', ...cells(second)],
+    ['3', ...cells(`${third}\n${fourth}`)],
+  ]
+    .map((r) => r.join('\t'))
+    .join('\n');
+  expect(commaView).toContain('layover,\none ticket');
+  const commaViewRefused = /Comma view.*Tab view.*\.csv file/;
+  const singleLineCommaView = commaView.split('\n').slice(0, 3).join('\n');
+  const commaHeader = commaView.split('\n')[0].split('\t');
+  const commaRow = commaView.split('\n')[1].split('\t');
+  const checkedAt = commaHeader.indexOf('Checked');
+  const backLinkAt = commaHeader.indexOf('Back link');
+  const swapped = (r: string[]) =>
+    r.map((c, i) => (i === checkedAt ? r[backLinkAt] : i === backLinkAt ? r[checkedAt] : c));
+  const withoutNotes = commaRow.slice(0, -1);
+  const quoteHeader = (r: string[]) =>
+    r.map((c) => (c === 'City' || c === 'Out date' ? `"${c}"` : c)).join('\t');
+  const note = 'Connection notes\n\tCity\tOut date\nCheck the next train';
+  const plain = [quoteHeader(commaHeader.slice(1)), [...withoutNotes, `"${note}"`].join('\t')].join(
+    '\n',
+  );
+  expect(fields(plain)).toEqual([{ ...saved[0], notes: note }]);
+  for (const view of [
+    commaView,
+    singleLineCommaView,
+    `${singleLineCommaView}\n4\tTruncated city`,
+    `\t${plain}`,
+    `${quoteHeader(swapped(commaHeader))}\n${[...swapped(commaRow).slice(0, -1), 'GMT'].join('\t')}`,
+    // Review 8: Notes omitted, then a TAB and GMT after a valid Checked time…
+    [commaHeader, [...withoutNotes, 'GMT']].map((r) => r.join('\t')).join('\n'),
+    // …or Checked and Back link swapped, with a TAB inside the link.
+    [
+      swapped(commaHeader),
+      swapped(withoutNotes).map((c) => c.replace('%20FAO%20to', '%20FAO\t%20to')),
+    ]
+      .map((r) => r.join('\t'))
+      .join('\n'),
+  ])
+    expect(() => fields(view)).toThrow(commaViewRefused);
+
+  // A TAB left inside a comma-split cell, a line without its number and a row
+  // cut short are refused, never stored or dropped unseen.
+  const refuse = (text: string, why = /Pick the \.csv file the search saved/) =>
+    expect(() => parseFinderCsv(text)).toThrow(why);
+  const innerHeader = cells(header).join('\t');
+  const innerRow = [...cells(first).slice(0, -1), 'Inner note']
+    .join('\t')
+    .replace('Testhaven', 'Wronghaven');
+  for (const outerHeader of [header, header.replace(/^City,Country/, '"City","Country"')]) {
+    const embedded = [outerHeader, `${first}"Outer note`, innerHeader, `${innerRow}"`];
+    refuse(embedded.join('\n'), /tab inside a cell/);
+    const [head, ...body] = embedded;
+    refuse(
+      [`\t${head}`, ...body.map((row, i) => `${i + 1}\t${row}`)].join('\n'),
+      /tab inside a cell/,
+    );
+  }
+  refuse(copy.replace('Testhaven,Portugal', 'Testhaven\tTown,Portugal'), /tab inside a cell/);
+  refuse(copy.replace(',OK,', ',O\tK,'), /tab inside a cell/);
+  refuse(`${copy}5\tTruncated city\n`, /Line 6.*cells/);
+  // Review 7: a header and its rows clipped to the same width are refused
+  // before preview for want of the columns cut.
+  const throughBack = cells(header).indexOf('Back') + 1;
+  const clipCsv = (line: string) => cells(line).slice(0, throughBack).join(',');
+  refuse(
+    `\t${clipCsv(header)}\n1\t${clipCsv(first)}\n`,
+    /Line 1.*no “Back flights”, “Back £pp”, “Out link”, “Back link”, “Checked”, “Notes” columns.*\.csv/,
+  );
+  for (const column of ['Out flights', 'Out date']) {
+    const width = cells(header).indexOf(column) + 1;
+    const clipped = (row: string) => cells(row).slice(0, width).join(',');
+    refuse(`\n\t${clipped(header)}\n1\t${clipped(first)}`, /Line 2.*\.csv/);
+  }
+  const outbound = cells(header).findIndex((c) => c === 'Out');
+  for (const width of [3, outbound + 1, cells(header).indexOf('Back') + 1])
+    refuse(`${copy}5\t${first.split(',').slice(0, width).join(',')}\n`, /Line 6.*cells/);
+  refuse(`${copy}5\t3 rows × 24 columns\n`, /Line 6.*cells/);
+  // A whole row from an unfinished search is skipped, not refused.
+  const csvLine = (r: string[]) =>
+    r.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',');
+  const unfinished = cells(first);
+  unfinished[outbound] = '';
+  expect(parseFinderCsv(`${copy}5\t${csvLine(unfinished)}\n`).skipped).toBe(
+    parseFinderCsv(copy).skipped + 1,
+  );
+  refuse(`${file}\tMadrid\n`, /tab inside a cell/);
+  refuse(`${header}\n${first}\n,Portugal,2027-03-12\n`, /Row 2 of that table has no city/);
+  refuse(`${header}\nTesthaven,Portugal\t1,${first.split(',').slice(2).join(',')}`, /tab inside/);
+
+  // The row number is the line's, read before any cell: a quoted first cell,
+  // a city with a comma in it and a quoted note read alike from the file and
+  // the Tab view.
+  const quotedFirst = first.replace(/^Testhaven,/, '"Testhaven",');
+  const commaCity = second
+    .replace(/^Examplia,/, '"Examplia, Lombardy",')
+    .replace('"lands MXP, returns from MXP"', '"""Check"""');
+  const quotedFile = [header, quotedFirst, commaCity].join('\n');
+  const quotedTabView = `\t${header}\n1\t${quotedFirst}\n2\t${commaCity}\n`;
+  const clippedNote = `${first}"clipped note`;
+  const validNote = second.replace('"lands MXP, returns from MXP"', '"valid note"');
+  refuse(`\t${header}\n1\t${clippedNote}\n2\t${validNote}`, /Line 3.*quot.*Pick the \.csv/i);
+  refuse(`\t${header}\n1\t${first}"valid" extra`, /Line 2.*quot.*Pick the \.csv/i);
+  refuse(`\t${header}\n1\t${first}bare"quote`, /Line 2.*quot.*Pick the \.csv/i);
+  const quotedCommaView = [
+    ['', ...cells(header)],
+    ['1', ...cells(quotedFirst)],
+    ['2', ...cells(commaCity)],
+  ]
+    .map((r) => r.join('\t'))
+    .join('\n');
+  expect(parseFinderCsv(quotedFile).rows.map((r) => r.city)).toEqual([
+    'Testhaven',
+    'Examplia, Lombardy',
+  ]);
+  expect(fields(quotedTabView)).toEqual(fields(quotedFile));
+  expect(fields(quotedTabView)[1].notes).toBe('"Check"');
+  expect(() => fields(quotedCommaView)).toThrow(commaViewRefused);
+  // A TAB is refused before a cell is trimmed, quoted or not, and a row number
+  // only counts under the Tab view's TAB-led header, on every row.
+  refuse(`${header}\n${first.replace(/^Testhaven,/, '"31\tTesthaven",')}`);
+  refuse(`${header}\n${second.replace('"lands MXP', '"\tlands MXP')}`);
+  refuse(`${header}\n31\t${first}`);
+  refuse(`\t${header}\n1\t${first}\n${second}\n`, /Line 3 of that copy has no row number/);
+
+  // Review 11: the header decides the Comma view before any cell is read. A
+  // note that opens with a literal quote is still "Gate in every supported copy.
+  const gate = '"Gate';
+  const gateLine = `${first}${csvLine([gate])}`;
+  const gateFile = `${header}\n${gateLine}\n`;
+  expect(fields(gateFile)).toEqual([{ ...saved[0], notes: gate }]);
+  expect(fields(`\t${header}\n1\t${gateLine}\n`)).toEqual(fields(gateFile));
+  const tsvCell = (c: string) => (/["\t\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c);
+  const plainTab = [cells(header), cells(gateLine)]
+    .map((r) => r.map(tsvCell).join('\t'))
+    .join('\n');
+  expect(fields(plainTab)).toEqual(fields(gateFile));
+  const gateRow = ['1', ...cells(gateLine)].join('\t');
+  for (const index of ['', '""'])
+    for (const head of [cells(header), cells(header).map((c) => `"${c}"`)])
+      expect(() => fields(`${index}\t${head.join('\t')}\n${gateRow}`)).toThrow(commaViewRefused);
+  // Every other refusal the header decides also comes before an unreadable row.
+  const unclosed = `${first}"unclosed`;
+  const priceMap = 'City,Country,Out date,Back date,Fits,Price\n';
+  for (const [head, why] of [
+    [priceMap, /price map/],
+    ['City,Country,Out date,Back date,Out,In\n', /older search format/],
+    ['City,Country,Out date,Back date,Trip\n', /no flights in it/],
+    ['City,Country,Out date,Back date,Out,Trip\n', /no “Back” column/],
+    ['Town,Country\n', /does not look like a Cheap-Trip Finder table/],
+    [header.replace(',Notes', ',…') + '\n', /left columns out/],
+    [`${header},notes\n`, /two columns called “Notes”/],
+    [`\t${clipCsv(header)}\n`, /Line 1.*no “Back flights”/],
+  ] as const)
+    refuse(head.startsWith('\t') ? `${head}1\t${unclosed}` : `${head}${unclosed}`, why);
+  // Review 12: in the Tab view too, the header decides before any line is
+  // checked for its row number or a stray TAB (both still refused under a
+  // good header, above).
+  const row = 'A,B,2026-01-01,2026-01-02,1,20';
+  for (const [head, why] of [
+    [priceMap, /price map/],
+    ['City,Country,Out date,Back date,Out,In\n', /older search format/],
+    [`${clipCsv(header)}\n`, /Line 1.*no “Back flights”/],
+    ['Town,Country\n', /Line 1: That does not look like a Cheap-Trip Finder table/],
+    [header.replace(',Notes', ',…') + '\n', /Line 1: That copy left columns out/],
+    [`${header},notes\n`, /Line 1: That table has two columns called “Notes”/],
+  ] as const)
+    for (const body of [`1\t${row}\n${row}\n`, `1\tA,B\t,2026-01-01,2026-01-02,1,20\n`])
+      refuse(`\t${head}${body}`, why);
 });
 
 // ---- A fare is a quote; an estimate is arithmetic on top of one ----

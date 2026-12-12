@@ -25,8 +25,11 @@
     type PricedOption,
   } from '../lib/options';
   import {
+    chosenOption,
+    finderCity,
     chooseOption,
     deleteOpportunity,
+    linkedDestination,
     measuredFacts,
     putOption,
     removeOption,
@@ -51,12 +54,12 @@
    */
   let { id }: { id: string } = $props();
 
-  const oppQ = liveQuery(async () => (await db.opportunities.get(id)) ?? null);
+  const oppsQ = liveQuery(() => db.opportunities.toArray());
   const tripsQ = liveQuery(() => db.trips.toArray());
   const citiesQ = liveQuery(() => db.cities.toArray());
   // Live, because a figure quoted from the ledger has to move with the ledger.
   const factsQ = liveQuery(() => measuredFacts());
-  const opp = $derived($oppQ);
+  const opp = $derived($oppsQ && ($oppsQ.find((entry) => entry.id === id) ?? null));
   const trips = $derived($tripsQ ?? []);
   const facts = $derived($factsQ ?? null);
 
@@ -77,19 +80,29 @@
   // Chosen is per option, not per destination: a place you have been is a
   // place worth going back to, and the trip that was taken says nothing about
   // whether this week's fares are worth a look.
-  const tripFor = (optionId: string) => trips.find((t) => t.optionId === optionId);
-  const openTrip = $derived(trips.find((t) => t.opportunityId === id && t.status !== 'done'));
+  const tripFor = (optionId: string) =>
+    trips.find((t) => opp && chosenOption(t, opp)?.id === optionId);
+  const openTrip = $derived(
+    trips.find((t) => opp && linkedDestination(t, opp) && t.status !== 'done'),
+  );
+  // No trip or leg records a country, and an older device can add one to a
+  // destination after its trip was chosen, so a destination with a country
+  // never claims a visit. One without claims a completed trip to its city
+  // chosen from it or from no destination.
   const visited = $derived(
     !!opp &&
-      trips.some(
-        (t) =>
-          t.status === 'done' &&
-          (!opp.country || t.opportunityId === opp.id) &&
-          ($citiesQ ?? []).some(
-            (c) =>
-              c.tripId === t.id && c.name.trim().toLowerCase() === opp.city.trim().toLowerCase(),
-          ),
-      ),
+      !opp.country?.trim() &&
+      trips.some((trip) => {
+        if (trip.status !== 'done') return false;
+        const city = finderCity(opp.city).toLowerCase();
+        if (
+          !($citiesQ ?? []).some(
+            (leg) => leg.tripId === trip.id && finderCity(leg.name).toLowerCase() === city,
+          )
+        )
+          return false;
+        return !trip.opportunityId || trip.opportunityId === opp.id;
+      }),
   );
 
   let status = $state('');
@@ -124,7 +137,7 @@
       ),
     ].filter(Boolean);
     const copied = copyText(
-      buildOpportunityPrompt(opp.city, opp.country, airports, months, visited),
+      buildOpportunityPrompt(finderCity(opp.city), opp.country, airports, months, visited),
       `${opp.city} research prompt`,
     );
     void copied.then((ok) => {
@@ -494,8 +507,10 @@
             </p>
           {/if}
           <div class="cluster cluster--wrap">
-            <button class="btn btn--ghost btn--sm" onclick={copyResearchPrompt}
-              >Copy a prompt</button
+            <button
+              class="btn btn--ghost btn--sm"
+              disabled={!$tripsQ || !$citiesQ}
+              onclick={copyResearchPrompt}>Copy a prompt</button
             >
             <button class="btn btn--ghost btn--sm" onclick={() => (pasting = true)}
               >Paste an answer</button

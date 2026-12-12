@@ -132,6 +132,8 @@ const isBacked = (p: { id: string; backedUp?: boolean }, state: PhotoState) =>
   state[p.id] === 'up' || (!!p.backedUp && state[p.id] !== 'redo');
 const HISTORY_CAP = 200;
 const DEBOUNCE_MS = 15_000;
+/** Coming back to the app syncs only when the last attempt is older than this. */
+const FOREGROUND_GAP_MS = 60_000;
 
 /** A field edited differently on two devices, kept as a synced kv row. */
 export interface ConflictRecord {
@@ -433,6 +435,13 @@ class NasBackup {
       });
 
     window.addEventListener('online', () => this.schedule(2_000));
+    // Back in the foreground: another device may have changed the trip meanwhile.
+    // Best effort, at most about once a minute; the usual debounce still applies.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - (this.lastAttempt?.at ?? 0) < FOREGROUND_GAP_MS) return;
+      this.schedule(1_000);
+    });
 
     // Any write to user data schedules a sync — no call-site sprinkling.
     const bump = () => this.schedule();

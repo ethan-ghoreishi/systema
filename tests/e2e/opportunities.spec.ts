@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from './fixtures';
+import { device, FakeNas, sync } from './nas-fake';
 
 /**
  * The whole lifecycle, in the browser: a finder search arrives, the options are
@@ -320,6 +321,80 @@ test('the search’s price map is refused, by name', async ({ page }) => {
   await expect(page.locator('.finder-row')).toHaveCount(0);
 });
 
+test('a Finder preview preserves literal quotes and refuses an unmarked clipboard line', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const [header, row] = readFileSync(FIXTURE, 'utf8').split('\n');
+  // JupyterLab's Tab view: each line of the file whole, after its row number.
+  const copy = `\t${header}\n1\t${row}"""Check"""`;
+  // Its Comma view cannot show which TAB was a cell's: refused, not guessed at.
+  const commaView = `\t${header.replaceAll(',', '\t')}\n1\t${row.replaceAll(',', '\t')}"Check"`;
+  await page.getByRole('button', { name: 'Add a finder search' }).click();
+  const sheet = page.locator('dialog[open]');
+  await sheet.getByText('Or paste the table').click();
+  const table = sheet.getByLabel('Finder table');
+  const read = sheet.getByRole('button', { name: 'Read the table' });
+  const quotedHeader = commaView
+    .replace('\tCity\t', '\t"City"\t')
+    .replace('\tOut date\t', '\t"Out date"\t');
+  // Review 11: a note opening with a literal quote is never read before the header refuses the copy.
+  const literalQuote = commaView.replace(/"Check"$/, '"Gate');
+  for (const unsupported of [commaView, quotedHeader, literalQuote]) {
+    await table.fill(unsupported);
+    await read.click();
+    await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
+    await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  }
+  const embedded =
+    `${header}\n${row}"Outer note\n${header.replaceAll(',', '\t')}\n` +
+    row.replaceAll(',', '\t').replace('Testhaven', 'Wronghaven') +
+    'Inner note"';
+  for (const unsupported of [quotedHeader, literalQuote]) {
+    // A different refusal first, so the file's own message is the one seen.
+    await table.fill(embedded);
+    await read.click();
+    await expect(sheet.getByRole('alert')).toContainText(/tab inside a cell/);
+    await sheet.locator('input[type=file]').setInputFiles({
+      name: 'finder-copy.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(unsupported),
+    });
+    await expect(sheet.getByRole('alert')).toContainText(/Comma view.*Tab view/);
+    await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  }
+  await table.fill(embedded);
+  await read.click();
+  await expect(sheet.getByRole('alert')).toContainText(/tab inside a cell/);
+  await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  await sheet.locator('input[type=file]').setInputFiles({
+    name: 'finder-results.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(embedded),
+  });
+  await expect(sheet.getByRole('alert')).toContainText(/tab inside a cell/);
+  await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  await table.fill(`${copy}\nTruncated city`);
+  await read.click();
+  await expect(sheet.getByRole('alert')).toContainText(/Line 3.*no row number/);
+  await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  await table.fill(`\t${header}\n1\t${row}\n2\t${row.split(',').slice(0, 18).join(',')}`);
+  await read.click();
+  await expect(sheet.getByRole('alert')).toContainText(/Line 3.*cells/);
+  await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  const other = row.replace('Testhaven', 'Another city');
+  await table.fill(`\t${header}\n1\t${row}"clipped note\n2\t${other}"valid note"`);
+  await read.click();
+  await expect(sheet.getByRole('alert')).toContainText(/Line 3.*invalid quoted cell/);
+  await expect(sheet.locator('.finder-row')).toHaveCount(0);
+  await table.fill(copy);
+  await read.click();
+  await expect(sheet.locator('.finder-row')).toContainText('Testhaven');
+  await expect(sheet.locator('.finder-row')).toContainText('"Check"');
+  await sheet.getByRole('button', { name: 'Add 1' }).click();
+  await expect(page.getByText('Added 1 option across 1 destination')).toBeVisible();
+});
+
 // Manual Google Flights research is the way in, not a lesser path: a
 // destination and a way of getting there, typed, compared and chosen.
 test('a destination and an option written by hand go all the way to a trip', async ({ page }) => {
@@ -493,6 +568,458 @@ test('getting ready appears close to the day, and a tick sticks', async ({ page 
       return (await db.trips.get('soon'))?.prep?.done;
     }),
   ).toEqual(['food:buy']);
+});
+
+// Before you go is one card: the derived lines, then the traveller's own list.
+// Nothing on the own list is a booking, and every write reads the stored trip.
+test('a personal line in Before you go can be edited and never settles a booking', async ({
+  makeContext,
+}) => {
+  const nas = new FakeNas();
+  const page = await device(makeContext, nas);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    await db.open();
+    const day = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10);
+    await db.trips.put({
+      id: 'far',
+      name: '',
+      type: 'weekend',
+      startDate: day,
+      endDate: day,
+      partySize: 2,
+      returnFlightAt: '',
+      accommodation: true,
+      status: 'planning',
+      planText: '',
+      outbound: { at: `${day}T05:40`, tz: 'Europe/London', hub: 'STN' },
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await db.cities.put({
+      id: 'far-city',
+      tripId: 'far',
+      name: 'Faro',
+      currency: 'EUR',
+      order: 0,
+      sleep: 'hotel',
+      arrival: `${day}T09:25`,
+      tz: 'Europe/Lisbon',
+    });
+  });
+  const records = () =>
+    page.evaluate(async () => {
+      const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+      const { prep, ...trip } = (await db.trips.get('far'))!;
+      return {
+        trip: { ...trip, updatedAt: 0 },
+        prep,
+        cities: await db.cities.toArray(),
+        expenses: await db.expenses.toArray(),
+        stops: await db.stops.toArray(),
+        quotes: (await db.opportunities.toArray()).length,
+      };
+    });
+  await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const trip = (await db.trips.get('far'))!;
+    await db.trips.put({ ...trip, id: 'suggestions', prep: { extra: ['Pack a notebook'] } });
+  });
+  const start = await records();
+
+  await page.goto('/#/trip/far/plan');
+  const before = page.getByRole('region', { name: 'Before you go' });
+  const count = before.locator('.before-count');
+  const derived = before.locator(':scope > .need, :scope > .before-done .need');
+  await expect(count).toHaveText(/^\d+ to sort out$/);
+  const outstanding = await count.textContent();
+  const lines = await derived.allTextContents();
+  const unchanged = async () => {
+    await expect(count).toHaveText(outstanding!);
+    expect(await derived.allTextContents()).toEqual(lines);
+    const now = await records();
+    expect({ ...now, prep: undefined }).toEqual({ ...start, prep: undefined });
+    return now.prep;
+  };
+
+  // Twenty days out the list is folded, and Add is still offered.
+  await expect(before.getByText('Getting ready')).toBeVisible();
+  await expect(before.getByRole('checkbox').first()).toBeHidden();
+  await before.getByRole('button', { name: 'Add your own' }).click();
+  await before.getByLabel('Something else to do').fill('Book the ticket out');
+  const draft = before.getByLabel('Something else to do');
+  await before.getByRole('button', { name: '+ Pack a notebook', exact: true }).click();
+  await expect(draft).toHaveValue('Book the ticket out');
+  await expect(before.getByRole('checkbox', { name: /^Pack a notebook/ })).toBeVisible();
+  const wait = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    let ready!: () => void;
+    const entered = new Promise<void>((resolve) => (ready = resolve));
+    void db.transaction('rw', db.trips, async () => {
+      await db.trips.get('far');
+      const work = new Promise<void>((release) => ((window as any).releasePrep = release));
+      ready();
+      await (db.constructor as typeof import('dexie').default).waitFor(work);
+    });
+    await entered;
+    return true;
+  });
+  expect(wait).toBe(true);
+  const add = before.getByRole('button', { name: 'Add', exact: true });
+  await add.click();
+  await expect(add).toBeDisabled();
+  await draft.fill('Next line after submitting');
+  await page.evaluate(() => (window as any).releasePrep());
+  await expect(before.getByRole('checkbox', { name: /^Book the ticket out/ })).toBeVisible();
+  await expect(draft).toHaveValue('Next line after submitting');
+  await before.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await before.getByRole('button', { name: 'Delete Pack a notebook' }).click();
+  await expect(before.getByRole('checkbox', { name: /^Pack a notebook/ })).toHaveCount(0);
+  const own = (name: string) => before.getByRole('checkbox', { name: new RegExp(`^${name}`) });
+  await own('Book the ticket out').check();
+  await expect(before.locator('.need--done', { hasText: 'Book the ticket out' })).toBeVisible();
+  await unchanged();
+
+  await before.getByRole('button', { name: 'Reword Book the ticket out' }).click();
+  await before.getByLabel('Reword this line').fill('Print the boarding pass');
+  await before.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(own('Print the boarding pass')).toBeChecked();
+  await before.getByRole('button', { name: 'Add your own' }).click();
+  await before.getByLabel('Something else to do').fill('Water the plants');
+  await before.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(own('Water the plants')).not.toBeChecked();
+  const kept = await unchanged();
+
+  // Rewording onto a line already there is refused, and nothing moves.
+  await before.getByRole('button', { name: 'Reword Print the boarding pass' }).click();
+  await before.getByLabel('Reword this line').fill('water the plants');
+  await before.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(before.getByRole('alert')).toHaveText(
+    'Not saved: “Water the plants” is already on the list.',
+  );
+  await expect(before.getByLabel('Reword this line')).toHaveValue('water the plants');
+  expect(await unchanged()).toEqual(kept);
+  await before.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await before.getByRole('button', { name: 'Delete Water the plants' }).click();
+  await expect(own('Water the plants')).toHaveCount(0);
+  const prep = await unchanged();
+  // Trip.prep keeps its shape: four lists, the own lines plain strings.
+  expect(Object.keys(prep!).sort()).toEqual(['done', 'extra', 'groups', 'skipped']);
+  expect(prep).toEqual({
+    done: ['own:Print the boarding pass'],
+    extra: ['Print the boarding pass'],
+    skipped: [],
+    groups: { 'Print the boarding pass': 'other' },
+  });
+
+  // Two ticks written from the same stale copy of the trip both stay.
+  const done = await page.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    const { setPrepDone } = await import(/* @vite-ignore */ '/src/lib/prep.ts');
+    const stale = (await db.trips.get('far'))!;
+    await setPrepDone(stale, 'food:buy', true);
+    await setPrepDone(stale, 'devices:charge', true);
+    return (await db.trips.get('far'))!.prep!.done;
+  });
+  expect(done).toEqual(['own:Print the boarding pass', 'food:buy', 'devices:charge']);
+
+  // The row gone before this screen has heard — a sync landing between the
+  // live query and a tap: the save says so, writes nothing, and the typed line
+  // stays to be saved once the trip is back.
+  const trip = (await page.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    return db.trips.get('far');
+  }))!;
+  await before.getByRole('button', { name: 'Add your own' }).click();
+  await before.getByLabel('Something else to do').fill('Pick up the parcel');
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('systema');
+        open.onsuccess = () => {
+          const tx = open.result.transaction('trips', 'readwrite');
+          tx.objectStore('trips').delete('far');
+          tx.oncomplete = () => (open.result.close(), resolve());
+          tx.onerror = () => reject(tx.error);
+        };
+        open.onerror = () => reject(open.error);
+      }),
+  );
+  await before.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(before.getByRole('alert')).toContainText('This trip has been deleted');
+  await expect(before.getByLabel('Something else to do')).toHaveValue('Pick up the parcel');
+  expect(
+    await page.evaluate(async () => {
+      const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+      return db.trips.get('far');
+    }),
+  ).toBeUndefined();
+  await page.evaluate(async (t) => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    await db.trips.put(t);
+  }, trip);
+  await before.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(own('Pick up the parcel')).not.toBeChecked();
+
+  // Through a real sync, the live query listening: another device rewords the
+  // line being reworded here, so the editor's line is gone — the words stay,
+  // to add as a line of their own.
+  const phone = await device(makeContext, nas);
+  expect((await sync(page)).ok).toBe(true);
+  expect((await sync(phone)).ok).toBe(true);
+  await before.getByRole('button', { name: 'Reword Print the boarding pass' }).click();
+  await before.getByLabel('Reword this line').fill('Print both boarding passes');
+  await phone.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    const { renameOwnPrep } = await import(/* @vite-ignore */ '/src/lib/prep.ts');
+    await renameOwnPrep(
+      (await db.trips.get('far'))!,
+      'Print the boarding pass',
+      'Print the passes',
+    );
+  });
+  expect((await sync(phone)).ok).toBe(true);
+  expect((await sync(page)).ok).toBe(true);
+  await expect(own('Print the passes')).toBeChecked();
+  await expect(before.getByText('“Print the boarding pass” was changed elsewhere')).toBeVisible();
+  await expect(before.getByLabel('Reword this line')).toHaveValue('Print both boarding passes');
+  await expect(before.getByRole('button', { name: 'Reword Print the passes' })).toBeDisabled();
+  await before.getByRole('button', { name: 'Add as a new line' }).click();
+  await expect(own('Print both boarding passes')).not.toBeChecked();
+  await expect(before.getByLabel('Reword this line')).toHaveCount(0);
+
+  // The trip deleted on the other device, synced here with an Add and a reword
+  // half typed: the screen goes, the words are on the trip list to copy.
+  await before.getByRole('button', { name: 'Add your own' }).click();
+  await before.getByLabel('Something else to do').fill('Feed the cat');
+  await before.getByRole('button', { name: 'Reword Print the passes' }).click();
+  await before.getByLabel('Reword this line').fill('Print the passes twice');
+  expect((await sync(page)).ok).toBe(true);
+  expect((await sync(phone)).ok).toBe(true);
+  await phone.evaluate(() => (window as any).m.deleteTrip('far'));
+  expect((await sync(phone)).ok).toBe(true);
+  expect((await sync(page)).ok).toBe(true);
+  await expect(page.getByText('Trip not found')).toBeVisible();
+  await page.getByRole('link', { name: 'Back to trips' }).click();
+  const lost = page.getByRole('region', { name: 'Words not saved' });
+  await expect(lost).toContainText('Faro was deleted before what you typed for it was saved');
+  await expect(lost.locator('p')).toHaveText([
+    /was deleted/,
+    'Feed the cat',
+    'Print the passes twice',
+  ]);
+  await page.reload();
+  await expect(lost).toContainText('Feed the cat');
+  await lost.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(lost).toHaveCount(0);
+  expect(
+    await page.evaluate(async () => {
+      const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+      return db.trips.get('far');
+    }),
+  ).toBeUndefined();
+  expect(errors).toEqual([]);
+});
+
+// Family: a tick, skip, reword or delete reaches the personal line it was
+// aimed at — named by its words — or is refused; never a line those words no
+// longer name, nor one added under them later. Checked at the prep.ts writes
+// every screen uses, and on the card, where quick taps end as the box was left.
+// With the trip over, a kept personal list never brings the derived lines back.
+test('a personal line is changed only while its words are on the list', async ({ page }) => {
+  await page.goto('/');
+  const out = await page.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    const prep = await import(/* @vite-ignore */ '/src/lib/prep.ts');
+    await db.open();
+    const day = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10);
+    const trip = {
+      id: 'mine',
+      name: '',
+      type: 'weekend',
+      startDate: day,
+      endDate: day,
+      partySize: 2,
+      returnFlightAt: '',
+      accommodation: true,
+      status: 'planning',
+      planText: '',
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      // A tick an older version left under words no line has now.
+      prep: { done: ['own:Charger'], skipped: [], extra: ['Pack'], groups: { Pack: 'other' } },
+    };
+    await db.trips.put(trip);
+    const read = async () => (await db.trips.get('mine'))!.prep!;
+    const refused = async (run: () => Promise<void>) => {
+      try {
+        await run();
+        return 'saved';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    };
+    // This screen drew "Pack"; another reworded it to "Pack camera".
+    const stale = (await db.trips.get('mine'))!;
+    const city = {
+      id: 'prep-leg',
+      tripId: 'mine',
+      name: 'Faro',
+      currency: 'EUR',
+      order: 0,
+      sleep: 'hotel' as const,
+      arrival: '2027-03-12',
+      departure: '2027-03-15',
+    };
+    await db.cities.put(city);
+    const hadRule = prep.prepItems(stale, [city]).some((item) => item.key === 'home:leaving');
+    await db.cities.update(city.id, { departure: city.arrival });
+    const beforeRules = await read();
+    const staleRules = await Promise.all([
+      refused(() => prep.setPrepDone(stale, 'home:leaving', true)),
+      refused(() => prep.setPrepSkipped(stale, 'home:leaving', true)),
+      refused(() => prep.setPrepSkipped(stale, 'home:leaving', false)),
+    ]);
+    const afterRules = await read();
+    await db.cities.delete(city.id);
+    await prep.renameOwnPrep(stale, 'Pack', 'Pack camera');
+    const tick = await refused(() => prep.setPrepDone(stale, 'own:Pack', true));
+    const skip = await refused(() => prep.setPrepSkipped(stale, 'own:Pack', true));
+    const del = await refused(() => prep.setOwnPrep(stale, 'Pack', false));
+    const afterStale = await read();
+    const replaced = {
+      ...afterStale,
+      extra: ['Pack'],
+      groups: { Pack: 'pack' },
+      skipped: ['own:Pack'],
+    };
+    await db.trips.update('mine', { prep: replaced });
+    const replacementWrites = await Promise.all([
+      refused(() => prep.setPrepDone(stale, 'own:Pack', true)),
+      refused(() => prep.setPrepSkipped(stale, 'own:Pack', true)),
+      refused(() => prep.setPrepSkipped(stale, 'own:Pack', false)),
+      refused(() => prep.setOwnPrep(stale, 'Pack', false)),
+      refused(() => prep.renameOwnPrep(stale, 'Pack', 'Pack cables')),
+    ]);
+    const afterReplacement = await read();
+    await db.trips.update('mine', { prep: afterStale });
+    // A line added under words an old tick still names starts unticked.
+    await prep.setOwnPrep(stale, 'Pack', true);
+    await prep.setOwnPrep(stale, 'Charger', true);
+    return {
+      tick,
+      skip,
+      del,
+      afterStale,
+      added: await read(),
+      hadRule,
+      staleRules,
+      beforeRules,
+      afterRules,
+      replacementWrites,
+      afterReplacement,
+    };
+  });
+  expect(out.hadRule).toBe(true);
+  expect(out.staleRules).toEqual(Array(3).fill(expect.stringContaining('no longer')));
+  expect(out.afterRules).toEqual(out.beforeRules);
+  expect(out.tick).toBe('“Pack” is no longer on the list');
+  expect(out.skip).toBe('“Pack” is no longer on the list');
+  expect(out.del).toBe('“Pack” is no longer on the list');
+  expect(out.afterStale).toEqual({
+    done: ['own:Charger'],
+    skipped: [],
+    extra: ['Pack camera'],
+    groups: { 'Pack camera': 'other' },
+  });
+  expect(out.added).toEqual({
+    done: [],
+    skipped: [],
+    extra: ['Pack camera', 'Pack', 'Charger'],
+    groups: { 'Pack camera': 'other', Pack: 'other', Charger: 'other' },
+  });
+
+  expect(out.replacementWrites).toEqual(Array(5).fill(expect.stringContaining('changed section')));
+  expect(out.afterReplacement).toEqual({
+    done: ['own:Charger'],
+    extra: ['Pack'],
+    groups: { Pack: 'pack' },
+    skipped: ['own:Pack'],
+  });
+
+  // Quick taps on the card end where the box was left.
+  await page.goto('/#/trip/mine/plan');
+  const before = page.getByRole('region', { name: 'Before you go' });
+  await before.locator('summary', { hasText: 'Getting ready' }).click();
+  await before.getByRole('button', { name: 'Reword Pack', exact: true }).click();
+  const reword = before.getByLabel('Reword this line');
+  await reword.fill('Pack a spare cable');
+  await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const trip = (await db.trips.get('mine'))!;
+    await db.trips.update('mine', {
+      prep: { ...trip.prep, groups: { ...trip.prep?.groups, Pack: 'pack' } },
+    });
+  });
+  await expect(before.getByRole('button', { name: 'Add as a new line' })).toBeVisible();
+  await expect(reword).toHaveValue('Pack a spare cable');
+  await page.goto('/#/trip/mine/stops');
+  await page.goto('/#/trip/mine/plan');
+  await expect(reword).toHaveValue('Pack a spare cable');
+  await before.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const box = before.getByRole('checkbox', { name: /^Pack camera/ });
+  await box.click();
+  await box.click();
+  await box.click();
+  await expect(box).toBeChecked();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+        return (await db.trips.get('mine'))!.prep!.done;
+      }),
+    )
+    .toEqual(['own:Pack camera']);
+  await box.click();
+  await box.click();
+  await expect(box).toBeChecked();
+  await box.click();
+  await expect(box).not.toBeChecked();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+        return (await db.trips.get('mine'))!.prep!.done;
+      }),
+    )
+    .toEqual([]);
+
+  // The trip is over: the personal list keeps the card, the derived lines stay gone.
+  await page.evaluate(async () => {
+    const { db } = await import(/* @vite-ignore */ '/src/lib/db.ts');
+    const day = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
+    await db.trips.update('mine', { startDate: day, endDate: day });
+    await db.cities.put({
+      id: 'mine-city',
+      tripId: 'mine',
+      name: 'Faro',
+      currency: 'EUR',
+      order: 0,
+      sleep: 'hotel',
+      arrival: `${day}T09:25`,
+      departure: `${day}T20:00`,
+      tz: 'Europe/Lisbon',
+    });
+  });
+  await page.reload();
+  await expect(before.getByText('Pack camera')).toBeVisible();
+  await expect(before.locator(':scope > .need, :scope > .before-done .need')).toHaveCount(0);
+  await expect(before.locator('.before-count')).toHaveCount(0);
+  await expect(before.getByRole('button', { name: /^Book/ })).toHaveCount(0);
 });
 
 /**
@@ -1407,4 +1934,388 @@ test('Finder preserves distinct services and promotes only the current option wi
     quote: [true, 44, true],
     landing: 'LGW',
   });
+});
+
+test('Finder chosen badges, removal warnings and research links use the destination and option pair', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'));
+  await page.goto('/');
+  const trip = await page.evaluate(
+    async (csv) => {
+      const { db } = await import('/src/lib/db.ts');
+      const { parseFinderCsv } = await import('/src/lib/options.ts');
+      const { chooseOption } = await import('/src/lib/opportunities.ts');
+      const option = { ...parseFinderCsv(csv).rows[0].option, id: 'shared' };
+      const france = {
+        id: 'fr',
+        city: 'Nantes',
+        country: 'France',
+        options: [option],
+        createdAt: 1,
+      };
+      await db.opportunities.bulkPut([france, { ...france, id: 'be', country: 'Belgium' }]);
+      return (await chooseOption(france, option)).tripId;
+    },
+    `${HEAD}\n${ROWS.split('\n')[2]}`,
+  );
+  const warning = async () => {
+    const dialog = page.waitForEvent('dialog');
+    const click = page.getByRole('button', { name: 'Remove', exact: true }).click();
+    const prompt = await dialog;
+    const message = prompt.message();
+    await prompt.dismiss();
+    await click;
+    return message;
+  };
+  await page.goto('/#/opp/fr');
+  await expect(page.locator('.opt-diff', { hasText: 'Chosen' })).toHaveAttribute(
+    'href',
+    `#/trip/${trip}/plan`,
+  );
+  expect(await warning()).toContain('The trip made from it stays');
+  await page.goto('/#/opp/be');
+  await expect(page.getByRole('heading', { name: 'Nantes' })).toBeVisible();
+  await expect(page.locator('.opt-diff', { hasText: 'Chosen' })).toHaveCount(0);
+  expect(await warning()).toMatch(/^Remove .* from the comparison\?$/);
+  await page.goto(`/#/trip/${trip}/plan`);
+  await expect(page.getByRole('link', { name: /What you know about Nantes/ })).toHaveAttribute(
+    'href',
+    '#/opp/fr',
+  );
+  await page.evaluate(async () => {
+    const { removeOption } = await import('/src/lib/opportunities.ts');
+    await removeOption('fr', 'shared');
+  });
+  await expect(page.getByRole('link', { name: /What you know about Nantes/ })).toHaveCount(0);
+  // Older trips record the destination without recording an option choice.
+  await page.evaluate(async (trip) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.trips.update(trip, { optionId: undefined });
+  }, trip);
+  await expect(page.getByRole('link', { name: /What you know about Nantes/ })).toHaveAttribute(
+    'href',
+    '#/opp/fr',
+  );
+});
+
+test('earlier Finder destinations stay usable and repeat imports refresh the clean destination', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          (window as any).copiedPrompt = text;
+        },
+      },
+    }),
+  );
+  const copiedPrompt = () => page.evaluate(() => (window as any).copiedPrompt as string);
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'));
+  await page.goto('/');
+  const copy = `\t${HEAD}\n7\t${ROWS.split('\n')[2]}`;
+  const legacy = await page.evaluate(async (csv) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { parseFinderCsv } = await import('/src/lib/options.ts');
+    const { chooseOption } = await import('/src/lib/opportunities.ts');
+    const option = parseFinderCsv(csv).rows[0].option;
+    const rows = ['fr1', 'fr2', 'be', 'control'].map((id, order) => ({
+      id,
+      city: id === 'control' ? 'Faro' : '31\tNantes',
+      country: ['France', 'France', 'Belgium', 'Portugal'][order],
+      research: ['Old bridge', 'Sunday market', 'Belgian notes', 'Other place'][order],
+      options: [{ ...option, id: 'shared', note: `Note ${order}` }],
+      createdAt: order + 1,
+    }));
+    await db.opportunities.bulkPut(rows);
+    const oldTrip = (await chooseOption(rows[0], rows[0].options[0])).tripId;
+    const cities = await db.cities.where('tripId').equals(oldTrip).toArray();
+    await db.cities.update(cities[0].id, { name: rows[0].city });
+    await db.trips.update(oldTrip, { optionId: undefined, status: 'done' });
+    return oldTrip;
+  }, copy);
+
+  const snapshot = () =>
+    page.evaluate(async () => {
+      const { db } = await import('/src/lib/db.ts');
+      return {
+        destinations: await db.opportunities.toArray(),
+        trips: await db.trips.toArray(),
+        cities: await db.cities.toArray(),
+        settings: await db.kv.toArray(),
+      };
+    });
+  await page.reload();
+  const earlier = page.locator('details', {
+    has: page.locator('summary', { hasText: 'Earlier Finder imports' }),
+  });
+  const before = await snapshot();
+  await earlier.locator('summary').click();
+  await expect(earlier.getByRole('link')).toHaveCount(3);
+  expect(new Set(await earlier.getByRole('link').allTextContents()).size).toBe(3);
+  await expect(earlier.getByRole('link', { name: /Nantes.*France/ })).toHaveCount(2);
+  await expect(earlier.getByRole('link', { name: /Nantes.*Belgium/ })).toHaveCount(1);
+  await expect(earlier.getByRole('link', { name: /Faro/ })).toHaveCount(0);
+  await earlier.locator('a[href="#/opp/fr1"]').click();
+  await expect(page.getByText('Old bridge')).toBeVisible();
+  expect(await snapshot()).toEqual(before);
+  await page.getByRole('button', { name: 'Copy a prompt' }).click();
+  // fr1's completed trip is its own, but nothing recorded says its country was
+  // France when it was chosen, so the prompt claims no visit either way.
+  expect(await copiedPrompt()).toContain('There is no confirmed previous visit to Nantes');
+  await page.getByRole('button', { name: 'Write it' }).click();
+  await page.getByRole('textbox').fill('Old bridge, opened in 1900');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(page.getByText('Old bridge, opened in 1900')).toBeVisible();
+  await page.goto(`/#/trip/${legacy}/plan`);
+  await expect(page.getByRole('link', { name: /What you know about/ })).toHaveAttribute(
+    'href',
+    '#/opp/fr1',
+  );
+
+  await page.goto('/#/opp/fr2');
+  await expect(page.getByText('Sunday market')).toBeVisible();
+  await page.getByRole('button', { name: 'Copy a prompt' }).click();
+  // The completed trip was chosen from fr1, and fr2 has a country: no claim.
+  expect(await copiedPrompt()).toContain('There is no confirmed previous visit to Nantes');
+  await expect(page.locator('.opt')).toHaveCount(1);
+  await expect(page.locator('.opt-diff', { hasText: 'Chosen' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Choose this' }).click();
+  await expect(page.getByText(/Trip created/)).toBeVisible();
+  await expect(page.locator('.opt-diff', { hasText: 'Chosen' })).toHaveCount(1);
+  const afterChoice = await snapshot();
+  const chosen = afterChoice.trips.find((t) => t.opportunityId === 'fr2')!;
+  expect(chosen.optionId).toBe('shared');
+  expect(afterChoice.cities.find((c) => c.tripId === chosen.id)?.name).toBe('Nantes');
+  const remove = page.waitForEvent('dialog');
+  const clickRemove = page.getByRole('button', { name: 'Remove', exact: true }).click();
+  const warning = await remove;
+  expect(warning.message()).toContain('The trip made from it stays');
+  await warning.dismiss();
+  await clickRemove;
+  await page.goto(`/#/trip/${chosen.id}/plan`);
+  await expect(page.getByRole('link', { name: /What you know about/ })).toHaveAttribute(
+    'href',
+    '#/opp/fr2',
+  );
+
+  await page.goto('/');
+  const importCopy = async (label: string) => {
+    await page.getByRole('button', { name: 'Add a finder search' }).click();
+    const sheet = page.locator('dialog[open]');
+    await sheet.locator('summary', { hasText: 'Or paste the table' }).click();
+    await sheet.getByLabel('Finder table').fill(copy);
+    await sheet.getByRole('button', { name: 'Read the table' }).click();
+    await expect(sheet.locator('.finder-row')).toContainText('Nantes');
+    await sheet.getByRole('button', { name: label, exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+  };
+  await importCopy('Add 1');
+  const first = (await snapshot()).destinations.find((o) => o.city === 'Nantes')!;
+  expect(first.country).toBe('France');
+  for (const [id, expected] of [
+    ['fr1', 'There is no confirmed previous visit to Nantes'],
+    [first.id, 'There is no confirmed previous visit to Nantes'],
+    ['be', 'There is no confirmed previous visit to Nantes'],
+  ]) {
+    await page.goto(`/#/opp/${id}`);
+    await page.getByRole('button', { name: 'Copy a prompt' }).click();
+    expect(await copiedPrompt()).toContain(expected);
+  }
+  await page.goto('/');
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const row = (await db.opportunities.get(id))!;
+    await db.opportunities.update(id, { options: [{ ...row.options[0], note: 'New trip note' }] });
+  }, first.id);
+  await importCopy('Add 1');
+  await expect(page.getByText(/1 with a fresher fare/)).toBeVisible();
+  const after = await snapshot();
+  expect(
+    after.destinations
+      .filter((o) => o.city === 'Nantes')
+      .map((o) => [o.id, o.options[0].id, o.options[0].note]),
+  ).toEqual([[first.id, first.options[0].id, 'New trip note']]);
+  expect(after.destinations.filter((o) => o.id !== first.id)).toEqual(afterChoice.destinations);
+  expect(after.trips).toEqual(afterChoice.trips);
+  expect(after.settings).toEqual(afterChoice.settings);
+
+  // Review 7: a row files only under the same city in the same country, a
+  // blank country being one of its own. A countryless result never joins a
+  // known country, and the order of rows never changes where they go.
+  const split = await page.evaluate(async (csv) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { parseFinderCsv } = await import('/src/lib/options.ts');
+    const { addFinderRows } = await import('/src/lib/opportunities.ts');
+    const [row] = parseFinderCsv(csv).rows;
+    const valencias = async () =>
+      (await db.opportunities.toArray())
+        .filter((o) => o.city.endsWith('Valencia'))
+        .map((o) => [
+          o.city,
+          o.country ?? '',
+          o.options
+            .map((x) => x.id)
+            .sort()
+            .join(),
+        ])
+        .sort();
+    const clear = async () =>
+      db.opportunities.bulkDelete(
+        (await db.opportunities.toArray())
+          .filter((o) => o.city.endsWith('Valencia'))
+          .map((o) => o.id),
+      );
+    const spain = {
+      ...row,
+      city: 'Valencia',
+      country: 'Spain',
+      option: { ...row.option, id: 'es' },
+    };
+    const blank = {
+      ...row,
+      city: 'Valencia',
+      country: undefined,
+      option: { ...row.option, id: 'blank' },
+    };
+    const orders = [];
+    for (const rows of [
+      [spain, blank],
+      [blank, spain],
+    ]) {
+      await clear();
+      orders.push([
+        await addFinderRows(rows.map((r) => ({ ...r, option: { ...r.option } }))),
+        await valencias(),
+      ]);
+    }
+    await clear();
+    const known = [
+      {
+        id: 'va-es',
+        city: 'Valencia',
+        country: 'Spain',
+        options: [{ ...row.option, id: 'es-opt' }],
+        createdAt: 1,
+      },
+      {
+        id: 'va-ve',
+        city: '5\tValencia',
+        country: 'Venezuela',
+        options: [{ ...row.option, id: 've-opt' }],
+        createdAt: 2,
+      },
+    ];
+    await db.opportunities.bulkPut(known);
+    const countryless = await addFinderRows([
+      { ...blank, option: { ...row.option, id: 'new-opt' } },
+    ]);
+    return {
+      orders,
+      countryless,
+      kept: await db.opportunities.bulkGet(['va-es', 'va-ve']),
+      known,
+      valencias: await valencias(),
+    };
+  }, copy);
+  expect(split.orders[0]).toEqual(split.orders[1]);
+  expect(split.orders[0][1]).toEqual([
+    ['Valencia', '', 'blank'],
+    ['Valencia', 'Spain', 'es'],
+  ]);
+  expect(split.countryless).toEqual({ opportunities: 1, added: 1, refreshed: 0 });
+  expect(split.kept.map((o: any) => ({ ...o, updatedAt: undefined }))).toEqual(
+    split.known.map((o) => ({ ...o, updatedAt: undefined })),
+  );
+  expect(split.valencias).toEqual([
+    ['5\tValencia', 'Venezuela', 've-opt'],
+    ['Valencia', '', 'new-opt'],
+    ['Valencia', 'Spain', 'es-opt'],
+  ]);
+});
+
+test('Finder imports cannot supply country evidence for an earlier completed trip', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          (window as any).copiedPrompt = text;
+        },
+      },
+    }),
+  );
+  await page.goto('/');
+  const known = ROWS.split('\n')[2].replace('Nantes,France,', 'Valencia,Spain,');
+  const copy = `\t${HEAD}\n1\t${known}`;
+  const before = await page.evaluate(async (copy) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { parseFinderCsv } = await import('/src/lib/options.ts');
+    const { chooseOption } = await import('/src/lib/opportunities.ts');
+    const option = parseFinderCsv(copy).rows[0].option;
+    const source = { id: 'old', city: 'Valencia', options: [option], createdAt: 1 };
+    await db.opportunities.bulkPut([
+      source,
+      { ...source, id: 'es', city: '1\tValencia', country: 'Spain' },
+      { ...source, id: 've', city: '2\tValencia', country: 'Venezuela' },
+    ]);
+    const { tripId } = await chooseOption(source, option);
+    const leg = (await db.cities.where('tripId').equals(tripId).toArray())[0];
+    await db.cities.update(leg.id, { tz: 'America/Caracas', currency: 'VES' });
+    await db.trips.update(tripId, { status: 'done' });
+    return await db.opportunities.get(source.id);
+  }, copy);
+
+  const prompt = async (id: string, wording: string) => {
+    await page.goto(`/#/opp/${id}`);
+    await page.getByRole('button', { name: 'Copy a prompt' }).click();
+    expect(await page.evaluate(() => (window as any).copiedPrompt)).toContain(wording);
+  };
+  const unconfirmed = 'There is no confirmed previous visit to Valencia';
+  await prompt('old', 'I have been to Valencia before');
+  await prompt('es', unconfirmed);
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Add a finder search' }).click();
+  const sheet = page.locator('dialog[open]');
+  await sheet.locator('summary', { hasText: 'Or paste the table' }).click();
+  await sheet.getByLabel('Finder table').fill(copy);
+  await sheet.getByRole('button', { name: 'Read the table' }).click();
+  await expect(sheet.locator('.finder-row')).toContainText('Valencia');
+  await expect(sheet.getByText(/Already listed/)).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Add 1', exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+
+  await prompt('es', unconfirmed);
+  await prompt('ve', unconfirmed);
+  await prompt('old', 'I have been to Valencia before');
+  // Review 7: the baseline client files Valencia, Spain under the countryless
+  // source and gives it Spain; sync carries that here. The trip is unchanged
+  // and may have been to Venezuela, so no entry, the source included, claims it.
+  const filled = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.opportunities.update('old', { country: 'Spain' });
+    return db.opportunities.get('old');
+  });
+  await prompt('es', unconfirmed);
+  await prompt('ve', unconfirmed);
+  await prompt('old', unconfirmed);
+  await page.evaluate(async (row) => {
+    const { db } = await import('/src/lib/db.ts');
+    await db.opportunities.put(row);
+  }, before);
+  expect(filled.country).toBe('Spain');
+  const after = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const destinations = await db.opportunities.toArray();
+    return {
+      original: destinations.find((o) => o.id === 'old'),
+      fresh: destinations.find((o) => o.city === 'Valencia' && o.country === 'Spain'),
+    };
+  });
+  expect(after.original).toEqual(before);
+  expect(after.fresh?.id).toBeTruthy();
+  await prompt(after.fresh!.id, unconfirmed);
 });

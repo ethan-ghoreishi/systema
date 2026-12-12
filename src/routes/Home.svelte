@@ -5,14 +5,22 @@
   import { realExpenses, tripTotalGBP } from '../lib/expenses';
   import { formatGBP } from '../lib/money';
   import TopBar from '../components/TopBar.svelte';
-  import { scrollMemory } from '../lib/ui-memory';
+  import { recall, remember, scrollMemory } from '../lib/ui-memory';
+  import { PREP_DRAFTS, type PrepDraft } from '../lib/prep';
+  import { copyText } from '../lib/copy.svelte';
   import { navigate, router } from '../lib/router.svelte';
   import Icon from '../components/Icon.svelte';
   import TripCover from '../components/TripCover.svelte';
   import { conflictsQuery } from '../lib/conflicts';
   import FinderImport from '../components/FinderImport.svelte';
   import { isPast, optionDates, pounds, viewOpportunity } from '../lib/options';
-  import { createOpportunity, measuredFacts } from '../lib/opportunities';
+  import {
+    createOpportunity,
+    finderCity,
+    linkedDestination,
+    measuredFacts,
+    NUMBERED,
+  } from '../lib/opportunities';
   import { nasBackup } from '../lib/nas.svelte';
   import {
     clockLabel,
@@ -31,6 +39,24 @@
   const trips = $derived($tripsQ ?? []);
   const allCities = $derived($citiesQ ?? []);
   const allExpenses = $derived($expensesQ ?? []);
+
+  // Words typed into Getting ready for a trip deleted (by a sync, say) before
+  // they were saved (see PersonalPrep): kept here to copy until dismissed.
+  let dismissed = $state<string[]>([]);
+  const lostWords = $derived(
+    $tripsQ
+      ? Object.entries(recall<Record<string, PrepDraft>>(PREP_DRAFTS, {}))
+          .filter(([id]) => !$tripsQ.some((t) => t.id === id) && !dismissed.includes(id))
+          .map(([id, d]) => ({ id, trip: d.trip, words: [d.add, d.reword].filter(Boolean) }))
+          .filter((lost) => lost.words.length)
+      : [],
+  );
+  function dismissWords(id: string) {
+    const all = { ...recall<Record<string, PrepDraft>>(PREP_DRAFTS, {}) };
+    delete all[id];
+    remember(PREP_DRAFTS, all);
+    dismissed = [...dismissed, id];
+  }
 
   const citiesByTrip = $derived.by(() => {
     const m: Record<string, City[]> = {};
@@ -116,15 +142,14 @@
   // going back to, and the research is already here.
   const chosenOppIds = $derived(
     new Set(
-      trips
-        .filter((t) => t.status !== 'done')
-        .map((t) => t.opportunityId)
-        .filter(Boolean),
+      ($oppsQ ?? [])
+        .filter((o) => trips.some((t) => t.status !== 'done' && linkedDestination(t, o)))
+        .map((o) => o.id),
     ),
   );
   const ideas = $derived.by(() => {
     const rows = ($oppsQ ?? [])
-      .filter((o) => !chosenOppIds.has(o.id))
+      .filter((o) => !NUMBERED.test(o.city) && !chosenOppIds.has(o.id))
       .map((o) => {
         const view = facts ? viewOpportunity(o, facts, 'fare') : null;
         const estimate = facts ? viewOpportunity(o, facts, 'cost').best : null;
@@ -160,6 +185,7 @@
 
   let importing = $state(false);
   let importStatus = $state('');
+  const earlier = $derived(($oppsQ ?? []).filter((o) => NUMBERED.test(o.city)));
   // Most research starts in Google Flights, not in a search the finder ran.
   let addingCity = $state(false);
   let newCity = $state('');
@@ -229,6 +255,24 @@
       <a class="hint hint--warn home-notice" href="#/settings">{backupNotice}</a>
     {/if}
 
+    {#each lostWords as lost (lost.id)}
+      <section class="card" aria-label="Words not saved">
+        <p class="hint hint--warn">
+          {lost.trip || 'A trip'} was deleted before what you typed for it was saved:
+        </p>
+        {#each lost.words as words, i (i)}<p>{words}</p>{/each}
+        <div class="cluster">
+          <button
+            class="btn btn--ghost btn--sm"
+            onclick={() => void copyText(lost.words.join('\n'), 'Your words')}>Copy</button
+          >
+          <button class="btn btn--ghost btn--sm" onclick={() => dismissWords(lost.id)}
+            >Dismiss</button
+          >
+        </div>
+      </section>
+    {/each}
+
     {#if importStatus}<p class="hint hint--ok" role="status">{importStatus}</p>{/if}
 
     {#if trips.length === 0}
@@ -285,7 +329,7 @@
           </a>
         {/each}
       </div>
-    {:else if !gone.length}
+    {:else if !gone.length && !earlier.length}
       <p class="hint">
         Somewhere you are thinking about, with the ways of getting there side by side. What you
         learn about a place stays here after the fares have gone stale.
@@ -305,6 +349,25 @@
                 >{row.opp.city}{#if row.opp.country}<small>, {row.opp.country}</small>{/if}</span
               >
               <span class="trip-card-meta">{ideaMeta(row)}</span>
+            </a>
+          {/each}
+        </div>
+      </details>
+    {/if}
+
+    {#if earlier.length}
+      <details class="opt-work">
+        <summary class="section-title">Earlier Finder imports ({earlier.length})</summary>
+        <div class="trip-list">
+          {#each earlier as opp, i (opp.id)}
+            <a class="card trip-card" href={`#/opp/${opp.id}`}>
+              <span class="trip-card-name">
+                {finderCity(opp.city)}{#if opp.country}<small>, {opp.country}</small>{/if}
+              </span>
+              <span class="trip-card-meta"
+                >Import {i + 1} · Row {opp.city.split('\t')[0]} · {opp.options.length}
+                {opp.options.length === 1 ? 'option' : 'options'}</span
+              >
             </a>
           {/each}
         </div>

@@ -31,7 +31,9 @@
     momentWhen,
   } from '../../lib/moments';
   import { hasPin, mapsLink } from '../../lib/maps';
-  import { tripEndIso } from '../../lib/trip-shape';
+  import { legLeft, tripEndIso } from '../../lib/trip-shape';
+  import { tripNeeds } from '../../lib/needs';
+  import { bookedRide, watchClock } from '../../lib/prep';
   import PhotoGallery from '../PhotoGallery.svelte';
   import PhotoPicker from '../PhotoPicker.svelte';
   import MomentCapture from '../MomentCapture.svelte';
@@ -79,6 +81,7 @@
   }
 
   const stopsQ = liveQuery(() => db.stops.where('tripId').equals(trip.id).sortBy('order'));
+  const expensesQ = liveQuery(() => db.expenses.where('tripId').equals(trip.id).toArray());
   const citiesQ = liveQuery(() => db.cities.where('tripId').equals(trip.id).sortBy('order'));
   const photosQ = liveQuery(() => db.photos.where('tripId').equals(trip.id).toArray());
   const momentsQ = liveQuery(() => db.moments.where('tripId').equals(trip.id).sortBy('at'));
@@ -87,6 +90,7 @@
   const stops = $derived($stopsQ ?? []);
   const plannedStops = $derived(stops.filter((s) => !s.offPlan));
   const cities = $derived($citiesQ ?? []);
+  const needs = $derived(tripNeeds(trip, cities, $expensesQ ?? [], []));
   const allPhotos = $derived($photosQ ?? []);
   const history = $derived(visitedPlaces(stops, cities));
   const visitNumber = $derived(new Map(history.timed.map((s, i) => [s.id, i + 1])));
@@ -107,25 +111,49 @@
       ? `${key.slice(GONE.length)} · leg deleted`
       : (key && cityNameById.get(key)) || 'Unassigned';
 
-  type StopRow =
-    | { kind: 'header'; label: string }
-    | { kind: 'stop'; stop: Stop; index: number }
-    | { kind: 'moment'; moment: Moment };
+  type StopRow = { kind: 'stop'; stop: Stop; index: number } | { kind: 'moment'; moment: Moment };
+  const rowKey = (row: StopRow) => (row.kind === 'stop' ? row.stop.id : `m-${row.moment.id}`);
   /** The list, as `stopGroups` orders it, with the move buttons' own indices. */
-  const stopRows = $derived.by<StopRow[]>(() => {
+  // Each minute and on coming back to the app: a leg left while the phone slept folds then.
+  let now = $state(Date.now());
+  $effect(() => watchClock((t) => (now = t)));
+  const stopList = $derived.by(() => {
     const indexOf = new Map(plannedStops.map((s, i) => [s.id, i]));
-    const rows: StopRow[] = [];
-    for (const group of stopGroups(plannedStops, moments, cities)) {
-      if (grouped) rows.push({ kind: 'header', label: groupLabel(group.key) });
-      for (const it of group.items)
-        rows.push(
-          it.kind === 'stop'
-            ? { kind: 'stop', stop: it.stop, index: indexOf.get(it.stop.id)! }
-            : { kind: 'moment', moment: it.moment },
-        );
-    }
-    return rows;
+    return stopGroups(plannedStops, moments, cities).map((group) => {
+      const rows: StopRow[] = group.items.map((it) =>
+        it.kind === 'stop'
+          ? { kind: 'stop', stop: it.stop, index: indexOf.get(it.stop.id)! }
+          : { kind: 'moment', moment: it.moment },
+      );
+      const placed = rows.flatMap((r) => (r.kind === 'stop' ? [r.stop] : []));
+      const leg = cities.find((c) => c.id === group.key);
+      return {
+        key: group.key,
+        label: groupLabel(group.key),
+        rows,
+        stops: placed.length,
+        visited: placed.filter((s) => s.visited).length,
+        left: !!leg && legLeft(leg, cities, now, bookedRide(needs, `transfer-out:${leg.id}`)),
+      };
+    });
   });
+
+  // While travelling, a city already left starts folded. A fold or unfold of
+  // your own wins for the session, across opening a stop and coming back.
+  let folds = $state<Record<string, boolean>>({});
+  const foldKey = (key: string | null) => `stops-open:${trip.id}:${key}`;
+  const legOpen = (g: { key: string | null; left: boolean }) =>
+    editingOrder ||
+    (folds[foldKey(g.key)] ?? recall<boolean | null>(foldKey(g.key), null) ?? !g.left);
+  function legToggled(e: Event, g: { key: string | null; left: boolean }) {
+    const el = e.currentTarget as HTMLDetailsElement;
+    // Reordering moves places across cities, so every city stays open meanwhile.
+    if (editingOrder) return void (el.open = true);
+    const o = el.open;
+    if (o === legOpen(g)) return;
+    folds[foldKey(g.key)] = o;
+    remember(foldKey(g.key), o);
+  }
 
   const stopNameById = $derived(new Map(stops.map((s) => [s.id, s.name])));
 
@@ -204,8 +232,13 @@
     }
   }
   async function extractNow() {
-    const n = await importStopsFromPlan(trip.id, trip.planText, stops, cities);
-    if (n > 0) flashSaved();
+    saveError = '';
+    try {
+      const n = await importStopsFromPlan(trip.id, trip.planText, stops, cities);
+      if (n > 0) flashSaved();
+    } catch (err) {
+      saveError = err instanceof Error ? err.message : String(err);
+    }
   }
   function openStop(s: Stop) {
     returnFocus = s.id;
@@ -923,86 +956,105 @@
             {/each}
           </details>
         {/if}
-        {#if stopRows.length}
+        {#snippet stopRow(row: StopRow)}
+          {#if row.kind === 'moment'}
+            {@const m = row.moment}
+            {@const n = allPhotos.filter((p) => p.momentId === m.id).length}
+            <div class="stop-row moment-row">
+              <span class="check-box check-box--none" aria-hidden="true"></span>
+              <button class="stop-open" onclick={() => (editingMoment = m)}>
+                <span class="stop-name">{m.title}</span>
+                <span class="stop-meta"
+                  >{m.stopId && stopNameById.get(m.stopId)
+                    ? `at ${stopNameById.get(m.stopId)}`
+                    : 'off-plan'} · {momentTime(m)}{n
+                    ? ` · ${n} photo${n > 1 ? 's' : ''}`
+                    : ''}</span
+                >
+              </button>
+            </div>
+          {:else}
+            {@const s = row.stop}
+            {@const link = mapsLink(s, cities)}
+            {@const i = row.index}
+            {@const p = checklistProgress(s)}
+            <div class="stop-row" class:stop-row--visited={s.visited}>
+              <button
+                class="check-box"
+                aria-label={s.visited ? 'Mark not visited' : 'Mark visited'}
+                onclick={() => markVisited(s)}
+              >
+                {#if s.visited}<Icon name="check" size={16} />{/if}
+              </button>
+              <button
+                class="stop-open"
+                onclick={() => openStop(s)}
+                use:focusReturn={returnFocus === s.id}
+              >
+                <span class="stop-name">{s.name}</span>
+                <span class="stop-meta">
+                  {#if s.visited}{visitNumber.has(s.id)
+                      ? `Visit ${visitNumber.get(s.id)} · `
+                      : ''}{stamp(s)} ·
+                  {/if}
+                  {#if hasGuide(s.guide)}<span class="stop-anchor">anchor</span>
+                    {#if s.notes.trim() || checklistProgress(s).total || photoCounts[s.id]}·
+                    {/if}{/if}
+                  {#if s.notes.trim()}notes{/if}
+                  {#if p.total}{s.notes.trim() ? ' · ' : ''}{p.done}/{p.total} ticked{/if}
+                  {#if photoCounts[s.id]}{s.notes.trim() || p.total ? ' · ' : ''}{photoCounts[s.id]} photo{photoCounts[
+                      s.id
+                    ] > 1
+                      ? 's'
+                      : ''}{/if}
+                </span>
+              </button>
+              <a
+                class="btn btn--ghost btn--sm stop-go"
+                href={link.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${hasPin(s) ? 'Go to' : 'Find'} ${s.name} in Google Maps`}
+                >{hasPin(s) ? 'Go' : 'Find'}</a
+              >
+              {#if editingOrder}<div class="stop-reorder">
+                  <button
+                    class="icon-btn icon-btn--sm"
+                    aria-label="Move up"
+                    disabled={i === 0}
+                    onclick={() => moveStop(plannedStops, i, -1)}
+                    ><Icon name="up" size={18} /></button
+                  >
+                  <button
+                    class="icon-btn icon-btn--sm"
+                    aria-label="Move down"
+                    disabled={i === plannedStops.length - 1}
+                    onclick={() => moveStop(plannedStops, i, 1)}
+                    ><Icon name="down" size={18} /></button
+                  >
+                </div>{/if}
+            </div>
+          {/if}
+        {/snippet}
+        {#if stopList.length}
           <div class="stop-list">
-            {#each stopRows as row, ri (row.kind === 'stop' ? row.stop.id : row.kind === 'moment' ? `m-${row.moment.id}` : `h-${ri}-${row.label}`)}
-              {#if row.kind === 'header'}
-                <span class="stop-city-head section-title">{row.label}</span>
-              {:else if row.kind === 'moment'}
-                {@const m = row.moment}
-                {@const n = allPhotos.filter((p) => p.momentId === m.id).length}
-                <div class="stop-row moment-row">
-                  <span class="check-box check-box--none" aria-hidden="true"></span>
-                  <button class="stop-open" onclick={() => (editingMoment = m)}>
-                    <span class="stop-name">{m.title}</span>
-                    <span class="stop-meta"
-                      >{m.stopId && stopNameById.get(m.stopId)
-                        ? `at ${stopNameById.get(m.stopId)}`
-                        : 'off-plan'} · {momentTime(m)}{n
-                        ? ` · ${n} photo${n > 1 ? 's' : ''}`
+            {#each stopList as g, gi (`${gi}-${g.key}`)}
+              {#if grouped}
+                <details class="stop-group" open={legOpen(g)} ontoggle={(e) => legToggled(e, g)}>
+                  <summary class="stop-group-head">
+                    <span class="stop-city-head section-title">{g.label}</span>
+                    <span class="stop-city-count"
+                      >{g.stops} stop{g.stops === 1 ? '' : 's'}{g.visited
+                        ? ` · ${g.visited} visited`
                         : ''}</span
                     >
-                  </button>
-                </div>
+                  </summary>
+                  <div class="stop-list">
+                    {#each g.rows as row (rowKey(row))}{@render stopRow(row)}{/each}
+                  </div>
+                </details>
               {:else}
-                {@const s = row.stop}
-                {@const link = mapsLink(s, cities)}
-                {@const i = row.index}
-                {@const p = checklistProgress(s)}
-                <div class="stop-row" class:stop-row--visited={s.visited}>
-                  <button
-                    class="check-box"
-                    aria-label={s.visited ? 'Mark not visited' : 'Mark visited'}
-                    onclick={() => markVisited(s)}
-                  >
-                    {#if s.visited}<Icon name="check" size={16} />{/if}
-                  </button>
-                  <button
-                    class="stop-open"
-                    onclick={() => openStop(s)}
-                    use:focusReturn={returnFocus === s.id}
-                  >
-                    <span class="stop-name">{s.name}</span>
-                    <span class="stop-meta">
-                      {#if s.visited}{visitNumber.has(s.id)
-                          ? `Visit ${visitNumber.get(s.id)} · `
-                          : ''}{stamp(s)} ·
-                      {/if}
-                      {#if hasGuide(s.guide)}<span class="stop-anchor">anchor</span>
-                        {#if s.notes.trim() || checklistProgress(s).total || photoCounts[s.id]}·
-                        {/if}{/if}
-                      {#if s.notes.trim()}notes{/if}
-                      {#if p.total}{s.notes.trim() ? ' · ' : ''}{p.done}/{p.total} ticked{/if}
-                      {#if photoCounts[s.id]}{s.notes.trim() || p.total ? ' · ' : ''}{photoCounts[
-                          s.id
-                        ]} photo{photoCounts[s.id] > 1 ? 's' : ''}{/if}
-                    </span>
-                  </button>
-                  <a
-                    class="btn btn--ghost btn--sm stop-go"
-                    href={link.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`${hasPin(s) ? 'Go to' : 'Find'} ${s.name} in Google Maps`}
-                    >{hasPin(s) ? 'Go' : 'Find'}</a
-                  >
-                  {#if editingOrder}<div class="stop-reorder">
-                      <button
-                        class="icon-btn icon-btn--sm"
-                        aria-label="Move up"
-                        disabled={i === 0}
-                        onclick={() => moveStop(plannedStops, i, -1)}
-                        ><Icon name="up" size={18} /></button
-                      >
-                      <button
-                        class="icon-btn icon-btn--sm"
-                        aria-label="Move down"
-                        disabled={i === plannedStops.length - 1}
-                        onclick={() => moveStop(plannedStops, i, 1)}
-                        ><Icon name="down" size={18} /></button
-                      >
-                    </div>{/if}
-                </div>
+                {#each g.rows as row (rowKey(row))}{@render stopRow(row)}{/each}
               {/if}
             {/each}
           </div>
@@ -1036,6 +1088,7 @@
     {cities}
     stops={$stopsQ}
     initialText={trip.planText}
+    mode="saved"
     onSaved={() => {}}
     onClose={() => (reviewingPlan = false)}
   />
