@@ -1,12 +1,12 @@
 ---
 id: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-patchId: d2bc79e923687e29f343b4fb30f1b8bbf4277648
-reviewer: claude
+patchId: 70666130306268139d1d4316b130f34d075ea1e0
+reviewer: codex
 state: sealed
 verdict: approve
-createdAt: 2026-12-12T00:47:08.247Z
-sealedAt: 2026-12-12T01:03:47.763Z
+createdAt: 2026-12-12T11:52:07.889Z
+sealedAt: 2026-12-12T11:53:39.961Z
 ---
 
 # Review: Revise one city safely, tidy Finder duplicates, and keep the itinerary close while travelling
@@ -20,7 +20,7 @@ sealedAt: 2026-12-12T01:03:47.763Z
 - **Contract:** 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 - **Issue:** https://github.com/ethan-ghoreishi/systema/issues/33
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
-- **Diff patch-id:** `d2bc79e923687e29f343b4fb30f1b8bbf4277648`
+- **Diff patch-id:** `70666130306268139d1d4316b130f34d075ea1e0`
 - **Computed by:** prismatica 0.13.0 · build sha256:20755b1b381377fd · installed package, not registry-verified
 
 ## Intent revisions — supersedes the original request only where it conflicts
@@ -59,6 +59,298 @@ Update README.md and docs/iphone-mac-acceptance.md to document the resulting jou
 
   Stop extraction keeps main's (cfe3ec5) reading inside each city block. Preserving all repeated-city blocks in Stop extraction means every block, each visit of a returning city included, is read and its places are tagged with that city; it does not widen which headings inside a block are places. Layouts main reads incompletely or misreads, such as a place only under a day heading outside or beside Route, stay as they are, and a wider reading is a separate change. The existing extractor in the formatting-only Edit plan rule is that reading: a change to text it does not read as a place saves verbatim with no Stop writes.
 
+## The plan the owner approved
+
+Verbatim. `assumptions` and `possibleConflicts` are the Planner's advisory
+reading — check them against the diff rather than accepting them.
+
+````yaml
+# Approved intent: Revise one city safely, tidy Finder duplicates, and keep the itinerary close while travelling
+
+The owner imported this plan and confirmed the change. Its approved meaning is
+recorded here verbatim; the transport snapshot is deliberately omitted.
+
+- **Kind:** existing-flow
+- **Risk tier:** heavy
+- **Builder:** claude
+
+## What the owner asked for
+
+This is the wording the owner and the planning agent settled on together, taken
+from the plan itself — not a description reconstructed afterwards.
+
+> Investigate and plan the next Systema change, prioritising genuine everyday usefulness, effortless iPhone interaction and preservation of existing personal data.
+> 
+> 1. Trip preparation. Before you go in the Plan tab should support adding and editing entries: personal to-dos. Assess its relationship with Getting ready and determine the simplest coherent experience without duplicating functionality or compromising genuine booking and payment records.
+> 
+> 2. Research prompt freshness. After changing Verona's arrival time, the Research prompt still reflected the old time. Changing Museums at most and changing it back corrected it. Establish the root cause and ensure all prompt outputs reflect current saved trip facts without manual refresh. (Refined in planning: "I am not sure. I might have edited on one device and read on another. If you are certain that this is not a big bug and won't cause serious issue for a single user app, the fix requires significant effort which is not worth the effort, disregard this. I am happy to stick to one device when creating the research prompt.")
+> 
+> 3. Safe plan revisions. Pasting a revised plan for one city through Paste revised plan caused the second city's Stops to disappear. Pasting through the city-specific Research prompt action appeared to work correctly. Unify the underlying behaviour where appropriate. Make the intended revision scope intuitive and safe, preserving unaffected cities, personal records, visit history, checklists, photographs, bookings and Moments. Investigate recovery of previously affected records.
+> 
+> 4. Usability during travel. Tickets and documents should be collapsible so that the itinerary is readily accessible. Similarly, make earlier cities' Stop lists easy to collapse when visiting later cities. Determine optimal defaults, remembered choices and navigation behaviour without unnecessary settings or a separate travel mode unless genuinely justified.
+> 
+> 5. Finder imports. Repeated Cheap-Trip Finder clipboard imports create numbered duplicate destinations such as "31 Nantes" and "33 Nantes". Tab-delimited copying works better than comma-delimited copying. Investigate the actual input formats, parsing, destination identity and repeated-import behaviour. Provide a safe, effortless way to resolve existing affected destinations without losing their research or options. (Copy source, given in planning: "Copied from the tab delimeter csv file output generated by cheap-fligh finder notebook", with a sample whose header line starts with a tab and whose rows start with "1<TAB>", "2<TAB>"…)
+> 
+> Treat these symptoms as starting points; investigate related failure families, establish root causes and shared correctness guarantees, and choose the simplest effective solutions. Before you go entries are personal to-dos.
+
+## Why
+
+Root causes, reproduced in isolated Chromium and WebKit contexts with synthetic data:
+- Plan revisions: the Plan tab's Paste revised plan hands the paste to PlanRevision as the WHOLE plan, so on a Bologna+Barcelona trip a "# Bologna"-only paste left no Barcelona block and every Barcelona Stop off the route. Composition alone does not isolate either: the city action, which composes with replaceCityBlock first, rewrote every Barcelona Stop on a Bologna paste and reset its manual order (Born, Dinner, Sagrada, Park became Sagrada, Park, Born, Dinner), because savePlanRevision revises, retires and renumbers every extracted Stop. Isolation therefore belongs in savePlanRevision. Nothing was deleted: re-pasting Barcelona through the city action put the same Stop ids back on the route with visits intact.
+- Finder: the owner opens results in JupyterLab's CSV viewer. Its Tab-delimiter view copies "<n>TAB<comma row>" under a TAB-led header; finderTable's comma split then reads City as "<n>\t<city>" (today's file: "1\tMadrid"), and destinationFor files each row number as a new destination. Its Comma view copies TAB-separated cells with row numbers and already parses correctly. The owner's pasted sample came from a June file in the older Pattern/In format, which stays refused; current results (8-9 December) use the current format.
+- Personal preparation: every prep.ts write builds the new state from the trip object the screen holds. Two ticks written from one stale trip kept only the second; rewording onto an existing line merged the two and overwrote a group; a save on a deleted trip reported nothing.
+- Prompt freshness: on one device the prompt is live (edit-then-back, updateCity and a sync-style bulkPut all re-render, in both engines). NAS sync pulls only at launch, on 'online' and after a local write, and copying a prompt writes promptPrefs, which fits the Museums "fix" if the edit came from another device. A saved default companions line also freezes the party size.
+
+Build order, proving data guarantees before anything depends on them: (1) failing tests for the scope boundary (AC1) and the Plan-tab symptom (AC2), then the scoped savePlanRevision; (2) Finder parse, then tidy; (3) prep writes, then the merged Before you go card; (4) folding; (5) foreground sync and companions. Before requesting review, run the full configured npx playwright test (all three projects) and the unit suite.
+
+Reassess rather than patch if: isolation needs per-case repairs once the scope boundary exists; the Finder fix needs more than the two JupyterLab shapes; the merged card seems to need needs.ts; or the same failure family recurs in review. Request an owner amendment when scope must grow.
+
+## Today
+
+- Plan revisions: as diagnosed in the rationale, for both paste paths and for Edit plan.
+- Finder: numbered destinations carry their own research, options (with notes) and trips' opportunityId/optionId; two trips may point at equivalent options in different numbered records.
+- Personal preparation writes rebuild Trip.prep from the screen's copy of the trip, and their failures are not shown.
+- Saved prompt answers freeze the default companions wording. Another device's edits arrive only at launch, on reconnect or after a local write.
+- Before you go lists only derived needs with Book it / Price it / Edit / Checked in. Getting ready is a separate card, folded until a week before, holding rules, own lines, ticks and put-aside items in Trip.prep.
+- Tickets and documents is an always-open card above the itinerary. Stops sit under plain city headings with nothing folded.
+
+## Instead
+
+Plan revisions (one guarantee, at one boundary):
+- savePlanRevision takes an explicit scope: the cities a change speaks for, or the whole trip. Within scope, today's matching, retention, checklist and Kept off the route rules apply unchanged.
+- Outside scope, Stops are not matched, revised, retired or moved. Each keeps every field, its on- or off-route state and its relative order; only its `order` number may change. As in addStop, only rows that changed are written.
+- A place with no leg belongs to the city its planSource names. It is in scope only when that city is, and only that city's candidates may match it. A hand-added place with no leg and no plan source may still be matched, but a scoped revision never retires it.
+- Each revised leg's places take that leg's position in the route, so a city the trip returns to keeps each leg's position. In-scope places with no leg go after the city's first leg, and off-route places stay after the route. Review offers only in-scope records as matches.
+
+Where the scope comes from:
+- The prompt screen's city action: its own city, whatever headings the answer carries.
+- A paste on the Plan tab: each level-1 heading that names exactly one trip city; several such headings give several cities. A paste with no such heading, or with any level-1 heading naming no trip city or more than one, waits until the traveller explicitly chooses a city or the whole trip.
+- Edit plan: the cities whose blocks it changed.
+- The whole trip, and plans without city headings, behave as today.
+- Pasted blocks are composed into the plan with replaceCityBlock. After apply, every level-1 heading resolves to exactly one trip city (a mislabelled answer's heading must not name a second city, as "# Verona — Tirana" would), each city has one block, and no pasted text is lost.
+- Review states the scope ("Replaces Verona's plan; Tirana stays as it is").
+- Recovery needs no new code: pasting a lost city's plan again (from the AI chat, a ZIP backup or an older NAS snapshot) brings its kept-off-route places back with their history.
+
+Finder:
+- finderTable reads both JupyterLab copy shapes as it reads the saved .csv, dropping the row numbers. Any other TAB left inside a comma-split cell refuses the table with the existing "pick the .csv" guidance, never storing it.
+- Home offers one confirmed tidy when a destination's city starts with digits then a TAB, or when a trip's opportunityId names no destination but its optionId exists in one. In one transaction over opportunities and trips:
+  - Numbered records join destinations with the same clean city and the same country (case-insensitive). A blank or different country is renamed, never merged. The oldest record of a group survives under the clean name.
+  - Every option moves with its id and note, so every trip's optionId stays valid. An option is dropped only when it is identical to a kept one in every field except its id and no trip points at it.
+  - Each distinct research text is kept, appended once.
+  - Every trip pointing at a removed record, or whose option now lives in the survivor, gets the survivor's opportunityId.
+- Running the tidy again changes nothing. A numbered record that sync brings back merges again, and its option with an id already present is added under a new id only if it differs. Ordinary sync carries the result. No new fields.
+
+Before you go:
+- One card: the derived lines first and unchanged, then the personal list in the same card. The personal list is today's Getting ready rules and own lines, with tick, reword, delete, skip and add. Add is visible whenever the card shows, including before the week-before window. The card shows whenever either part shows today.
+- Personal-list writes read and modify the stored trip inside the update, as stops.ts checklist writes do. Quick taps and an intervening sync therefore cannot undo each other.
+- Adding or rewording onto a line that already exists is refused with a message, never merged. A failed save, including on a trip deleted elsewhere, says so and keeps what was typed.
+- A personal line never settles or changes a derived need, an expense or a booking. Trip.prep keeps its shape (extra stays a list of strings).
+
+Travel folding: native disclosure, defaults derived from trip state, no settings and no travel mode.
+- From the trip's start, Tickets and documents and the personal list start folded. The next departure's documents stay on Next departure, and the derived lines stay visible.
+- In Stops, a leg starts folded once its departure has passed and a later leg exists. Untimed legs never auto-fold. A folded heading shows its stop and visited counts.
+- An explicit fold or unfold beats the derived default for the session, in ui-memory keyed by trip and leg id, across opening a stop and returning.
+- Reordering shows every group (moveStop uses flat indices). Map and Visited views are unchanged.
+
+Freshness, best-effort:
+- When the app returns to the foreground, nas.svelte.ts calls the existing debounced schedule if NAS sync is configured and the last attempt is over about a minute old. No new sync state, retries or freshness promises: another device's edits arrive once that sync reaches the NAS.
+- A saved companions value is re-derived from the trip's current party size only when it exactly matches the app's own default wording for some party size. Every other saved prompt answer is used as saved, and prompt templates are otherwise unchanged.
+
+## Advisory — the planning agent's reading, not established fact
+
+The two lists below are the planning agent's interpretation. Deterministic code
+checked that this plan is complete, in scope, correctly bound, and correctly
+tiered; it did not and cannot check whether this reading of the app is right.
+Verify them against the code.
+
+**Assumptions**
+
+- Digits then a TAB at the start of a stored city name occurs only through this import bug: no Finder destination name starts with a digit, and the importer only trims the ends of the city cell. The owner's installed data was not read.
+- The single-device prompt staleness was not reproduced; cross-device delay is the likely cause. visibilitychange fires on iOS standalone resume (NextDeparture already relies on it), but automation cannot establish real iOS background resume or the live NAS.
+- A city's lost plan text is recoverable only from the AI conversation, a ZIP backup or an older NAS snapshot (the receiver keeps 60 recent plus one a day for 90 days); restore is add-only and will not overwrite planText.
+- Rollback for the tidy: an add-only restore from a ZIP or NAS snapshot brings removed numbered records back beside the merged destination, without loss.
+- A trip chosen on another device from a numbered destination before that device syncs the tidy keeps a dangling opportunityId until the next tidy, which re-links it by option id; meanwhile its Plan tab simply shows no research link.
+
+**Possible conflicts**
+
+- The lane touches several Flows: report truth-proposed for prepare-bookings-and-departures, follow-stops-and-record-visits, consider-destinations-and-choose-trip and sync-devices-and-resolve-conflicts; expect mechanics-updated for export-trip-and-save-journal (PlanTab), compare-travel-costs (Home) and create-and-edit-trip if trip-shape.ts changes.
+- Existing specs that address these cards or headings must change with them: opportunities.spec.ts ('getting ready appears close to the day, and a tick sticks', Before you go), booking-workflow.spec.ts, mobile.spec.ts, production-readiness.spec.ts, moments.spec.ts (.stop-city-head ordering), plan-capture-revision.spec.ts and tests/pwa/update.spec.ts (Tickets and documents region).
+- The existing whole-plan review test in plan-capture-revision.spec.ts names both cities, so its scope is both and its outcome should not change; cross-leg matching to an out-of-scope record is no longer offered in a scoped review.
+- docs/iphone-mac-acceptance.md step 2 opens Tickets and documents; on dates inside the walkthrough trip it now needs one extra tap.
+
+## The complete approved plan
+
+```json
+{
+  "format": "prismatica/start@1",
+  "request": "Investigate and plan the next Systema change, prioritising genuine everyday usefulness, effortless iPhone interaction and preservation of existing personal data.\n\n1. Trip preparation. Before you go in the Plan tab should support adding and editing entries: personal to-dos. Assess its relationship with Getting ready and determine the simplest coherent experience without duplicating functionality or compromising genuine booking and payment records.\n\n2. Research prompt freshness. After changing Verona's arrival time, the Research prompt still reflected the old time. Changing Museums at most and changing it back corrected it. Establish the root cause and ensure all prompt outputs reflect current saved trip facts without manual refresh. (Refined in planning: \"I am not sure. I might have edited on one device and read on another. If you are certain that this is not a big bug and won't cause serious issue for a single user app, the fix requires significant effort which is not worth the effort, disregard this. I am happy to stick to one device when creating the research prompt.\")\n\n3. Safe plan revisions. Pasting a revised plan for one city through Paste revised plan caused the second city's Stops to disappear. Pasting through the city-specific Research prompt action appeared to work correctly. Unify the underlying behaviour where appropriate. Make the intended revision scope intuitive and safe, preserving unaffected cities, personal records, visit history, checklists, photographs, bookings and Moments. Investigate recovery of previously affected records.\n\n4. Usability during travel. Tickets and documents should be collapsible so that the itinerary is readily accessible. Similarly, make earlier cities' Stop lists easy to collapse when visiting later cities. Determine optimal defaults, remembered choices and navigation behaviour without unnecessary settings or a separate travel mode unless genuinely justified.\n\n5. Finder imports. Repeated Cheap-Trip Finder clipboard imports create numbered duplicate destinations such as \"31 Nantes\" and \"33 Nantes\". Tab-delimited copying works better than comma-delimited copying. Investigate the actual input formats, parsing, destination identity and repeated-import behaviour. Provide a safe, effortless way to resolve existing affected destinations without losing their research or options. (Copy source, given in planning: \"Copied from the tab delimeter csv file output generated by cheap-fligh finder notebook\", with a sample whose header line starts with a tab and whose rows start with \"1<TAB>\", \"2<TAB>\"…)\n\nTreat these symptoms as starting points; investigate related failure families, establish root causes and shared correctness guarantees, and choose the simplest effective solutions. Before you go entries are personal to-dos.",
+  "builder": "claude",
+  "summary": "Revise one city safely, tidy Finder duplicates, and keep the itinerary close while travelling",
+  "rationale": "Root causes, reproduced in isolated Chromium and WebKit contexts with synthetic data:\n- Plan revisions: the Plan tab's Paste revised plan hands the paste to PlanRevision as the WHOLE plan, so on a Bologna+Barcelona trip a \"# Bologna\"-only paste left no Barcelona block and every Barcelona Stop off the route. Composition alone does not isolate either: the city action, which composes with replaceCityBlock first, rewrote every Barcelona Stop on a Bologna paste and reset its manual order (Born, Dinner, Sagrada, Park became Sagrada, Park, Born, Dinner), because savePlanRevision revises, retires and renumbers every extracted Stop. Isolation therefore belongs in savePlanRevision. Nothing was deleted: re-pasting Barcelona through the city action put the same Stop ids back on the route with visits intact.\n- Finder: the owner opens results in JupyterLab's CSV viewer. Its Tab-delimiter view copies \"<n>TAB<comma row>\" under a TAB-led header; finderTable's comma split then reads City as \"<n>\\t<city>\" (today's file: \"1\\tMadrid\"), and destinationFor files each row number as a new destination. Its Comma view copies TAB-separated cells with row numbers and already parses correctly. The owner's pasted sample came from a June file in the older Pattern/In format, which stays refused; current results (8-9 December) use the current format.\n- Personal preparation: every prep.ts write builds the new state from the trip object the screen holds. Two ticks written from one stale trip kept only the second; rewording onto an existing line merged the two and overwrote a group; a save on a deleted trip reported nothing.\n- Prompt freshness: on one device the prompt is live (edit-then-back, updateCity and a sync-style bulkPut all re-render, in both engines). NAS sync pulls only at launch, on 'online' and after a local write, and copying a prompt writes promptPrefs, which fits the Museums \"fix\" if the edit came from another device. A saved default companions line also freezes the party size.\n\nBuild order, proving data guarantees before anything depends on them: (1) failing tests for the scope boundary (AC1) and the Plan-tab symptom (AC2), then the scoped savePlanRevision; (2) Finder parse, then tidy; (3) prep writes, then the merged Before you go card; (4) folding; (5) foreground sync and companions. Before requesting review, run the full configured npx playwright test (all three projects) and the unit suite.\n\nReassess rather than patch if: isolation needs per-case repairs once the scope boundary exists; the Finder fix needs more than the two JupyterLab shapes; the merged card seems to need needs.ts; or the same failure family recurs in review. Request an owner amendment when scope must grow.",
+  "kind": "existing-flow",
+  "flowId": "research-and-revise-trip-plan",
+  "currentBehaviour": "- Plan revisions: as diagnosed in the rationale, for both paste paths and for Edit plan.\n- Finder: numbered destinations carry their own research, options (with notes) and trips' opportunityId/optionId; two trips may point at equivalent options in different numbered records.\n- Personal preparation writes rebuild Trip.prep from the screen's copy of the trip, and their failures are not shown.\n- Saved prompt answers freeze the default companions wording. Another device's edits arrive only at launch, on reconnect or after a local write.\n- Before you go lists only derived needs with Book it / Price it / Edit / Checked in. Getting ready is a separate card, folded until a week before, holding rules, own lines, ticks and put-aside items in Trip.prep.\n- Tickets and documents is an always-open card above the itinerary. Stops sit under plain city headings with nothing folded.",
+  "desiredBehaviour": "Plan revisions (one guarantee, at one boundary):\n- savePlanRevision takes an explicit scope: the cities a change speaks for, or the whole trip. Within scope, today's matching, retention, checklist and Kept off the route rules apply unchanged.\n- Outside scope, Stops are not matched, revised, retired or moved. Each keeps every field, its on- or off-route state and its relative order; only its `order` number may change. As in addStop, only rows that changed are written.\n- A place with no leg belongs to the city its planSource names. It is in scope only when that city is, and only that city's candidates may match it. A hand-added place with no leg and no plan source may still be matched, but a scoped revision never retires it.\n- Each revised leg's places take that leg's position in the route, so a city the trip returns to keeps each leg's position. In-scope places with no leg go after the city's first leg, and off-route places stay after the route. Review offers only in-scope records as matches.\n\nWhere the scope comes from:\n- The prompt screen's city action: its own city, whatever headings the answer carries.\n- A paste on the Plan tab: each level-1 heading that names exactly one trip city; several such headings give several cities. A paste with no such heading, or with any level-1 heading naming no trip city or more than one, waits until the traveller explicitly chooses a city or the whole trip.\n- Edit plan: the cities whose blocks it changed.\n- The whole trip, and plans without city headings, behave as today.\n- Pasted blocks are composed into the plan with replaceCityBlock. After apply, every level-1 heading resolves to exactly one trip city (a mislabelled answer's heading must not name a second city, as \"# Verona — Tirana\" would), each city has one block, and no pasted text is lost.\n- Review states the scope (\"Replaces Verona's plan; Tirana stays as it is\").\n- Recovery needs no new code: pasting a lost city's plan again (from the AI chat, a ZIP backup or an older NAS snapshot) brings its kept-off-route places back with their history.\n\nFinder:\n- finderTable reads both JupyterLab copy shapes as it reads the saved .csv, dropping the row numbers. Any other TAB left inside a comma-split cell refuses the table with the existing \"pick the .csv\" guidance, never storing it.\n- Home offers one confirmed tidy when a destination's city starts with digits then a TAB, or when a trip's opportunityId names no destination but its optionId exists in one. In one transaction over opportunities and trips:\n  - Numbered records join destinations with the same clean city and the same country (case-insensitive). A blank or different country is renamed, never merged. The oldest record of a group survives under the clean name.\n  - Every option moves with its id and note, so every trip's optionId stays valid. An option is dropped only when it is identical to a kept one in every field except its id and no trip points at it.\n  - Each distinct research text is kept, appended once.\n  - Every trip pointing at a removed record, or whose option now lives in the survivor, gets the survivor's opportunityId.\n- Running the tidy again changes nothing. A numbered record that sync brings back merges again, and its option with an id already present is added under a new id only if it differs. Ordinary sync carries the result. No new fields.\n\nBefore you go:\n- One card: the derived lines first and unchanged, then the personal list in the same card. The personal list is today's Getting ready rules and own lines, with tick, reword, delete, skip and add. Add is visible whenever the card shows, including before the week-before window. The card shows whenever either part shows today.\n- Personal-list writes read and modify the stored trip inside the update, as stops.ts checklist writes do. Quick taps and an intervening sync therefore cannot undo each other.\n- Adding or rewording onto a line that already exists is refused with a message, never merged. A failed save, including on a trip deleted elsewhere, says so and keeps what was typed.\n- A personal line never settles or changes a derived need, an expense or a booking. Trip.prep keeps its shape (extra stays a list of strings).\n\nTravel folding: native disclosure, defaults derived from trip state, no settings and no travel mode.\n- From the trip's start, Tickets and documents and the personal list start folded. The next departure's documents stay on Next departure, and the derived lines stay visible.\n- In Stops, a leg starts folded once its departure has passed and a later leg exists. Untimed legs never auto-fold. A folded heading shows its stop and visited counts.\n- An explicit fold or unfold beats the derived default for the session, in ui-memory keyed by trip and leg id, across opening a stop and returning.\n- Reordering shows every group (moveStop uses flat indices). Map and Visited views are unchanged.\n\nFreshness, best-effort:\n- When the app returns to the foreground, nas.svelte.ts calls the existing debounced schedule if NAS sync is configured and the last attempt is over about a minute old. No new sync state, retries or freshness promises: another device's edits arrive once that sync reaches the NAS.\n- A saved companions value is re-derived from the trip's current party size only when it exactly matches the app's own default wording for some party size. Every other saved prompt answer is used as saved, and prompt templates are otherwise unchanged.",
+  "mustNotChange": [
+    "No schema, Dexie version or new stored field or enum; Trip.prep, Opportunity and TripOption keep their shapes (older iPhone builds must keep syncing).",
+    "Before you go's derived needs, states, counts and Book it / Price it / Edit / Checked in actions are unchanged; the personal list never writes an expense, quote or booking reference.",
+    "Within a revision's scope, matching, ambiguity decisions, personal-place retention, checklist retirement, visit history, bookings, photos and Moment links behave exactly as today.",
+    "The saved Finder .csv, a plain TAB copy with row numbers, the price map refusal and the older-format refusal parse exactly as today.",
+    "Saved prompt answers other than a default-worded companions line, and explicit fold choices, are honoured as given.",
+    "Sync, backup, restore and NAS receiver formats and merge rules are unchanged."
+  ],
+  "assumptions": [
+    "Digits then a TAB at the start of a stored city name occurs only through this import bug: no Finder destination name starts with a digit, and the importer only trims the ends of the city cell. The owner's installed data was not read.",
+    "The single-device prompt staleness was not reproduced; cross-device delay is the likely cause. visibilitychange fires on iOS standalone resume (NextDeparture already relies on it), but automation cannot establish real iOS background resume or the live NAS.",
+    "A city's lost plan text is recoverable only from the AI conversation, a ZIP backup or an older NAS snapshot (the receiver keeps 60 recent plus one a day for 90 days); restore is add-only and will not overwrite planText.",
+    "Rollback for the tidy: an add-only restore from a ZIP or NAS snapshot brings removed numbered records back beside the merged destination, without loss.",
+    "A trip chosen on another device from a numbered destination before that device syncs the tidy keeps a dangling opportunityId until the next tidy, which re-links it by option id; meanwhile its Plan tab simply shows no research link."
+  ],
+  "possibleConflicts": [
+    "The lane touches several Flows: report truth-proposed for prepare-bookings-and-departures, follow-stops-and-record-visits, consider-destinations-and-choose-trip and sync-devices-and-resolve-conflicts; expect mechanics-updated for export-trip-and-save-journal (PlanTab), compare-travel-costs (Home) and create-and-edit-trip if trip-shape.ts changes.",
+    "Existing specs that address these cards or headings must change with them: opportunities.spec.ts ('getting ready appears close to the day, and a tick sticks', Before you go), booking-workflow.spec.ts, mobile.spec.ts, production-readiness.spec.ts, moments.spec.ts (.stop-city-head ordering), plan-capture-revision.spec.ts and tests/pwa/update.spec.ts (Tickets and documents region).",
+    "The existing whole-plan review test in plan-capture-revision.spec.ts names both cities, so its scope is both and its outcome should not change; cross-leg matching to an out-of-scope record is no longer offered in a scoped review.",
+    "docs/iphone-mac-acceptance.md step 2 opens Tickets and documents; on dates inside the walkthrough trip it now needs one extra tap."
+  ],
+  "scope": {
+    "allow": [
+      "src/lib/plan-revision.ts",
+      "src/lib/headings.ts",
+      "src/components/PlanRevision.svelte",
+      "src/components/PastePlanDialog.svelte",
+      "src/components/tabs/PlanTab.svelte",
+      "src/routes/PromptBuilder.svelte",
+      "src/lib/prompt.ts",
+      "src/lib/options.ts",
+      "src/lib/opportunities.ts",
+      "src/components/FinderImport.svelte",
+      "src/routes/Home.svelte",
+      "src/components/BeforeYouGo.svelte",
+      "src/components/PersonalPrep.svelte",
+      "src/lib/prep.ts",
+      "src/components/tabs/StopsTab.svelte",
+      "src/lib/stops.ts",
+      "src/lib/trip-shape.ts",
+      "src/lib/nas.svelte.ts",
+      "src/app.css",
+      "tests/unit/plan-revision.test.ts",
+      "tests/unit/headings.test.ts",
+      "tests/unit/options.test.ts",
+      "tests/unit/prompt.test.ts",
+      "tests/unit/prep.test.ts",
+      "tests/unit/stops.test.ts",
+      "tests/unit/trip-shape.test.ts",
+      "tests/e2e/plan-capture-revision.spec.ts",
+      "tests/e2e/research.spec.ts",
+      "tests/e2e/opportunities.spec.ts",
+      "tests/e2e/booking-workflow.spec.ts",
+      "tests/e2e/stops-travel.spec.ts",
+      "tests/e2e/sync.spec.ts",
+      "tests/e2e/mobile.spec.ts",
+      "tests/e2e/moments.spec.ts",
+      "tests/e2e/production-readiness.spec.ts",
+      "tests/e2e/travel-reliability.spec.ts",
+      "tests/e2e/fixtures.ts",
+      "tests/e2e/nas-fake.ts",
+      "tests/pwa/update.spec.ts",
+      "tests/fixtures/reliability/finder-results.csv",
+      "tests/fixtures/reliability/finder-copy.txt",
+      "README.md",
+      "docs/iphone-mac-acceptance.md"
+    ],
+    "forbid": [
+      "src/lib/db.ts",
+      "src/lib/sync.ts",
+      "src/lib/needs.ts",
+      "src/lib/expenses.ts",
+      "src/lib/backup-validation.ts",
+      "src/lib/export.ts",
+      "src/lib/photos.ts",
+      "nas/systema-backup.php",
+      "tests/unit/fixtures/old-*.ts",
+      "tests/e2e/systema-backup-v1*.php"
+    ]
+  },
+  "exclusions": [
+    "A separate travel mode, new settings, or a default city filter on the Plan tab.",
+    "A new stored booking type for hand-added entries; editing or dismissing derived Before you go lines.",
+    "Support for the older Finder format (Pattern/In columns); silent merges at start-up; merging across countries or any name without the digits-then-TAB signature; de-duplicating options that are not exact copies.",
+    "A dedicated recovery tool or bulk Return to route for lost plan text; re-pasting through the scoped paste is the recovery.",
+    "Prompt template wording, research preferences beyond the default companions line, and sync engine or NAS receiver changes beyond the foreground trigger."
+  ],
+  "acceptance": [
+    {
+      "description": "At the savePlanRevision boundary (Playwright, since Vitest has no IndexedDB), on a three-city trip whose unaffected cities hold a manual order, a hand-added place mid-route, a personal note, a ticked plan item, an off-route place, a place returned to the route and a visited place with a Moment: a revision scoped to one city, then one scoped to two pasted cities, leaves every out-of-scope Stop with the same fields and on/off-route state (order number excepted) and the same relative order. On Vienna-Salzburg-Vienna, with Vienna places both on legs and with no leg (as new places on a returning city start): revising Salzburg leaves every Vienna place untouched and never matches one; revising Vienna keeps each leg's places in that leg's position and can retire a stale Vienna place with no leg. A level-1 heading naming no trip city or two yields no scope, a mislabelled city-action answer still yields only its city, and Edit plan changing one block scopes to that city. Fails today: the city action reorders the other city (Born, Dinner, Sagrada, Park became Sagrada, Park, Born, Dinner).",
+      "test": "a scoped revision changes only the cities it names"
+    },
+    {
+      "description": "On a two-city trip whose other city has a visited Stop with a booking reference, a personal note and a linked Moment: Plan tab > Paste revised plan with only a \"# Verona\" answer preceded by a line of chatter shows a review naming Verona and saying Tirana stays as it is. After Apply, Tirana's block (cityBlock(...).trim()) and its Stops' content and on-route state are unchanged, Verona is revised under exactly one heading, and the same paste through the prompt screen's city action from the same start stores the same plan and Stops. An answer with no city heading cannot be reviewed until a city or the whole trip is chosen, and the whole trip behaves as today. Fails today: Tirana's block is gone and its Stops are off the route.",
+      "test": "a one-city paste on the Plan tab revises only that city and matches the city action"
+    },
+    {
+      "description": "Recovery: from the affected state (planText missing Tirana; Tirana Stops off the route, one visited with a Moment), pasting Tirana's plan through the scoped paste puts the same Stop ids back on the route with visits, notes and the Moment link intact, and creates no duplicate Stops.",
+      "test": "re-pasting a lost city brings its kept-off-route places back with their visits"
+    },
+    {
+      "description": "From a current-format Finder results file, both JupyterLab copy shapes (the Tab view: \"<n>TAB<comma row>\" under a TAB-led header; the Comma view: TAB-separated cells with row numbers) yield cities without numbers and every field equal to parsing the saved .csv, except the fresh option ids. A TAB left inside a comma-split cell anywhere else refuses the table instead of storing it. Fails today: the Tab view gives \"1\\tMadrid\".",
+      "test": "reads a finder copy with a row number and tab before each comma line"
+    },
+    {
+      "description": "With \"31\\tNantes\" (research; an option with a note chosen by a trip still in planning), \"33\\tNantes\" (other research; an equivalent option chosen by a second trip; an option identical to the first except its id), \"32\\tNantes\" with a different country, and a control: one confirmed tidy leaves one Nantes, France holding both research texts and both trips' options with their ids and notes. Each trip's research link opens it, and the unreferenced exact copy is gone. The other-country record is renamed, not merged, and the control is untouched. A second tidy changes nothing, and no tidy is offered without the signature. Importing the same copy twice afterwards adds no destination. After a sync, a second device on the fake NAS shows the same destinations with both trips linked.",
+      "test": "tidying numbered duplicates keeps research, options and the chosen trip in one destination"
+    },
+    {
+      "description": "More than a week before departure, Before you go offers Add. A personal line can be added, reworded, ticked and deleted, and the derived lines' outstanding count and states never change. Two ticks written from the same stale trip both persist. Rewording onto an existing line is refused with a message and changes nothing. A save on a trip deleted elsewhere says so and keeps the typed text. Trip.prep keeps its shape. Fails today: one of two ticks is lost, a reword merges two lines, and the failed save is silent.",
+      "test": "a personal line in Before you go can be edited and never settles a booking"
+    },
+    {
+      "description": "With a fixed clock and explicit zones (CI runs in UTC on Chromium and WebKit): during the second leg, the first city's Stops start folded and show their counts, the current leg is open, an untimed leg is not folded, and Tickets and documents is folded; before the trip it is open. Unfolding the first city or folding the current one, then opening a Stop and returning, keeps that choice. Reordering shows every group.",
+      "test": "while travelling, finished cities and documents start folded and a choice survives opening a stop"
+    },
+    {
+      "description": "Two devices on the fake NAS: the phone has the research prompt open; the Mac changes Verona's arrival and syncs. The phone's prompt shows the old time until a visibilitychange to visible, then the new time with no other action. device() stubs schedule, so the test re-wires it and moves the phone's last attempt (or a fixed clock) past the minimum interval first; a second return within the interval schedules nothing.",
+      "test": "returning to the app pulls another device leg change into an open prompt"
+    },
+    {
+      "description": "Saved prompt answers holding the default \"travelling as a party of 2\" on a trip now sized 3 describe a party of 3; companions the traveller typed, and every other saved answer, are used as saved.",
+      "test": "describes the party from the current party size, not one saved with the answers"
+    },
+    {
+      "description": "About 5 minutes on the existing disposable preview (docs/iphone-mac-acceptance.md), with sync off; it cannot exercise the NAS, so foreground sync rests on the automated fake-NAS check. (1) On the Mac, open today's Finder results .csv in JupyterLab, choose the Tab delimiter view, copy the header and a few rows, and paste them into the preview's Home > Add a finder search. Import, then repeat the same paste: expect one destination per city, no numbers, and the second import reported as refreshed. Repeat once from the Comma view. (2) On the iPhone's installed preview with the walkthrough trip: fold a city in Stops, open a Stop, tap Go to Google Maps, return, and the city is still folded. Fold and unfold Tickets and documents. In Before you go, add a line with the iPhone keyboard and reword it. Stop at any unexpected loss or duplicate.",
+      "test": "manual:OWNER"
+    }
+  ],
+  "risk": {
+    "touchesAuth": false,
+    "touchesPayments": false,
+    "touchesSavedData": true,
+    "copyOnly": false,
+    "rationale": "Writes plan text and Stops through a scoped revision, merges and deletes destination records and re-points trips' opportunityId, changes how personal-preparation writes read the stored trip, changes when sync runs, and restructures cards beside booking records. No payment logic, expense or schema change (needs.ts, expenses.ts, db.ts and sync.ts are forbidden)."
+  },
+  "delta": {
+    "step": 2,
+    "today": "Pasting or editing a plan runs the revision over every extracted Stop. A Plan-tab paste of one city on a multi-city trip drops the other cities' plan text and moves their Stops to Kept off the route. The city action keeps the text but still resets the other cities' manual order.",
+    "instead": "A revision speaks only for the cities in its scope: the cities a paste names, the one the traveller chooses for an unlabelled answer, or the blocks Edit plan changed. Stops of every other city keep their content, route state and relative order. Review states the scope. Re-pasting a city returns its kept-off-route places with their history.",
+    "keep": [
+      "The plan stays a draft until review is applied; a failed save keeps the draft.",
+      "Within scope, ambiguous places must be decided before Apply, and matching, personal-place retention, checklist retirement and Kept off the route behave as today.",
+      "Edit plan remains a whole-text edit with staged review.",
+      "Choosing the whole trip, and plans without city headings, behave as today."
+    ],
+    "assumptions": [
+      "A Stop belongs to a revision's scope by its leg, or with no leg by the city its planSource names; a hand-added place with no leg can be matched but is never retired by a scoped revision."
+    ],
+    "showMe": "On a two-city trip whose Tirana Stops are hand-ordered, Plan tab > Paste revised plan with only a \"# Verona\" answer: review says Tirana stays as it is; after Apply, Tirana's plan section, Stops and their order are exactly as before and Verona is revised."
+  },
+  "desiredRules": [],
+  "docsDelta": [
+    "README.md",
+    "docs/iphone-mac-acceptance.md"
+  ]
+}
+```
+````
+
 ## The Delta this change was framed from
 
 # A revision speaks only for the cities in its scope: the cities a paste names, the one the traveller chooses for an unlabelled answer, or the blocks Edit plan changed. Stops of every other city keep their content, route state and relative order. Review states the scope. Re-pasting a city returns its kept-off-route places with their history.
@@ -90,286 +382,42 @@ On a two-city trip whose Tirana Stops are hand-ordered, Plan tab > Paste revised
 
 
 
-## Re-review after a rejection — scoped to the rework
 
-The last review of this contract asked for changes. This is NOT the whole plan
-restated: it is what changed since the previously reviewed head, the findings
-that review recorded, and the paths the rework touched — read any file you need
-from the lane. The same Check already bound to this head is not to be rerun
-wholesale.
+## Files in this diff
 
-**Approved intent:** `.prismatica/intents/20261209-revise-one-city-safely-tidy-finder-dupli-1aca.md`
-
-**What changed since the previously reviewed head:**
-
-```diff
-diff --git a/.prismatica/flows/proposals/follow-stops-and-record-visits.md b/.prismatica/flows/proposals/follow-stops-and-record-visits.md
-index 3e5b0ba18dff55b91a32d2c7f9eab1276e44500f..c44a949046ff2d4e213f8c44735dbd973a3c6795 100644
---- a/.prismatica/flows/proposals/follow-stops-and-record-visits.md
-+++ b/.prismatica/flows/proposals/follow-stops-and-record-visits.md
-@@ -1,10 +1,10 @@
- ---
- id: follow-stops-and-record-visits
- proposalType: update
--reason: Within a city block, Stop extraction reads places exactly as before; the
--  wider day-heading reading is withdrawn.
-+reason: Extract uses itinerary order for saved headings, as Review Stops does.
-+  The description reflects the existing Route and fallback rules.
- proposedBy: agent
--createdAt: 2026-12-11T23:40:41.365Z
-+createdAt: 2026-12-12T00:41:53.091Z
- status: works
- presentation:
-   title: Follow Stops and record visits
-@@ -29,7 +29,7 @@ truth:
-       assumes: []
-       evidence:
-         method: inferred
--        at: 2026-12-11T21:25:21.550Z
-+        at: 2026-12-12T00:40:56.666Z
-     - actor: Traveller
-       action: Open directions for a Stop with a pin.
-       shows: Google Maps opens for the destination.
-@@ -60,17 +60,19 @@ truth:
-         With several legs and no route it stays unassigned until chosen.
-       status: works
-     - name: Extract or review Stops from the saved plan
--      differs: "Stop extraction reads qualified city headings and both visits to a
--        returning city, each block tagged with its city. Within a block it reads
--        places exactly as before: the headings directly inside Route (or the
--        level below its days), each with everything nested under it, such as a
--        Visit details heading with its anchor, booking, location and tasks, and
--        otherwise each ### (else ##) heading that is not a day or a plan
--        section. A place written only under a day outside Route stays plan text.
--        Extract checks the current saved plan before adding places or filling
--        guides, and asks the traveller to try again after a change. Re-pasting a
--        missing city can restore an unassigned Stop with its original visit and
--        Moment link when the saved heading identifies its city."
-+      differs: "Extract reads each saved city block, including both visits to a
-+        returning city. Extract and Review Stops use trip order when a saved
-+        heading matches equal-length city names. Applying the same plan again
-+        keeps the existing Stop and its booking instruction in that case. Within
-+        a block, the existing Route and fallback rules decide which headings are
-+        places. In the fallback, a ### place under ## Day 1 can become a Stop,
-+        while a #### place in that layout stays in the plan. A place read inside
-+        Route keeps its nested details, including the anchor, booking, location
-+        and tasks. Extract checks the current saved plan before adding places or
-+        filling guides, and asks the traveller to try again after a change.
-+        Re-pasting a missing city can restore an unassigned Stop with its
-+        original visit and Moment link when the saved heading identifies its
-+        city."
-       status: works
-   rules: []
-   involves: []
-@@ -120,7 +122,7 @@ mechanics:
- 
- _Proposed by agent · Works now_
- 
--**Reason:** Within a city block, Stop extraction reads places exactly as before; the wider day-heading reading is withdrawn.
-+**Reason:** Extract uses itinerary order for saved headings, as Review Stops does. The description reflects the existing Route and fallback rules.
- 
- ## Goal
- 
-@@ -155,7 +157,7 @@ Actual visits are recorded while the planned order remains distinct.
- ## Variations
- 
- - **Add a place by hand** — The new place joins the leg the planned route ends in (places kept off the route don't count), the only leg, or a leg chosen beside the box — repeated cities are labelled by leg — and sits with that leg's places. With several legs and no route it stays unassigned until chosen. _(Works now)_
--- **Extract or review Stops from the saved plan** — Stop extraction reads qualified city headings and both visits to a returning city, each block tagged with its city. Within a block it reads places exactly as before: the headings directly inside Route (or the level below its days), each with everything nested under it, such as a Visit details heading with its anchor, booking, location and tasks, and otherwise each ### (else ##) heading that is not a day or a plan section. A place written only under a day outside Route stays plan text. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
-+- **Extract or review Stops from the saved plan** — Extract reads each saved city block, including both visits to a returning city. Extract and Review Stops use trip order when a saved heading matches equal-length city names. Applying the same plan again keeps the existing Stop and its booking instruction in that case. Within a block, the existing Route and fallback rules decide which headings are places. In the fallback, a ### place under ## Day 1 can become a Stop, while a #### place in that layout stays in the plan. A place read inside Route keeps its nested details, including the anchor, booking, location and tasks. Extract checks the current saved plan before adding places or filling guides, and asks the traveller to try again after a change. Re-pasting a missing city can restore an unassigned Stop with its original visit and Moment link when the saved heading identifies its city. _(Works now)_
- 
- ## Rules
- 
-diff --git a/README.md b/README.md
-index 92e0102e94d6b09d0cec2a5af7cf49d6242f604d..eb5dba21d57aee4dce43f4ba2ca2304eedcab136 100644
---- a/README.md
-+++ b/README.md
-@@ -347,11 +347,11 @@ subscription.**
-      **Verona2027** or **VERONAWEEKEND** stay in the Plan filter, city prompt,
-      plan check and Stop extraction, and a returning city's blocks are read
-      together. A lower heading that names a city stays part of its `#` block.
--     Within each block, Stop extraction reads places exactly as before: the
--     headings directly inside **Route** (or the level below its days), each
--     with everything nested under it, and otherwise each `###` (else `##`)
--     heading that is not a day or a plan section. A place written only under
--     a day outside **Route** stays plan text: add it on the Stops tab.
-+     Extract and Review Stops use the trip's city order when a saved heading
-+     matches equal-length city names. Within each block, extraction keeps its
-+     existing Route and fallback rules. For example, with only `## Day 1` and
-+     `### Belvedere`, it reads Belvedere. At `#### Belvedere` the place stays
-+     in the plan and can be added by hand.
-      A recovered Stop can keep its visit and Moment link even when its
-      original city heading was recorded before the trip had legs.
-      **Edit plan** saves formatting verbatim when the extracted places are
-diff --git a/docs/iphone-mac-acceptance.md b/docs/iphone-mac-acceptance.md
-index 475f2486c2bed4736ff750d59e3850ed6c2bae81..3a572cb5cee912c8ead9ca2a851cf9d9ebf582c4 100644
---- a/docs/iphone-mac-acceptance.md
-+++ b/docs/iphone-mac-acceptance.md
-@@ -179,7 +179,7 @@ not establish native iPhone or live NAS behaviour.
- | Guarantee | Named evidence |
- | --- | --- |
- | Plan and Research use explicit scope. Apply preserves other cities and refuses a stale review. Legacy headings and every repeated visit remain readable. | `an explicitly scoped revision preserves every other city's plan and Stops`, `both paste routes honour explicit scope and keep the plan structure`, `the city paste keeps its target and saved base through concurrent edits` |
--| The Plan filter, city prompt and plan needs read both visits of a returning city. Extract, Review Stops, new-Stop detection, route-change detection and guide backfill read every block, each tagged with its city, and within a block read exactly the places main read: a Route place keeps everything nested under it (a Visit details heading with anchor, booking, location and tasks), so a changed detail is a route change. A place main did not read, such as one only under a day outside Route, stays plan text and adds no place. | `one reading of city headings for every consumer`, `Stop extraction reads every city block as main does in every consumer`, `both paste routes honour explicit scope and keep the plan structure` |
-+| The Plan filter, city prompt and plan needs read both visits of a returning city. Extract, Review Stops, new-Stop detection, route-change detection and guide backfill read every block, each tagged with its city, and within a block read exactly the places main read: a Route place keeps everything nested under it (a Visit details heading with anchor, booking, location and tasks), so a changed detail is a route change. Without Route, `### Belvedere` under `## Day 1` can become a Stop, while `#### Belvedere` stays in the plan. Editing an unread place saves the Markdown without Stop writes. When a saved heading matches equal-length city names, Extract and Review Stops use itinerary order and reapplying the saved plan keeps one copy of the Stop and its booking instruction. | `reads a returning city's plan from every block, once per city`, `Stop extraction reads every city block as main does in every consumer`, `both paste routes honour explicit scope and keep the plan structure` |
- | A one-city write keeps the draft and offers whole-trip review when a jump link in the overview or another city would point into the replaced block, before or after the change. Links that keep their targets in the retained plan and generated contents links still work: clicking either in All cities or a city's view scrolls to the plan's own heading and stays on the Plan tab, even beside an app heading with the same id. Review compares all-cities and filtered views and refuses ambiguous headings. The empty Stops list checks the saved plan before adding places or filling guides. | `a one-city write changes only its own block, or refuses`, `one-city Apply preserves other rendered plans and refuses ambiguous headings`, `both paste routes honour explicit scope and keep the plan structure`, `Extract Stops refuses stale text before adding places or filling guides` |
- | Reopening Edit plan after a saved-plan change, a city paste included, restores the draft against its original base and blocks review. Loading the newer saved text requires an explicit choice. | `the city paste keeps its target and saved base through concurrent edits` |
- | Re-pasting a missing city restores its Stops and links, including a visit recorded under a qualified heading before legs existed. | `re-pasting a lost city brings its kept-off-route places back with their visits` |
-diff --git a/src/lib/stops.ts b/src/lib/stops.ts
-index 91e5c50cf1ff0a3d516fa954f4d1d1962cfc875d..c038328d797befdeb37289e45150749964b33cca 100644
---- a/src/lib/stops.ts
-+++ b/src/lib/stops.ts
-@@ -654,7 +654,7 @@ export async function importStopsFromPlan(
-     const trip = await requireTrip(tripId);
-     if (trip.planText !== planText)
-       throw new Error('The saved plan changed. Check the updated plan and try again');
--    cities = await db.cities.where('tripId').equals(tripId).toArray();
-+    cities = await db.cities.where('tripId').equals(tripId).sortBy('order');
-     existing = await db.stops.where('tripId').equals(tripId).toArray();
-     const names = cities.map((c) => c.name);
-     const cityIdByName = cityIds(cities);
-diff --git a/tests/e2e/plan-capture-revision.spec.ts b/tests/e2e/plan-capture-revision.spec.ts
-index 2e6e6e6c7639a3b96c27e8de0366645dc983ce35..4c5a51dd334b0fa882e8aaa1e85640d00511c6f5 100644
---- a/tests/e2e/plan-capture-revision.spec.ts
-+++ b/tests/e2e/plan-capture-revision.spec.ts
-@@ -1169,13 +1169,18 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
-     await expect(review).toBeDisabled();
-     await expect(text).toHaveValue(answer);
-   }
--  await text.fill('## History\nFirst paragraph.\n\nSecond paragraph.\n\n## Route\n### Arena\nRoman arena\n### San Zeno\nBasilica');
-+  await text.fill(
-+    '## History\nFirst paragraph.\n\nSecond paragraph.\n\n## Day 1\n#### Garden Walk\nWalk west.\n\n' +
-+      '## Route\n### Arena\nRoman arena\n### San Zeno\nBasilica',
-+  );
-   await review.click();
-   await sheet.getByRole('button', { name: 'Apply plan' }).click();
-   await expect(sheet).toHaveCount(0);
-   const layoutBefore = await tripState(page, revised.trip);
-   expect(layoutBefore.planText).toContain('# Verona\n\n## History');
--  const layout = layoutBefore.planText.replace('paragraph.\n\nSecond', 'paragraph.\nSecond');
-+  const layout = layoutBefore.planText
-+    .replace('paragraph.\n\nSecond', 'paragraph.\nSecond')
-+    .replace('Walk west.', 'Walk east.');
-   const editor = page.getByLabel('Itinerary (Markdown)');
-   await page.getByRole('button', { name: 'Edit plan' }).click();
-   await editor.fill(layout);
-@@ -1205,6 +1210,7 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
-   await expect(sheet.getByLabel('Plan text (for copying)')).not.toBeEditable();
-   await sheet.getByRole('button', { name: 'Cancel' }).click();
-   await checkRepeatedPlan(page);
-+  await checkTiedHeading(page);
- });
- 
- test('re-pasting a lost city brings its kept-off-route places back with their visits', async ({
-@@ -1592,3 +1598,35 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page) {
-   ]);
-   expect(errors).toEqual([]);
- }
-+
-+async function checkTiedHeading(page: import('@playwright/test').Page) {
-+  const trip = await page.evaluate(async () => {
-+    const { db } = await import('/src/lib/db.ts');
-+    const { createTrip } = await import('/src/lib/trips.ts');
-+    const tripId = await createTrip('custom');
-+    // The index puts Oslo first. The itinerary puts Rome first.
-+    await db.cities.bulkAdd([
-+      { id: 'z', tripId, name: 'Rome', currency: 'EUR', order: 0 },
-+      { id: 'a', tripId, name: 'Oslo', currency: 'EUR', order: 1 },
-+      { id: 'm', tripId, name: 'Rome', currency: 'EUR', order: 2 },
-+    ]);
-+    const planText =
-+      '# Rome via Oslo\n## Route\n### Forum\nBook ahead: Timed admission\n' +
-+      '# Oslo\n### Opera\n# Rome again\n### Pantheon';
-+    await db.trips.update(tripId, { planText });
-+    return tripId;
-+  });
-+  await page.goto(`/#/trip/${trip}/stops`);
-+  await page.getByRole('button', { name: 'Extract 3 stops from the plan' }).click();
-+  await page.getByRole('button', { name: 'Review Stops from plan' }).click();
-+  const original = await tripState(page, trip);
-+  const sheet = page.locator('dialog[open]');
-+  await sheet.getByRole('button', { name: 'Apply plan' }).click();
-+  await expect(sheet).toHaveCount(0);
-+
-+  const applied = await tripState(page, trip);
-+  expect(applied.raw.map((stop: any) => stop.id)).toEqual(original.raw.map((stop: any) => stop.id));
-+  expect(applied.raw.filter((stop: any) => stop.bookAhead)).toMatchObject([
-+    { name: 'Forum', cityId: null, planSource: { city: 'Rome' }, bookAhead: 'Timed admission' },
-+  ]);
-+}
-diff --git a/tests/unit/headings.test.ts b/tests/unit/headings.test.ts
-index 68642fa10fbf8bdec1b8081bb0e16f276b771e04..7d6869ca70345a7d6111d42f2f63c8e6112147e4 100644
---- a/tests/unit/headings.test.ts
-+++ b/tests/unit/headings.test.ts
-@@ -221,9 +221,8 @@ it('Stop extraction reads every city block as main does in every consumer', () =
-     // Review 12: a Route of only an overview or a list reads its sibling headings, as main did.
-     ['# Vienna\n## The route at a glance\nBelvedere, Prater.\n## Places\n### Belvedere\nUpper palace\n### Prater\nWheel', ['Belvedere', 'Prater']],
-     ['# Vienna\n## Route\n1. Belvedere\n2. Prater\n## Belvedere\nUpper palace\n## Prater\nWheel', ['Route', 'Belvedere', 'Prater']],
--    // Main's limits, kept. A place under a day outside a Route, or under a day
--    // beside one, is not read. A Route with days reads only the level below its
--    // days, whichever section the day sits in.
-+    // Main's limits, kept. The fallback ignores headings below ###.
-+    // Within Route, days determine the heading depth used for places.
-     ['# VIENNAWEEKEND\n### Day 1\n#### Prater\nWheel', []],
-     ['# Vienna\n## Route\n### Coffee House\n## Day 2\n### Prater\n#### Visit details\nAnchor: See the wheel', ['Coffee House']],
-     ['## Route\n### Prater\n## Day 1\n#### Transport Museum\nBook ahead: Museum tickets', ['Prater']],
-@@ -235,10 +234,12 @@ it('Stop extraction reads every city block as main does in every consumer', () =
-     for (const place of places)
-       expect(samePlanPlaces(text, text.replace(`# ${place}`, `# ${place} Park`), cities)).toBe(false);
-   }
--  // A place main does not read is plan text: Edit plan saves a change to it
--  // as formatting, and no Stop changes, exactly as no review could change one.
--  const unread = '# VIENNAWEEKEND\n### Day 1\n#### Prater\nWheel\nBook ahead: Wheel tickets';
--  expect(samePlanPlaces(unread, unread.replace('Wheel tickets', 'Night tickets'), cities)).toBe(true);
-+  const shallowDay = '# VIENNAWEEKEND\n## Day 1\n### Prater\nWheel\nBook ahead: Wheel tickets';
-+  const deepDay = shallowDay.replace('### Prater', '#### Prater');
-+  expect(read(shallowDay)).toEqual([['Prater', 'Vienna']]);
-+  expect(read(deepDay)).toEqual([]);
-+  expect(samePlanPlaces(shallowDay, shallowDay.replace('Wheel tickets', 'Night tickets'), cities)).toBe(false);
-+  expect(samePlanPlaces(deepDay, deepDay.replace('Wheel tickets', 'Night tickets'), cities)).toBe(true);
- });
- 
- // Family "Scoped plan text agrees with the reviewed scope and saved base".
-```
-
-**Paths the rework touched:**
-
-- `.prismatica/flows/proposals/follow-stops-and-record-visits.md`
-- `README.md`
-- `docs/iphone-mac-acceptance.md`
-- `src/lib/stops.ts`
-- `tests/e2e/plan-capture-revision.spec.ts`
-- `tests/unit/headings.test.ts`
-
-**The builder's rework commit messages — claims and references for independent verification:**
-
-```
-afe3bac Revise one city safely, tidy Finder duplicates, and keep the itinerary close while travelling
-
-aa235a7 Clarify baseline Stop extraction in the contract
-
-bef6a8c Read saved Stop cities in itinerary order
-
-Extract now uses the same stored leg order as the Plan filter, city prompt, plan needs, new-place detection and saved-plan review. New Stop creation and guide backfill share the ordered query. The within-block reader stays byte-identical to main.
-
-The named browser journey both paste routes honour explicit scope and keep the plan structure failed before the repair because reviewing the same text after Extract created another Forum. It passes on desktop Chromium, mobile Chromium and WebKit after the repair, as does Extract Stops refuses stale text before adding places or filling guides. The named unit test Stop extraction reads every city block as main does in every consumer covers the shallow and deep day-heading fallback.
-
-d16ee8c Describe the verified Stop extraction in the Flow proposal
-```
-
-**Findings from the previous review:**
-
-```json
-[
-  {
-    "family": "Repeated-city plans remain readable and complete in every consumer",
-    "summary": "P2. StopsTab and Review Stops resolve legacy headings using itinerary order, while importStopsFromPlan reloads cities in index order. Equal-length matches can assign a Stop to the wrong leg and duplicate it on the next saved-plan review. Align city resolution across the readers and writers. Correct the baseline day-heading description in the README, acceptance guide, Follow Stops proposal and contract non-goal, and cite exact test titles. Extend Stop extraction reads every city block as main does in every consumer and both paste routes honour explicit scope and keep the plan structure.",
-    "counterexample": "On Rome–Oslo–Rome with leg IDs z, a, m in itinerary order, save a # Rome via Oslo block with ## Route, ### Forum and Book ahead: timed admission, followed by # Oslo and # Rome again blocks. Plan and Review Stops read Forum as Rome. Extract saves it to Oslo, and applying the unchanged saved review creates a second active Forum with the same booking text. Separately, # Vienna\n## Day 1\n### Belvedere\nBook ahead: Palace tickets creates a Stop on cfe3ec5 and 7319e6d. Editing the ticket is a route change. With #### Belvedere, the same edit saves only the plan. Preserve main's reading and correct the recorded claim."
-  }
-]
-```
-
-Use committed evidence to identify the invariant and which consumers were fixed or checked clean.
-Follow references to earlier committed evidence when needed.
-Verify each prior finding's FAMILY across every consumer in the repository.
+- README.md
+- docs/iphone-mac-acceptance.md
+- src/app.css
+- src/components/BeforeYouGo.svelte
+- src/components/FinderImport.svelte
+- src/components/PersonalPrep.svelte
+- src/components/PlanRevision.svelte
+- src/components/tabs/PlanTab.svelte
+- src/components/tabs/StopsTab.svelte
+- src/lib/headings.ts
+- src/lib/nas.svelte.ts
+- src/lib/opportunities.ts
+- src/lib/options.ts
+- src/lib/plan-revision.ts
+- src/lib/prep.ts
+- src/lib/prompt.ts
+- src/lib/stops.ts
+- src/lib/trip-shape.ts
+- src/routes/Home.svelte
+- src/routes/Opportunity.svelte
+- src/routes/PromptBuilder.svelte
+- tests/e2e/booking-workflow.spec.ts
+- tests/e2e/opportunities.spec.ts
+- tests/e2e/plan-capture-revision.spec.ts
+- tests/e2e/research.spec.ts
+- tests/e2e/stops-travel.spec.ts
+- tests/e2e/sync.spec.ts
+- tests/e2e/travel-reliability.spec.ts
+- tests/fixtures/reliability/finder-copy.txt
+- tests/unit/headings.test.ts
+- tests/unit/options.test.ts
+- tests/unit/prep.test.ts
+- tests/unit/prompt.test.ts
 
 ## Check against the contract
 
@@ -641,10 +689,22 @@ End your reply with exactly `SAFE TO SEAL` or `DO NOT SEAL` on its own
 final line, and say why. That is a recommendation to the owner, who records
 the outcome — sealing is never the reviewer's to do.
 
-If your verdict is `DO NOT SEAL`, make the hand-off self-contained: save your findings as ONE JSON array to EXACTLY this reserved file — if you are a Claude Code session, this lane's own scope hook allows writing only this one path outside the lane, so it is also the only place you CAN write it (a reviewer on a different provider's own sandbox is not covered by this):
+If your verdict is `DO NOT SEAL`, your session is repository-read-only and cannot write the findings file itself — the owner does, from what you print. These are THREE separate copy actions, never one shell script: the JSON is DATA and must never be pasted at a normal shell prompt. Do not reconstruct or alter the path, the contract id or either command below — both commands come verbatim from Prismatica; you supply only the structured findings JSON, and it must parse as strict JSON before you present it here. End your reply with exactly these three steps, in this order, each its own fenced code block:
 
-`/var/folders/js/7jld3v1s7nq3fb8rnh6fl3h80000gn/T/prismatica-review-608b4096977fee1d-20261209-revise-one-city-safely-tidy-finder-dupli-1aca/findings.json`
+**1. Run this exact command** — one fenced `bash` code block containing only this command, on one logical line:
 
-with each entry shaped exactly `{ "family": "...", "summary": "...", "counterexample": "..." }`. Then report two things verbatim: the exact temporary file path, and the exact command, using this change's own contract id (shown above as **Contract**): `prismatica seal <id> --request-changes --findings <that path>`. The owner should never have to reconstruct that JSON from your prose by hand.
+```bash
+cat > '/var/folders/js/7jld3v1s7nq3fb8rnh6fl3h80000gn/T/prismatica-review-608b4096977fee1d-20261209-revise-one-city-safely-tidy-finder-dupli-1aca/findings.json'
+```
+
+**2. Paste this data, then press Ctrl-D** — one fenced `json` code block containing ONE valid, compact JSON array, with each entry shaped exactly `{ "family": "...", "summary": "...", "counterexample": "..." }`. Strict JSON only: no literal newline inside a quoted string — escape multi-line finding text — and keep the array on one logical line so no viewer's word-wrap can be mistaken for a real line break.
+
+**3. Run this exact command** — one fenced `bash` code block containing only this command, on one logical line:
+
+```bash
+prismatica seal '20261209-revise-one-city-safely-tidy-finder-dupli-1aca' --request-changes --findings '/var/folders/js/7jld3v1s7nq3fb8rnh6fl3h80000gn/T/prismatica-review-608b4096977fee1d-20261209-revise-one-city-safely-tidy-finder-dupli-1aca/findings.json'
+```
+
+You remain `--sandbox read-only` throughout: no `--add-dir`, no workspace-write, no heredoc, no shell interpolation, and no other findings transport. The findings file is `/var/folders/js/7jld3v1s7nq3fb8rnh6fl3h80000gn/T/prismatica-review-608b4096977fee1d-20261209-revise-one-city-safely-tidy-finder-dupli-1aca/findings.json`. Never put any of your findings inside either command: they are data the owner pastes, not shell text.
 
 Current policy: acceptance evidence is the exact NAMED test, never a whole test file. After a rejection, rework is judged by the invariant FAMILY a finding named, not by matching its exact wording. A Check already bound to the reviewed head is proof — it is not to be rerun wholesale. Use the stored rejection findings from the sealed review record, verbatim, rather than re-deriving them from memory. A finding names an invariant: sweep the repository for every instance of it and list each one found plus the consumers checked clean, in one round — not one counterexample at a time.
