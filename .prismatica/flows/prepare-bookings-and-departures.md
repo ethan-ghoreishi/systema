@@ -37,8 +37,9 @@ truth:
         or unfold of the traveller's own is kept for the session.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-12-11T11:13:24.288Z
+        method: manual
+        at: 2026-12-12T16:48:37.497Z
+        commit: ba53d2f38852009b96cd6b3cd6448c07e3b1d4c6
     - actor: Traveller
       action: Open a need and enter the known reservation or actual payment, say which
         other ticket it is on, or attach a saved ticket or receipt.
@@ -50,8 +51,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:03:55.733Z
-        commit: 0c678afa4a1c9d16acd813759a434ae0504a1ae7
+        at: 2026-12-12T16:48:37.497Z
+        commit: ba53d2f38852009b96cd6b3cd6448c07e3b1d4c6
     - actor: Traveller
       action: Mark check-in or preparation items, add, reword or delete personal
         items, or put irrelevant ones aside.
@@ -75,8 +76,9 @@ truth:
         for the session, never synced or backed up.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-12-11T11:13:24.288Z
+        method: manual
+        at: 2026-12-12T16:48:37.497Z
+        commit: ba53d2f38852009b96cd6b3cd6448c07e3b1d4c6
   endsWith: Remaining arrangements, departure and landing times, and the saved
     originals reflect the saved evidence.
   variations: []
@@ -190,4 +192,3 @@ _none stated_
 ## Involves
 
 _not specified_
-
