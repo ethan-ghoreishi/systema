@@ -1,8 +1,8 @@
 ---
 id: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 contractId: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
-contractHash: 665ec09d287fa16f536cd2f9f8fbf559b4e6502227ce2a6d6d53535ab0090e57
-createdAt: 2026-12-11T23:55:08.898Z
+contractHash: ac18cf22606bc510e68e2dfe8a8e92fb4d3e770f22b080d3e50e8542efe3cb1e
+createdAt: 2026-12-12T00:34:58.476Z
 skills:
   - ui-work
   - build
@@ -486,7 +486,7 @@ Never touch:
 - Automatic revision scope, partial multi-city batches, or a separate visit-by-visit plan editor. Existing Markdown remains readable and deliberate whole-trip review remains available. No new Markdown format.
 - A dedicated recovery tool or bulk Return to route for lost plan text; re-pasting through the scoped paste is the recovery.
 - Prompt template wording, research preferences beyond the default companions line, and sync engine or NAS receiver changes beyond the foreground trigger.
-- Changing which headings inside one city block Stop extraction reads as places. Within a block it stays exactly as on main (cfe3ec5), including layouts main reads incompletely or misreads: a place only under a day heading outside or beside Route is not read; in a Route with days only the level below the shallowest day is read, so a Route-level place beside a day, or a place whose details contain a day, can be dropped while that day's child is read; a Route holding only a list can itself be read as a place. Such places are added by hand, and Edit plan saves a change to an unread place as formatting with no Stop writes. A wider reading is a separate change.
+- Changing which headings inside one city block Stop extraction reads as places. Within a block it stays exactly as on main (cfe3ec5), including layouts main reads incompletely or misreads: outside Route, the usual fallback can read a ### under ## Day 1 and leaves a #### place there as plan text; in a Route with days only the level below the shallowest day is read, so a Route-level place beside a day, or a place whose details contain a day, can be dropped while that day's child is read; a Route holding only a list can itself be read as a place. Such places are added by hand, and Edit plan saves a change to an unread place as formatting with no Stop writes. A wider reading is a separate change.
 
 ## Before dependent work
 
@@ -518,7 +518,7 @@ Family proof plan for subtle work. If an uncertain assumption could invalidate t
 
 ## Current progress
 
-Last checks passed (2026-12-11T23:12:39.974Z). Rework loops so far: 5.
+Last checks passed (2026-12-12T00:16:51.635Z). Rework loops so far: 6.
 
 ## Before you finish
 
