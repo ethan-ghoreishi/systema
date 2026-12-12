@@ -1169,13 +1169,18 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
     await expect(review).toBeDisabled();
     await expect(text).toHaveValue(answer);
   }
-  await text.fill('## History\nFirst paragraph.\n\nSecond paragraph.\n\n## Route\n### Arena\nRoman arena\n### San Zeno\nBasilica');
+  await text.fill(
+    '## History\nFirst paragraph.\n\nSecond paragraph.\n\n## Day 1\n#### Garden Walk\nWalk west.\n\n' +
+      '## Route\n### Arena\nRoman arena\n### San Zeno\nBasilica',
+  );
   await review.click();
   await sheet.getByRole('button', { name: 'Apply plan' }).click();
   await expect(sheet).toHaveCount(0);
   const layoutBefore = await tripState(page, revised.trip);
   expect(layoutBefore.planText).toContain('# Verona\n\n## History');
-  const layout = layoutBefore.planText.replace('paragraph.\n\nSecond', 'paragraph.\nSecond');
+  const layout = layoutBefore.planText
+    .replace('paragraph.\n\nSecond', 'paragraph.\nSecond')
+    .replace('Walk west.', 'Walk east.');
   const editor = page.getByLabel('Itinerary (Markdown)');
   await page.getByRole('button', { name: 'Edit plan' }).click();
   await editor.fill(layout);
@@ -1205,6 +1210,7 @@ test('both paste routes honour explicit scope and keep the plan structure', asyn
   await expect(sheet.getByLabel('Plan text (for copying)')).not.toBeEditable();
   await sheet.getByRole('button', { name: 'Cancel' }).click();
   await checkRepeatedPlan(page);
+  await checkTiedHeading(page);
 });
 
 test('re-pasting a lost city brings its kept-off-route places back with their visits', async ({
@@ -1591,4 +1597,36 @@ async function checkRepeatedPlan(page: import('@playwright/test').Page) {
     ['A plan for Vienna', 'settled'], ['A plan for Salzburg', 'settled'], ['A plan for Tours', 'settled'],
   ]);
   expect(errors).toEqual([]);
+}
+
+async function checkTiedHeading(page: import('@playwright/test').Page) {
+  const trip = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { createTrip } = await import('/src/lib/trips.ts');
+    const tripId = await createTrip('custom');
+    // The index puts Oslo first. The itinerary puts Rome first.
+    await db.cities.bulkAdd([
+      { id: 'z', tripId, name: 'Rome', currency: 'EUR', order: 0 },
+      { id: 'a', tripId, name: 'Oslo', currency: 'EUR', order: 1 },
+      { id: 'm', tripId, name: 'Rome', currency: 'EUR', order: 2 },
+    ]);
+    const planText =
+      '# Rome via Oslo\n## Route\n### Forum\nBook ahead: Timed admission\n' +
+      '# Oslo\n### Opera\n# Rome again\n### Pantheon';
+    await db.trips.update(tripId, { planText });
+    return tripId;
+  });
+  await page.goto(`/#/trip/${trip}/stops`);
+  await page.getByRole('button', { name: 'Extract 3 stops from the plan' }).click();
+  await page.getByRole('button', { name: 'Review Stops from plan' }).click();
+  const original = await tripState(page, trip);
+  const sheet = page.locator('dialog[open]');
+  await sheet.getByRole('button', { name: 'Apply plan' }).click();
+  await expect(sheet).toHaveCount(0);
+
+  const applied = await tripState(page, trip);
+  expect(applied.raw.map((stop: any) => stop.id)).toEqual(original.raw.map((stop: any) => stop.id));
+  expect(applied.raw.filter((stop: any) => stop.bookAhead)).toMatchObject([
+    { name: 'Forum', cityId: null, planSource: { city: 'Rome' }, bookAhead: 'Timed admission' },
+  ]);
 }

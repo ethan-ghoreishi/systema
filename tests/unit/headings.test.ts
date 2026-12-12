@@ -221,9 +221,8 @@ it('Stop extraction reads every city block as main does in every consumer', () =
     // Review 12: a Route of only an overview or a list reads its sibling headings, as main did.
     ['# Vienna\n## The route at a glance\nBelvedere, Prater.\n## Places\n### Belvedere\nUpper palace\n### Prater\nWheel', ['Belvedere', 'Prater']],
     ['# Vienna\n## Route\n1. Belvedere\n2. Prater\n## Belvedere\nUpper palace\n## Prater\nWheel', ['Route', 'Belvedere', 'Prater']],
-    // Main's limits, kept. A place under a day outside a Route, or under a day
-    // beside one, is not read. A Route with days reads only the level below its
-    // days, whichever section the day sits in.
+    // Main's limits, kept. The fallback ignores headings below ###.
+    // Within Route, days determine the heading depth used for places.
     ['# VIENNAWEEKEND\n### Day 1\n#### Prater\nWheel', []],
     ['# Vienna\n## Route\n### Coffee House\n## Day 2\n### Prater\n#### Visit details\nAnchor: See the wheel', ['Coffee House']],
     ['## Route\n### Prater\n## Day 1\n#### Transport Museum\nBook ahead: Museum tickets', ['Prater']],
@@ -235,10 +234,12 @@ it('Stop extraction reads every city block as main does in every consumer', () =
     for (const place of places)
       expect(samePlanPlaces(text, text.replace(`# ${place}`, `# ${place} Park`), cities)).toBe(false);
   }
-  // A place main does not read is plan text: Edit plan saves a change to it
-  // as formatting, and no Stop changes, exactly as no review could change one.
-  const unread = '# VIENNAWEEKEND\n### Day 1\n#### Prater\nWheel\nBook ahead: Wheel tickets';
-  expect(samePlanPlaces(unread, unread.replace('Wheel tickets', 'Night tickets'), cities)).toBe(true);
+  const shallowDay = '# VIENNAWEEKEND\n## Day 1\n### Prater\nWheel\nBook ahead: Wheel tickets';
+  const deepDay = shallowDay.replace('### Prater', '#### Prater');
+  expect(read(shallowDay)).toEqual([['Prater', 'Vienna']]);
+  expect(read(deepDay)).toEqual([]);
+  expect(samePlanPlaces(shallowDay, shallowDay.replace('Wheel tickets', 'Night tickets'), cities)).toBe(false);
+  expect(samePlanPlaces(deepDay, deepDay.replace('Wheel tickets', 'Night tickets'), cities)).toBe(true);
 });
 
 // Family "Scoped plan text agrees with the reviewed scope and saved base".
