@@ -5,7 +5,7 @@ title: Revise one city safely, tidy Finder duplicates, and keep the itinerary
 issue: https://github.com/ethan-ghoreishi/systema/issues/33
 intent: 20261209-revise-one-city-safely-tidy-finder-dupli-1aca
 tier: heavy
-stage: review
+stage: accept
 baseline:
   commit: cfe3ec535ae6d5afd9556cbb4520cb9c10313e0d
   branch: main
