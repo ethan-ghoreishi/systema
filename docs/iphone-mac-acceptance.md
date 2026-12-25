@@ -386,7 +386,7 @@ screenshot before closing the app, including whether the keyboard was just open.
 ### Ticket changes on a disposable installed iPhone
 
 1. Open a synthetic trip with a shared return fare. Under **Tickets and
-   documents**, tap **Manage**, **Choose replacement**, then select a different
+   documents**, tap **Manage**, **Replace file**, then choose a different
    synthetic PDF in Files and tap **Replace document**. The earlier file stays
    in the trip.
 2. Turn on Airplane Mode. Open the corrected PDF from its booking and from
@@ -432,6 +432,14 @@ used Node 24.21.0 and Playwright 1.61.1 on macOS.
   receiver suite and a failing assertion after the real PWA offline checks.
   The workflow checks confirmed the release exit is blocking and that only
   main can reach the Pages build and deployment jobs.
+
+The first bound Check on `bf996af` found eight keyboard failures. Manage
+showed two active file pickers when the keyboard path expected one. Replace
+file now switches the picker. In `playwright-report/picker-rework.json`, the
+four exact `every changed screen fits, reads and works by keyboard` cases
+at 320px light, 390px dark, 640px light and 1280px dark passed in both
+Chromium and iPhone-profile WebKit. Both engines also passed the replacement
+and existing document journeys. None of the 12 cases was skipped or retried.
 
 Before the transition merge, the owner confirms main requires a PR with zero
 additional GitHub approvals, no bypass, an up-to-date branch and the required

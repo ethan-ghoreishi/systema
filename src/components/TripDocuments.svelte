@@ -124,6 +124,7 @@
 
   let opened = $state<Photo | null>(null);
   let matching = $state<string | null>(null);
+  let replacementFor = $state<string | null>(null);
   let replacement = $state.raw<{ file: File; doc: Photo; targets: DocTarget[] } | null>(null);
   let status = $state('');
   let error = $state('');
@@ -211,6 +212,7 @@
     void act(async () => {
       await deleteDocument(d.id, { tripId: trip.id, targets: used });
       if (matching === d.id) matching = null;
+      replacementFor = null;
       replacement = null;
       return 'Document deleted.';
     });
@@ -228,6 +230,7 @@
     const { file, doc, targets } = replacement;
     void act(async () => {
       await replaceDocument(doc.id, { tripId: trip.id, targets }, file);
+      replacementFor = null;
       replacement = null;
       matching = null;
       return `${file.name} saved. The previous file, ${title(doc)}, is still with the trip.`;
@@ -287,6 +290,7 @@
         aria-label={`Manage or match ${title(d)}`}
         disabled={busy}
         onclick={() => {
+          replacementFor = null;
           replacement = null;
           matching = matching === d.id ? null : d.id;
         }}>Manage</button
@@ -324,25 +328,33 @@
           </optgroup>
         {/if}
       </select>
-      <label class="btn btn--ghost doc-add" class:btn--disabled={busy}>
-        Choose replacement
-        <input
-          class="doc-input"
-          type="file"
-          accept="image/*,application/pdf,.pdf"
-          disabled={busy}
-          onchange={(e) => pickReplacement(d, e)}
-        />
-      </label>
+      <button
+        class="btn btn--ghost btn--sm"
+        aria-expanded={replacementFor === d.id}
+        disabled={busy}
+        onclick={() => {
+          replacementFor = replacementFor === d.id ? null : d.id;
+          replacement = null;
+        }}>{replacementFor === d.id ? 'Cancel replacement' : 'Replace file'}</button
+      >
+      {#if replacementFor === d.id}
+        <label class="btn btn--ghost doc-add" class:btn--disabled={busy}>
+          Choose replacement
+          <input
+            class="doc-input"
+            type="file"
+            accept="image/*,application/pdf,.pdf"
+            disabled={busy}
+            onchange={(e) => pickReplacement(d, e)}
+          />
+        </label>
+      {/if}
       {#if replacement?.doc.id === d.id}
         <p class="hint">
           Move the matches to {replacement.file.name}. {title(d)} stays with the trip.
         </p>
         <button class="btn btn--primary btn--sm" disabled={busy} onclick={replaceOriginal}
           >Replace document</button
-        >
-        <button class="btn btn--ghost btn--sm" disabled={busy} onclick={() => (replacement = null)}
-          >Cancel replacement</button
         >
       {/if}
       <button class="btn btn--danger btn--sm" disabled={busy} onclick={() => removeOriginal(d)}
@@ -386,7 +398,7 @@
       >Try the rest again ({waiting.length})</button
     >
   {/if}
-  {#if !readOnly}
+  {#if !readOnly && !shown.some((d) => d.id === replacementFor)}
     <label class="btn btn--ghost doc-add" class:btn--disabled={disabled || busy}>
       <Icon name="plus" size={18} /> Add a ticket or receipt
       <input

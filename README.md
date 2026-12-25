@@ -479,8 +479,8 @@ Open the covered ride in Before you go to change its times. Use **Open shared
 ticket** to change its payment, reference or return coverage. The return ride
 can arrive after midnight without moving the outbound leave-by time.
 
-In Tickets and documents, **Manage** shows where a file is used. **Choose
-replacement** moves those matches to a new file and keeps the previous
+In Tickets and documents, **Manage** shows where a file is used. **Replace
+file** lets you choose a new file, move those matches and keep the previous
 original with the trip. **Take off** removes one match. **Delete document**
 removes the original from the trip and synced devices after confirmation.
 

@@ -1220,11 +1220,16 @@ test('managing a shared document preserves its booking and expense through repla
   const docs = page.getByRole('region', { name: 'Tickets and documents' });
   await docs.getByRole('button', { name: 'Manage or match Original.pdf' }).click();
   await expect(docs.getByText('Ticket out', { exact: true }).first()).toBeVisible();
+  await expect(docs.locator('input[type="file"]')).toHaveCount(1);
+  const choose = docs.getByRole('button', { name: 'Replace file', exact: true });
+  await choose.click();
   const pick = docs.getByLabel('Choose replacement');
   const replace = docs.getByRole('button', { name: 'Replace document', exact: true });
+  await expect(docs.locator('input[type="file"]')).toHaveCount(1);
   await pick.setInputFiles(corrected);
   await docs.getByRole('button', { name: 'Cancel replacement' }).click();
   expect(await selection()).toEqual(old);
+  await choose.click();
   await pick.setInputFiles({
     name: 'Invalid.pdf',
     mimeType: 'application/pdf',
