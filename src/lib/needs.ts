@@ -568,14 +568,20 @@ export function tripNeeds(
   expenses: Expense[],
   stops: Stop[],
   now = Date.now(),
+  /** Payments without a booking key, by the ride they match (see the end); callers omit it. */
+  older = new Map<string, Expense>(),
 ): Need[] {
   const legs = cities
     .map((c) => ({ ...c, exit: legExit(c, expenses) }))
     .sort((a, b) => a.order - b.order);
   const out: Need[] = [];
   const ob = trip.outbound ?? {};
-  const ukOut = paid(expenses, 'transfer-uk:out', 'Airport transfer (UK) — outbound');
-  const ukBack = paid(expenses, 'transfer-uk:back', 'Airport transfer (UK) — return');
+  const ukOut =
+    paid(expenses, 'transfer-uk:out', 'Airport transfer (UK) — outbound') ??
+    older.get('transfer-uk:out');
+  const ukBack =
+    paid(expenses, 'transfer-uk:back', 'Airport transfer (UK) — return') ??
+    older.get('transfer-uk:back');
   // A ride is on its partner's ticket while that ticket is paid or reserved. Where
   // older records point both ways, a reference on each is a ticket each.
   const coverageHeld = (
@@ -635,9 +641,9 @@ export function tripNeeds(
           : 'where you land');
     const inKey = `transfer-in:${leg.id}`;
     const outKey = `transfer-out:${leg.id}`;
-    const inPayment = paid(expenses, inKey);
+    const inPayment = paid(expenses, inKey) ?? older.get(inKey);
     // The old single transfer key always paid for the way out.
-    const outPayment = paid(expenses, outKey, undefined, `transfer:${leg.id}`);
+    const outPayment = paid(expenses, outKey, undefined, `transfer:${leg.id}`) ?? older.get(outKey);
     if (leg.arrival)
       out.push(
         groundNeed(
@@ -802,6 +808,9 @@ export function tripNeeds(
     );
     if (matches.length !== 1 || matches[0].paymentId) continue;
     const need = matches[0];
+    // Who paid decides which ride is on whose ticket, so work the rides out again with it.
+    if (need.book?.asksTransport)
+      return tripNeeds(trip, cities, expenses, stops, now, older.set(need.key, e));
     need.paymentId = e.id;
     need.state = 'paid';
     need.evidence = paymentWords(e);

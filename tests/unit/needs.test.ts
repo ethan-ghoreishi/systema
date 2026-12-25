@@ -360,6 +360,12 @@ describe('what is left before a trip', () => {
     });
 
     // Whichever ride holds the ticket, and however older records say so.
+    const words: Record<string, string> = {
+      'transfer-uk:out': 'Airport transfer (UK) — outbound',
+      'transfer-uk:back': 'Airport transfer (UK) — return',
+      'transfer-in:c1': 'Airport transfer into Faro',
+      'transfer-out:c1': 'Airport transfer — Faro',
+    };
     for (const [own, other, first] of [
       ['transfer-uk:out', 'transfer-uk:back', true],
       ['transfer-uk:back', 'transfer-uk:out', false],
@@ -393,6 +399,19 @@ describe('what is left before a trip', () => {
       expect(
         rides({ ...crossed.mine, transferRef: 'A' }, { ...crossed.theirs, transferRef: 'B' }),
       ).toEqual(['booked', 'booked']);
+
+      // A payment with no booking key is still its own ride's, and still covers the other.
+      const older = expense({
+        subcategory: own.startsWith('transfer-uk')
+          ? 'Airport Transfer (UK)'
+          : 'Airport Transfer (Abroad)',
+        description: words[own],
+      });
+      expect(rides({ coveredBy: other }, { transferRef: 'THEIRS' }, [older])).toEqual([
+        'paid',
+        'booked',
+      ]);
+      expect(rides({}, { coveredBy: own }, [older])).toEqual(['paid', `booked on ${own}`]);
     }
 
     // Clearing the leg's arrival drops the way in from the list, not the ticket bought

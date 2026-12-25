@@ -358,7 +358,10 @@ test('departure details prefill Price it; return tickets keep their two timetabl
       // The other ride was since paid for by itself, so this fare is one way.
       await start({}, { coveredBy: own }, [11, { need: other }]);
       const separate = await save({ amountGBP: 22 });
-      results.push({ ticked, timesOnly, separate });
+      // Paid for itself before booking keys: still its own payment to correct.
+      await start({ coveredBy: other }, { transferRef: 'THEIRS' }, [17, {}]);
+      const older = await save({ amountGBP: 18 });
+      results.push({ ticked, timesOnly, separate, older });
     }
     return results;
   });
@@ -381,6 +384,11 @@ test('departure details prefill Price it; return tickets keep their two timetabl
           ['other', 11, false],
           ['own', 22, false],
         ],
+      },
+      older: {
+        pointers: [undefined, undefined],
+        reads: ['paid', 'booked'],
+        paid: [['own', 18, false]],
       },
     }),
   );
