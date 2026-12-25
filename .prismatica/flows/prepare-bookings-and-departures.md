@@ -38,8 +38,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-12-12T16:48:37.497Z
-        commit: ba53d2f38852009b96cd6b3cd6448c07e3b1d4c6
+        at: 2026-12-25T06:04:40.838Z
+        commit: 7a4e638cedd33cd3cf3831e6b063a30927623fed
     - actor: Traveller
       action: Open a need and enter the known reservation or actual payment, say which
         other ticket it is on, or attach a saved ticket or receipt. Open either
@@ -56,8 +56,9 @@ truth:
         own direction.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-12-25T00:58:43.972Z
+        method: manual
+        at: 2026-12-25T06:04:40.838Z
+        commit: 7a4e638cedd33cd3cf3831e6b063a30927623fed
     - actor: Traveller
       action: Mark check-in or preparation items, add, reword or delete personal
         items, or put irrelevant ones aside.
@@ -82,8 +83,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-12-12T16:48:37.497Z
-        commit: ba53d2f38852009b96cd6b3cd6448c07e3b1d4c6
+        at: 2026-12-25T06:04:40.838Z
+        commit: 7a4e638cedd33cd3cf3831e6b063a30927623fed
     - actor: Traveller
       action: Use Manage on a saved file in Tickets and documents to review its uses,
         match it, take it off a place, replace it, or confirm deletion.
@@ -96,8 +97,9 @@ truth:
         original and its current uses.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-12-25T00:58:43.972Z
+        method: manual
+        at: 2026-12-25T06:04:40.838Z
+        commit: 7a4e638cedd33cd3cf3831e6b063a30927623fed
   endsWith: Remaining arrangements, departure and landing times, and the saved
     originals reflect the saved evidence.
   variations: []
@@ -220,4 +222,3 @@ _none stated_
 ## Involves
 
 _not specified_
-
