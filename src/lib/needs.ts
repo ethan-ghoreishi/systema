@@ -582,8 +582,8 @@ export function tripNeeds(
   const ukBack =
     paid(expenses, 'transfer-uk:back', 'Airport transfer (UK) — return') ??
     older.get('transfer-uk:back');
-  // A ride is on its partner's ticket while that ticket is paid or reserved. Where
-  // older records point both ways, a reference on each is a ticket each.
+  // A ride is on its partner's ticket while that ticket is paid or reserved. Where older
+  // records point both ways and each has a reference, nothing says which one holds it.
   const coverageHeld = (
     key: string,
     plan: DepartPlan | undefined,
@@ -1123,9 +1123,14 @@ export async function bookNeed(
       throw new Error(
         'This journey is on a shared ticket. Open that ticket to change the purchase.',
       );
+    // One reference on both rides, however it was typed, is one ticket. A different one
+    // there, or none here to match it, is a ticket of its own.
+    const otherRef = details.other?.transferRef?.trim();
     if (
       input.bothWays === true &&
-      (!partner || partner.paymentId || (!details.bothWays && details.other?.transferRef?.trim()))
+      (!partner ||
+        partner.paymentId ||
+        (!details.bothWays && otherRef && otherRef.toLowerCase() !== ref?.toLowerCase()))
     )
       throw new Error('The other journey is unavailable or already has a ticket of its own.');
     // Left as it was, the tick still stands, even where the other ride has since been

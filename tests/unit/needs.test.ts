@@ -395,10 +395,16 @@ describe('what is left before a trip', () => {
       expect(
         rides(crossed.mine, { ...crossed.theirs, transferRef: 'OLD' }, [expense({ need: own })]),
       ).toEqual(['paid', `booked on ${own}`]);
-      // Two references are two tickets.
-      expect(
-        rides({ ...crossed.mine, transferRef: 'A' }, { ...crossed.theirs, transferRef: 'B' }),
-      ).toEqual(['booked', 'booked']);
+      // With a reference on each, the same one or not, neither can be named the holder.
+      for (const transferRef of ['A', 'B'])
+        expect(
+          rides({ ...crossed.mine, transferRef: 'A' }, { ...crossed.theirs, transferRef }),
+        ).toEqual(['booked', 'booked']);
+      // With one pointer it can, even where the covered ride has a copy of the reference.
+      expect(rides({ transferRef: 'A' }, { ...crossed.theirs, transferRef: 'A' })).toEqual([
+        'booked',
+        `booked on ${own}`,
+      ]);
 
       // A payment with no booking key is still its own ride's, and still covers the other.
       const older = expense({

@@ -167,14 +167,14 @@ test('departure details prefill Price it; return tickets keep their two timetabl
       };
     }, id);
   expect((await state()).rows).toHaveLength(0);
-  // The separate reservation is cleared deliberately before joining the purchase.
-  await page.evaluate(async (id) => {
-    const { db } = await import('/src/lib/db.ts');
-    const trip = (await db.trips.get(id))!;
-    await db.trips.update(id, { homeward: { ...trip.homeward, transferRef: undefined } });
-  }, id);
+  // It is one ticket after all, so this ride gets the reference the other one has.
+  await page.getByLabel('Booking reference', { exact: true }).fill('HOME');
   await save(page);
   await expect(need(page, 'Getting to STN')).toContainText('£22');
+  expect((await state()).homeward).toMatchObject({
+    transferRef: 'HOME',
+    coveredBy: 'transfer-uk:out',
+  });
   const ticket = await page.evaluate(async (id) => {
     const { db } = await import('/src/lib/db.ts');
     const { addDocuments } = await import('/src/lib/attachments.ts');
@@ -334,14 +334,17 @@ test('departure details prefill Price it; return tickets keep their two timetabl
       // Save on this ride, then: each ride's stored pointer, what each reads as,
       // and every payment with the ride it is for and whether it is worded as a return.
       const name = (key?: string) => (key === own ? 'own' : key === other ? 'other' : key);
+      const uk = own.startsWith('transfer-uk');
+      const plans = async () => {
+        const { trip, city } = await stored();
+        const rides = uk ? [trip.outbound, trip.homeward] : [city.entry, city.exit];
+        return first ? rides : rides.reverse();
+      };
       const save = async (input: object) => {
         await bookNeed((await stored()).trip, (await needs())[0], { amountGBP: 0, ...input });
-        const { trip, city, rows } = await stored();
-        const plans = own.startsWith('transfer-uk')
-          ? [trip.outbound, trip.homeward]
-          : [city.entry, city.exit];
+        const rows = (await stored()).rows.filter((e) => e.amountGBP);
         return {
-          pointers: (first ? plans : plans.reverse()).map((plan) => name(plan?.coveredBy)),
+          pointers: (await plans()).map((plan) => name(plan?.coveredBy)),
           reads: (await needs()).map((n) => `${n.state}${n.coveredBy ? ' on the other' : ''}`),
           paid: rows.map((e) => [name(e.need), e.amountGBP, e.description.endsWith('(Return)')]),
         };
@@ -369,13 +372,38 @@ test('departure details prefill Price it; return tickets keep their two timetabl
       // Paid for itself before booking keys: still its own payment to correct.
       await start({ coveredBy: other }, { transferRef: 'THEIRS' }, [17, {}]);
       const older = await save({ amountGBP: 18 });
-      results.push({ ticked, timesOnly, corrected, alone, unticked, older });
+      // One reference on both rides is one ticket: priced or not, stored on both or typed
+      // now, or still in the flight's slot, where an older way out kept it. The other
+      // ride gains the pointer, and its own copy stays as and where it was written.
+      const ref = { transferRef: 'NX123' };
+      const slot = { ref: 'NX123' };
+      const named: [number, object] = [0, { need: `transfer:${cityId}`, notes: 'Booking NX123' }];
+      const joined = [];
+      for (const [mine, theirs, input, row] of [
+        [ref, ref, {}],
+        [ref, ref, { amountGBP: 22 }],
+        [{}, ref, { amountGBP: 22, ref: 'nx123' }],
+        ...(uk ? [] : [[first ? ref : slot, first ? slot : ref, {}, named] as const]),
+      ] as const) {
+        await start(mine, theirs, row);
+        const saved = await save({ bothWays: true, ...input });
+        joined.push({ ...saved, theirs: { ...(await plans())[1], coveredBy: undefined } });
+      }
+      // A different reference there, or none here to match it, is a ticket of its own.
+      const separate = [];
+      for (const mine of [{ transferRef: 'OTHER' }, {}]) {
+        await start(mine, ref);
+        const before = JSON.stringify(await stored());
+        const refused = await save({ bothWays: true, amountGBP: 22 }).catch((e) => e.message);
+        separate.push({ refused, unchanged: JSON.stringify(await stored()) === before });
+      }
+      results.push({ ticked, timesOnly, corrected, alone, unticked, older, joined, separate });
     }
     return results;
   });
   expect(rides).toEqual(
     // Only a UK fare says in words that it is a return.
-    [true, true, false, false].map((worded) => ({
+    [true, true, false, false].map((worded, i) => ({
       ticked: {
         pointers: [undefined, 'own'],
         reads: ['booked', 'booked on the other'],
@@ -408,6 +436,20 @@ test('departure details prefill Price it; return tickets keep their two timetabl
         reads: ['paid', 'booked'],
         paid: [['own', 18, false]],
       },
+      joined: [
+        { paid: [], theirs: { transferRef: 'NX123' } },
+        { paid: [['own', 22, worded]], theirs: { transferRef: 'NX123' } },
+        { paid: [['own', 22, worded]], theirs: { transferRef: 'NX123' } },
+        ...(worded ? [] : [{ paid: [], theirs: { [i === 2 ? 'ref' : 'transferRef']: 'NX123' } }]),
+      ].map((saved) => ({
+        pointers: [undefined, 'own'],
+        reads: [saved.paid.length ? 'paid' : 'booked', 'booked on the other'],
+        ...saved,
+      })),
+      separate: Array(2).fill({
+        refused: expect.stringContaining('already has a ticket of its own'),
+        unchanged: true,
+      }),
     })),
   );
 });
