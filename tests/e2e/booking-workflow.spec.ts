@@ -373,8 +373,8 @@ test('departure details prefill Price it; return tickets keep their two timetabl
       await start({ coveredBy: other }, { transferRef: 'THEIRS' }, [17, {}]);
       const older = await save({ amountGBP: 18 });
       // One reference on both rides is one ticket: priced or not, stored on both or typed
-      // now, or still in the flight's slot, where an older way out kept it. The other
-      // ride gains the pointer, and its own copy stays as and where it was written.
+      // now, or still in the flight's slot, where an older way out kept it. Each ride has
+      // its own copy as it was written, and none is left behind to pass for the flight's.
       const ref = { transferRef: 'NX123' };
       const slot = { ref: 'NX123' };
       const named: [number, object] = [0, { need: `transfer:${cityId}`, notes: 'Booking NX123' }];
@@ -387,7 +387,8 @@ test('departure details prefill Price it; return tickets keep their two timetabl
       ] as const) {
         await start(mine, theirs, row);
         const saved = await save({ bothWays: true, ...input });
-        joined.push({ ...saved, theirs: { ...(await plans())[1], coveredBy: undefined } });
+        const refs = (await plans()).map((plan) => ({ ...plan, coveredBy: undefined }));
+        joined.push({ ...saved, refs });
       }
       // A different reference there, or none here to match it, is a ticket of its own.
       const separate = [];
@@ -403,7 +404,7 @@ test('departure details prefill Price it; return tickets keep their two timetabl
   });
   expect(rides).toEqual(
     // Only a UK fare says in words that it is a return.
-    [true, true, false, false].map((worded, i) => ({
+    [true, true, false, false].map((worded) => ({
       ticked: {
         pointers: [undefined, 'own'],
         reads: ['booked', 'booked on the other'],
@@ -437,14 +438,15 @@ test('departure details prefill Price it; return tickets keep their two timetabl
         paid: [['own', 18, false]],
       },
       joined: [
-        { paid: [], theirs: { transferRef: 'NX123' } },
-        { paid: [['own', 22, worded]], theirs: { transferRef: 'NX123' } },
-        { paid: [['own', 22, worded]], theirs: { transferRef: 'NX123' } },
-        ...(worded ? [] : [{ paid: [], theirs: { [i === 2 ? 'ref' : 'transferRef']: 'NX123' } }]),
-      ].map((saved) => ({
+        { paid: [], transferRef: 'NX123' },
+        { paid: [['own', 22, worded]], transferRef: 'NX123' },
+        { paid: [['own', 22, worded]], transferRef: 'nx123' },
+        ...(worded ? [] : [{ paid: [], transferRef: 'NX123' }]),
+      ].map(({ paid, transferRef }) => ({
         pointers: [undefined, 'own'],
-        reads: [saved.paid.length ? 'paid' : 'booked', 'booked on the other'],
-        ...saved,
+        reads: [paid.length ? 'paid' : 'booked', 'booked on the other'],
+        paid,
+        refs: [{ transferRef }, { transferRef: 'NX123' }],
       })),
       separate: Array(2).fill({
         refused: expect.stringContaining('already has a ticket of its own'),

@@ -1123,7 +1123,7 @@ export async function bookNeed(
       throw new Error(
         'This journey is on a shared ticket. Open that ticket to change the purchase.',
       );
-    // One reference on both rides, however it was typed, is one ticket. A different one
+    // One reference on both rides, in capitals or not, is one ticket. A different one
     // there, or none here to match it, is a ticket of its own.
     const otherRef = details.other?.transferRef?.trim();
     if (
@@ -1246,9 +1246,9 @@ export async function bookNeed(
         await db.cities.update(leg.id, {
           ...(inbound && journeyChanged ? { entry: merge(leg.entry) } : {}),
           ...(!inbound && journeyChanged
-            ? { exit: merge(paying || input.ref !== undefined ? details.plan : leg.exit) }
+            ? { exit: merge(purchase ? details.plan : leg.exit) }
             : {}),
-          ...(inbound && coverageChanged ? { exit: { ...leg.exit, coveredBy: nextCoverage } } : {}),
+          ...(inbound && coverageChanged ? { exit: coverage } : {}),
           ...(!inbound && coverageChanged ? { entry: coverage } : {}),
         });
     }
