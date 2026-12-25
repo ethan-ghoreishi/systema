@@ -1,0 +1,11 @@
+{
+  "id": "20261225-make-ticket-changes-safe-and-verify-syst-2539",
+  "contractId": "20261225-make-ticket-changes-safe-and-verify-syst-2539",
+  "patchId": "5fb68301537a859f94fcc558fbb4d327368bcbec",
+  "decision": "approved",
+  "by": "owner",
+  "at": "2026-12-25T04:40:47.787Z",
+  "algorithm": "ed25519",
+  "signature": "K5krORPNh5Wt3nbMonSazORfPKCeNukmURPImu1O6bbOpdMDoBpYOuDEypqBLtg/ajXlLCY+ePi/sFqjnPJ+CQ==",
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxxaiErDKWXw9qQrVISVCyYQrsfvEEbOKmcLKt92Rkro=\n-----END PUBLIC KEY-----\n"
+}

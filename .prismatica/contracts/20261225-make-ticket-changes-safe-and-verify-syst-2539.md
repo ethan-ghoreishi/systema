@@ -4,7 +4,7 @@ title: Make ticket changes safe and verify Systema releases before merge
 issue: https://github.com/ethan-ghoreishi/systema/issues/36
 intent: 20261225-make-ticket-changes-safe-and-verify-syst-2539
 tier: heavy
-stage: review
+stage: accept
 baseline:
   commit: fe0a6fe90bf631c6a2cdadf21f0b01cd0b0fc17d
   branch: main
