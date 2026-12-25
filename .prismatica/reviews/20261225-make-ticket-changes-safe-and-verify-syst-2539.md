@@ -1,77 +1,48 @@
 ---
 id: 20261225-make-ticket-changes-safe-and-verify-syst-2539
 contractId: 20261225-make-ticket-changes-safe-and-verify-syst-2539
-patchId: cc25441b2181b03cc7e3c75851a837f8fc08e6d0
+patchId: 70eae3406a6d10eb4e35df3ef970bedf4fc19bda
 reviewer: claude
 state: sealed
 verdict: request_changes
 findings:
-  - family: A saved shared ticket settles the other ride
-    summary: "bookNeed in src/lib/needs.ts:1173 clears the owning ride's old
-      coveredBy only when the reference was edited or money was entered. If the
-      ride already has a reference and only 'The same ticket covers the way
-      back' is ticked, both rides point at each other and coverageHeld
-      (needs.ts:588) rejects the coverage. Baseline cleared the pointer for an
-      existing reference. Instances: transfer-uk:out, transfer-uk:back,
-      transfer-in:<city>, transfer-out:<city>; transfer-uk:back and
-      transfer-out:<city> reproduced, the other two share the code. Clean: saves
-      with an amount, saves that edit the reference, payment-held coverage,
-      flight ticketBy. Fix: when this save supplies bothWays, ref or an amount
-      and nextCoverage === need.key, clear the ride's own coveredBy and write
-      that plan even when no journey field changed. Never clear it on a
-      timetable-only save: nextCoverage then falls back to the stored pointer,
-      so older data where both rides point at each other and the partner is paid
-      would lose its coverage. Prove in 'departure details prefill Price it;
-      return tickets keep their two timetables through payment and editing',
-      with a control that a times-only save on such a covered ride leaves its
-      coverage and the payment unchanged."
-    counterexample: "Outbound paid £22 covers a return that holds transferRef HOME
-      and coveredBy transfer-uk:out. Delete the £22 payment in Expenses, open
-      the return in Before you go, tick 'The same ticket covers the way back'
-      and save. Status says 'Getting home from STN: booked.', the stored
-      pointers are outbound.coveredBy=transfer-uk:back and
-      homeward.coveredBy=transfer-uk:out, and Getting to STN still reads 'not
-      booked yet' with 'Book it'. Reopening the return shows the box ticked. On
-      fe0a6fe the same bookNeed call makes the outbound booked and covered."
-  - family: A ride's own payment beats coverage
-    summary: "groundNeed drops coverage when it is given a payment, but the
-      older-payment pass in tripNeeds (src/lib/needs.ts:797-802) attaches an
-      unstamped payment afterwards and leaves coveredBy set. The need is both
-      paid and covered, so BookNeed hides its payment fields and the new guard
-      at needs.ts:1100 refuses the edit. Instances: transfer-out:<city>
-      reproduced, transfer-in:<city> by the same pass; ExpensesTab.svelte:171
-      ignores the purchase passed to onClose and is reachable only through this
-      state. Clean: stamped payments, transfer-uk:out and transfer-uk:back,
-      hotels, timed entries, flights. Fix: delete need.coveredBy in that pass.
-      Prove in 'counts the other direction as held when one return ticket covers
-      it'."
-    counterexample: "City Rome with entry.transferRef IN, exit.coveredBy
-      transfer-in:c1, and an unstamped £17 Airport Transfer (Abroad) expense
-      described 'Airport transfer — Rome'. tripNeeds returns transfer-out:c1 as
-      paid with both paymentId and coveredBy. In Expenses, open that row and
-      choose 'Reference and journey details': the sheet says it is on the same
-      return ticket and has no amount field, and 'Open shared ticket' closes it
-      and opens nothing. bookNeed with amountGBP 18 is refused; on fe0a6fe it
-      saves."
-  - family: A recorded payment stays editable
-    summary: "ExpenseCapture.svelte:359 now looks up the booking when 'Pays for' was
-      not touched, so the duplicate-payment check at line 370 also runs on
-      ordinary edits. A second payment row stamped with the same non-flight
-      booking can no longer be saved. Baseline ran the lookup only when paysFor
-      was chosen. Instances: hotel:<city> reproduced in the UI; transfer-uk:out,
-      transfer-uk:back, transfer-in:<city>, transfer-out:<city> including old
-      transfer:<city> rows, and book:<stop> use the same key lookup. Clean:
-      flights, the first payment row, new expenses, an explicit Pays for choice.
-      Fix: use the settled or waiting row only when paysFor was chosen and keep
-      the coverage check. Prove in 'Add expense for a booking fills the row
-      waiting for it, and never pays for it twice'."
-    counterexample: Two expenses stamped hotel:c1, £100 and £40, as two devices
-      recording payments offline can produce. Open the £40 row, change it to £45
-      and save without touching 'Pays for'. The save is refused with 'that
-      booking already has a payment in Expenses — open that one to change it'
-      and the stored row stays at £40.
-createdAt: 2026-12-25T01:16:16.226Z
-sealedAt: 2026-12-25T01:43:47.043Z
+  - family: One reference on both rides is one ticket
+    summary: "bookNeed in src/lib/needs.ts:1126-1130 refuses 'The same ticket covers
+      the way back' whenever the other ride has any stored reference. It never
+      compares that reference with this ride's own (ref, line 1111), so a return
+      ticket whose single reference is recorded on both rides is refused as
+      'already has a ticket of its own'. Baseline saves it as one payment
+      covering both rides. The plan keeps only 'a genuine separate payment or
+      reservation' separate, and ac-2 says a return fare covers its eligible
+      partner. The only way through is to erase the other ride's stored
+      reference, and that booked ride then reads 'not booked yet' until the
+      purchase is saved. Instances, all refused on HEAD and accepted on fe0a6fe:
+      transfer-uk:out, transfer-uk:back, transfer-in:<city> and
+      transfer-out:<city>, reproduced in the booking sheet with an amount, both
+      with the reference already on both rides and with it typed in the same
+      save; the same four with the box ticked and no amount, reproduced through
+      bookNeed; and transfer-in:<city> when the way out's reference is still in
+      the flight's slot (legExit), reproduced through bookNeed. Clean, refused
+      as planned: different references, a reference only on the other ride, an
+      other ride with its own payment, and purchase changes on a covered ride.
+      Clean, no change needed: rides already covered, crossed pointers in
+      coverageHeld (needs.ts:597), flights with ticketBy or throughTicket,
+      ExpenseCapture, DepartureEditor, TripDocuments, insights.ts and backup
+      validation. Fix: refuse on the other ride's reference only when it differs
+      from the reference this save leaves on this ride, and keep the stored
+      reference. Extend the four-ride table in 'departure details prefill Price
+      it; return tickets keep their two timetables through payment and editing'
+      with the same reference on both rides, with and without an amount, beside
+      the existing different-reference refusal."
+    counterexample: "Trip with a coach to STN at 04:00 and a coach home at 22:30. In
+      Before you go, save booking reference NX123 on 'Getting to STN', then
+      NX123 on 'Getting home from STN'. Open 'Getting to STN', enter 22, tick
+      'The same ticket covers the way back' and save. HEAD says 'Not saved: The
+      other journey is unavailable or already has a ticket of its own.' and
+      records no payment. On fe0a6fe the same steps save one £22 payment, the
+      outbound reads paid and the return reads booked on the shared ticket."
+createdAt: 2026-12-25T02:58:18.959Z
+sealedAt: 2026-12-25T03:38:17.994Z
 ---
 
 # Review: Make ticket changes safe and verify Systema releases before merge
@@ -85,7 +56,7 @@ sealedAt: 2026-12-25T01:43:47.043Z
 - **Contract:** 20261225-make-ticket-changes-safe-and-verify-syst-2539
 - **Issue:** https://github.com/ethan-ghoreishi/systema/issues/36
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
-- **Diff patch-id:** `cc25441b2181b03cc7e3c75851a837f8fc08e6d0`
+- **Diff patch-id:** `70eae3406a6d10eb4e35df3ef970bedf4fc19bda`
 - **Computed by:** prismatica 0.13.0 · build sha256:20755b1b381377fd · installed package, not registry-verified
 
 ## The plan the owner approved
@@ -336,6 +307,32 @@ Record the exact implementation revision, literal browser titles, projects and p
 
 
 
+## Findings from the previous review
+
+```json
+[
+  {
+    "family": "A saved shared ticket settles the other ride",
+    "summary": "bookNeed in src/lib/needs.ts:1173 clears the owning ride's old coveredBy only when the reference was edited or money was entered. If the ride already has a reference and only 'The same ticket covers the way back' is ticked, both rides point at each other and coverageHeld (needs.ts:588) rejects the coverage. Baseline cleared the pointer for an existing reference. Instances: transfer-uk:out, transfer-uk:back, transfer-in:<city>, transfer-out:<city>; transfer-uk:back and transfer-out:<city> reproduced, the other two share the code. Clean: saves with an amount, saves that edit the reference, payment-held coverage, flight ticketBy. Fix: when this save supplies bothWays, ref or an amount and nextCoverage === need.key, clear the ride's own coveredBy and write that plan even when no journey field changed. Never clear it on a timetable-only save: nextCoverage then falls back to the stored pointer, so older data where both rides point at each other and the partner is paid would lose its coverage. Prove in 'departure details prefill Price it; return tickets keep their two timetables through payment and editing', with a control that a times-only save on such a covered ride leaves its coverage and the payment unchanged.",
+    "counterexample": "Outbound paid £22 covers a return that holds transferRef HOME and coveredBy transfer-uk:out. Delete the £22 payment in Expenses, open the return in Before you go, tick 'The same ticket covers the way back' and save. Status says 'Getting home from STN: booked.', the stored pointers are outbound.coveredBy=transfer-uk:back and homeward.coveredBy=transfer-uk:out, and Getting to STN still reads 'not booked yet' with 'Book it'. Reopening the return shows the box ticked. On fe0a6fe the same bookNeed call makes the outbound booked and covered."
+  },
+  {
+    "family": "A ride's own payment beats coverage",
+    "summary": "groundNeed drops coverage when it is given a payment, but the older-payment pass in tripNeeds (src/lib/needs.ts:797-802) attaches an unstamped payment afterwards and leaves coveredBy set. The need is both paid and covered, so BookNeed hides its payment fields and the new guard at needs.ts:1100 refuses the edit. Instances: transfer-out:<city> reproduced, transfer-in:<city> by the same pass; ExpensesTab.svelte:171 ignores the purchase passed to onClose and is reachable only through this state. Clean: stamped payments, transfer-uk:out and transfer-uk:back, hotels, timed entries, flights. Fix: delete need.coveredBy in that pass. Prove in 'counts the other direction as held when one return ticket covers it'.",
+    "counterexample": "City Rome with entry.transferRef IN, exit.coveredBy transfer-in:c1, and an unstamped £17 Airport Transfer (Abroad) expense described 'Airport transfer — Rome'. tripNeeds returns transfer-out:c1 as paid with both paymentId and coveredBy. In Expenses, open that row and choose 'Reference and journey details': the sheet says it is on the same return ticket and has no amount field, and 'Open shared ticket' closes it and opens nothing. bookNeed with amountGBP 18 is refused; on fe0a6fe it saves."
+  },
+  {
+    "family": "A recorded payment stays editable",
+    "summary": "ExpenseCapture.svelte:359 now looks up the booking when 'Pays for' was not touched, so the duplicate-payment check at line 370 also runs on ordinary edits. A second payment row stamped with the same non-flight booking can no longer be saved. Baseline ran the lookup only when paysFor was chosen. Instances: hotel:<city> reproduced in the UI; transfer-uk:out, transfer-uk:back, transfer-in:<city>, transfer-out:<city> including old transfer:<city> rows, and book:<stop> use the same key lookup. Clean: flights, the first payment row, new expenses, an explicit Pays for choice. Fix: use the settled or waiting row only when paysFor was chosen and keep the coverage check. Prove in 'Add expense for a booking fills the row waiting for it, and never pays for it twice'.",
+    "counterexample": "Two expenses stamped hotel:c1, £100 and £40, as two devices recording payments offline can produce. Open the £40 row, change it to £45 and save without touching 'Pays for'. The save is refused with 'that booking already has a payment in Expenses — open that one to change it' and the stored row stays at £40."
+  }
+]
+```
+
+Use committed evidence to identify the invariant and which consumers were fixed or checked clean.
+Follow references to earlier committed evidence when needed.
+Verify each prior finding's FAMILY across every consumer in the repository.
+Review the whole current patch, including behaviour outside those findings.
 
 ## Files in this diff
 
