@@ -443,6 +443,27 @@ and existing document journeys. None of the 12 cases was skipped or retried.
 The shared release command also passed all 42 PHP cases and both PWA cases,
 with no skips or retries, on correction `8ca692cb59dcf1b0f61c0eda4efca8b7f26d04a1`.
 
+The sealed review of `64580bc` asked for three booking and payment corrections.
+Each has one commit holding its fix, its proof and what the earlier test missed.
+
+| Rule that now holds                                                                                                                  | Checked on                                                                                            | Exact test                                                                                                                                                                    | Commit    |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Only choosing a booking under **Pays for** claims it. Any other edit of a recorded payment saves                                     | A hotel, a UK ride and the old `transfer:<city>` key in the Expenses sheet; other keys share the line | Add expense for a booking fills the row waiting for it, and never pays for it twice                                                                                           | `7b4a3e1` |
+| Saving a purchase leaves its ride pointing at no other, and the ride it covers pointing at it. Saving only new times changes neither | The UK return in the booking form, all four ground rides through `bookNeed`; flights use `ticketBy`   | departure details prefill Price it; return tickets keep their two timetables through payment and editing; counts the other direction as held when one return ticket covers it | `ae1a8d9` |
+| A payment belongs to its own ride first and then covers the other, with or without a booking key                                     | All four ground rides; hotels, timed entries and flights read as before                               | The same two tests                                                                                                                                                            | `088f50e` |
+
+On `088f50e79940a3445160be2154104f437a2af615`, with Node 24.21.0 and Playwright
+1.61.1 on macOS, both browser tests passed in Chromium and iPhone-profile WebKit
+(`playwright-report/family-rework.json`). `npm run test:release` passed all 42
+PHP cases and both PWA cases. There were no skips or retries. Twelve
+separate reversals of these fixes, in disposable copies, each failed the named test.
+
+A disposable comparison with the baseline covered 432 combinations of pointers,
+references, payments and a missing arrival. No ride that was held before is now
+asked for again. That comparison is not kept here and is not acceptance evidence.
+One rare case still reads as it did on the baseline: a way in paid without a
+booking key does not cover the way out once its leg has no arrival.
+
 Before the transition merge, the owner confirms main requires a PR with zero
 additional GitHub approvals, no bypass, an up-to-date branch and the required
 Actions-sourced `prismatica-gate` check with administrators included. Verify
