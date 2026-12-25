@@ -4,13 +4,13 @@ title: Make ticket changes safe and verify Systema releases before merge
 issue: https://github.com/ethan-ghoreishi/systema/issues/36
 intent: 20261225-make-ticket-changes-safe-and-verify-syst-2539
 tier: heavy
-stage: build
+stage: review
 baseline:
   commit: fe0a6fe90bf631c6a2cdadf21f0b01cd0b0fc17d
   branch: main
 branch: change/20261225-make-ticket-changes-safe-and-verify-syst-2539
 worktree: /Users/Ehsan/workspace/active/systema-lanes/20261225-make-ticket-changes-safe-and-verify-syst-2539
-builder: codex
+builder: claude
 planHash: f0b19a2ee68e5a144405b4df271e616c9e7ab9ead1d66baa1f9815b47b62900e
 allowedPaths:
   - package.json
