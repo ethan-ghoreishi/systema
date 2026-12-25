@@ -20,8 +20,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:04:06.058Z
-        commit: 093c54b1824958a936307f28c18aba20a72dfd56
+        at: 2026-12-25T06:04:51.670Z
+        commit: ef61acb03fa808f611d213a9b490b8c866ba572d
     - actor: Traveller
       action: Save the purchase with any receipts or saved documents and the booking
         it pays for, reviewing any duplicate warning.
@@ -35,8 +35,9 @@ truth:
         choice.
       assumes: []
       evidence:
-        method: inferred
-        at: 2026-12-25T00:58:43.972Z
+        method: manual
+        at: 2026-12-25T06:04:51.670Z
+        commit: ef61acb03fa808f611d213a9b490b8c866ba572d
     - actor: Systema
       action: Show real spending totals and resolve pending conversion when rates
         become available.
@@ -46,8 +47,8 @@ truth:
       assumes: []
       evidence:
         method: manual
-        at: 2026-11-28T02:04:06.058Z
-        commit: 093c54b1824958a936307f28c18aba20a72dfd56
+        at: 2026-12-25T06:04:51.670Z
+        commit: ef61acb03fa808f611d213a9b490b8c866ba572d
   endsWith: The purchase and its documents are saved, and the ledger states any
     missing price.
   variations: []
@@ -139,4 +140,3 @@ _none stated_
 ## Involves
 
 _not specified_
-
