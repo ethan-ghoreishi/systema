@@ -11,7 +11,7 @@ import {
   tripNeeds,
   type Need,
 } from '../../src/lib/needs';
-import type { City, Expense, Stop, Trip } from '../../src/lib/db';
+import type { City, DepartPlan, Expense, Stop, Trip } from '../../src/lib/db';
 
 const NOW = Date.parse('2026-12-01T09:00:00Z');
 
@@ -358,6 +358,59 @@ describe('what is left before a trip', () => {
       coveredBy: 'transfer-out:c1',
       done: true,
     });
+
+    // Whichever ride holds the ticket, and however older records say so.
+    for (const [own, other, first] of [
+      ['transfer-uk:out', 'transfer-uk:back', true],
+      ['transfer-uk:back', 'transfer-uk:out', false],
+      ['transfer-in:c1', 'transfer-out:c1', true],
+      ['transfer-out:c1', 'transfer-in:c1', false],
+    ] as const) {
+      const rides = (mine: DepartPlan, theirs: DepartPlan, rows: Expense[] = []) => {
+        const [there, back] = first ? [mine, theirs] : [theirs, mine];
+        const needs = tripNeeds(
+          trip({ outbound: there, homeward: back }),
+          [leg({ entry: there, exit: back })],
+          rows,
+          [],
+          NOW,
+        );
+        return [own, other].map((key) => {
+          const { state, coveredBy } = needs.find((n) => n.key === key)!;
+          return coveredBy ? `${state} on ${coveredBy}` : state;
+        });
+      };
+      // Pointers both ways: the one reference, or the one payment, says whose ticket it is.
+      const crossed = { mine: { coveredBy: other }, theirs: { coveredBy: own } };
+      expect(rides({ ...crossed.mine, transferRef: 'R' }, crossed.theirs)).toEqual([
+        'booked',
+        `booked on ${own}`,
+      ]);
+      expect(
+        rides(crossed.mine, { ...crossed.theirs, transferRef: 'OLD' }, [expense({ need: own })]),
+      ).toEqual(['paid', `booked on ${own}`]);
+      // Two references are two tickets.
+      expect(
+        rides({ ...crossed.mine, transferRef: 'A' }, { ...crossed.theirs, transferRef: 'B' }),
+      ).toEqual(['booked', 'booked']);
+    }
+
+    // Clearing the leg's arrival drops the way in from the list, not the ticket bought
+    // for it: the way out is still held, and names no shared ticket that can't be opened.
+    for (const [entry, rows] of [
+      [{ transferRef: 'IN' }, []],
+      [{}, [expense({ need: 'transfer-in:c1' })]],
+    ] as [DepartPlan, Expense[]][]) {
+      const out = tripNeeds(
+        trip(),
+        [leg({ arrival: undefined, entry, exit: { coveredBy: 'transfer-in:c1' } })],
+        rows,
+        [],
+        NOW,
+      ).find((n) => n.key === 'transfer-out:c1')!;
+      expect(out).toMatchObject({ state: 'booked', done: true });
+      expect(out.coveredBy).toBeUndefined();
+    }
   });
 
   // The £22 coach: one payment settles the requirement and is the expense.

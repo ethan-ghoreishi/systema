@@ -247,9 +247,143 @@ test('departure details prefill Price it; return tickets keep their two timetabl
   expect(split.rows.map(({ id, amountGBP }) => ({ id, amountGBP }))).toEqual([
     { id: before.rows[0].id, amountGBP: 22 },
   ]);
+
+  // The way out loses its payment, leaving the return with its own reference and
+  // an old pointer. Ticking the box there makes the return the ticket for both.
+  await page.evaluate(
+    async ({ id, payment }) => {
+      const { db } = await import('/src/lib/db.ts');
+      const { deleteExpense } = await import('/src/lib/expenses.ts');
+      const trip = (await db.trips.get(id))!;
+      await db.trips.update(id, {
+        outbound: { ...trip.outbound, transferRef: undefined },
+        homeward: { ...trip.homeward, coveredBy: 'transfer-uk:out' },
+      });
+      await deleteExpense(payment);
+    },
+    { id, payment: before.rows[0].id },
+  );
+  await expect(need(page, 'Getting to STN')).toContainText('not booked yet');
+  await need(page, 'Getting home from STN')
+    .getByRole('button', { name: /: Price it/ })
+    .click();
+  await page.getByLabel('The same ticket covers the way back.', { exact: false }).check();
+  await save(page);
+  await expect(need(page, 'Getting to STN')).toContainText('on the same return ticket');
+  const joined = await state();
+  expect(joined.rows).toHaveLength(0);
+  expect(joined.outbound?.coveredBy).toBe('transfer-uk:back');
+  expect(joined.homeward?.coveredBy).toBeUndefined();
+
   await page.clock.setFixedTime(new Date('2027-02-14T00:10:00Z'));
   await page.goto('/');
   await expect(page.locator('.trip-card')).toContainText('Home about 00:35');
+
+  // The same rules for every ground ride, through the writer the screens use.
+  const rides = await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    const { createTrip, addCity } = await import('/src/lib/trips.ts');
+    const { addExpense } = await import('/src/lib/expenses.ts');
+    const { bookNeed, tripNeeds } = await import('/src/lib/needs.ts');
+    const id = await createTrip('custom');
+    const cityId = await addCity(id, 'Faro', 'EUR', {
+      arrival: '2027-02-12T11:00',
+      departure: '2027-02-13T19:00',
+    });
+    const stored = async () => ({
+      trip: (await db.trips.get(id))!,
+      city: (await db.cities.get(cityId))!,
+      rows: await db.expenses.where('tripId').equals(id).sortBy('order'),
+    });
+    const results = [];
+    for (const [own, other, first] of [
+      ['transfer-uk:out', 'transfer-uk:back', true],
+      ['transfer-uk:back', 'transfer-uk:out', false],
+      [`transfer-in:${cityId}`, `transfer-out:${cityId}`, true],
+      [`transfer-out:${cityId}`, `transfer-in:${cityId}`, false],
+    ] as const) {
+      const needs = async () => {
+        const { trip, city, rows } = await stored();
+        const all = tripNeeds(trip, [city], rows, []);
+        return [own, other].map((key) => all.find((n) => n.key === key)!);
+      };
+      const start = async (mine: object, theirs: object, paid?: [number, object]) => {
+        const [there, back] = first ? [mine, theirs] : [theirs, mine];
+        await db.trips.update(id, { outbound: there, homeward: back });
+        await db.cities.update(cityId, { entry: there, exit: back });
+        await db.expenses.where('tripId').equals(id).delete();
+        if (!paid) return;
+        const [amountGBP, stamp] = paid;
+        const ride = (await needs())['need' in stamp ? 1 : 0].book!;
+        await addExpense(id, {
+          category: ride.category,
+          subcategory: ride.subcategory,
+          description: ride.description,
+          cityId: ride.cityId ?? null,
+          destination: 'Faro',
+          date: '2027-01-05',
+          paymentMethod: 'Card',
+          amountGBP,
+          amountLocal: 0,
+          currency: 'GBP',
+          fxRate: null,
+          notes: '',
+          ...stamp,
+        });
+      };
+      // Save on this ride, then: each ride's stored pointer, what each reads as,
+      // and every payment with the ride it is for.
+      const name = (key?: string) => (key === own ? 'own' : key === other ? 'other' : key);
+      const save = async (input: object) => {
+        await bookNeed((await stored()).trip, (await needs())[0], { amountGBP: 0, ...input });
+        const { trip, city, rows } = await stored();
+        const plans = own.startsWith('transfer-uk')
+          ? [trip.outbound, trip.homeward]
+          : [city.entry, city.exit];
+        return {
+          pointers: (first ? plans : plans.reverse()).map((plan) => name(plan?.coveredBy)),
+          reads: (await needs()).map((n) => `${n.state}${n.coveredBy ? ' on the other' : ''}`),
+          paid: rows.map((e) => [name(e.need), e.amountGBP, e.description.endsWith('(Return)')]),
+        };
+      };
+
+      await start({ transferRef: 'OWN', coveredBy: other }, {});
+      const ticked = await save({ bothWays: true });
+      // Older records can point both ways: a new time is not a new purchase.
+      await start({ coveredBy: other, transferAt: '22:30' }, { coveredBy: own }, [
+        22,
+        { need: other },
+      ]);
+      const timesOnly = await save({ transferAt: '23:40' });
+      // The other ride was since paid for by itself, so this fare is one way.
+      await start({}, { coveredBy: own }, [11, { need: other }]);
+      const separate = await save({ amountGBP: 22 });
+      results.push({ ticked, timesOnly, separate });
+    }
+    return results;
+  });
+  expect(rides).toEqual(
+    Array(4).fill({
+      ticked: {
+        pointers: [undefined, 'own'],
+        reads: ['booked', 'booked on the other'],
+        paid: [],
+      },
+      timesOnly: {
+        pointers: ['other', 'own'],
+        reads: ['booked on the other', 'paid'],
+        paid: [['other', 22, false]],
+      },
+      separate: {
+        pointers: [undefined, undefined],
+        reads: ['paid', 'paid'],
+        paid: [
+          ['other', 11, false],
+          ['own', 22, false],
+        ],
+      },
+    }),
+  );
 });
 
 test('Expenses offers the quote, keeps a reference-only save unpaid, and purchases into the same row', async ({

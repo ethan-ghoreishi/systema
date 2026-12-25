@@ -576,8 +576,8 @@ export function tripNeeds(
   const ob = trip.outbound ?? {};
   const ukOut = paid(expenses, 'transfer-uk:out', 'Airport transfer (UK) — outbound');
   const ukBack = paid(expenses, 'transfer-uk:back', 'Airport transfer (UK) — return');
-  // A paid partner can cover a ride even if older records point both ways.
-  // Two reciprocal pointers and references alone do not identify a purchase owner.
+  // A ride is on its partner's ticket while that ticket is paid or reserved. Where
+  // older records point both ways, a reference on each is a ticket each.
   const coverageHeld = (
     key: string,
     plan: DepartPlan | undefined,
@@ -586,7 +586,10 @@ export function tripNeeds(
     payment: Expense | undefined,
   ) =>
     plan?.coveredBy === partnerKey &&
-    !!(payment || (partner?.coveredBy !== key && partner?.transferRef?.trim()));
+    !!(
+      payment ||
+      (partner?.transferRef?.trim() && !(partner.coveredBy === key && plan.transferRef?.trim()))
+    );
 
   // --- A ticket for every journey between places ---
   out.push(...ticketNeeds(trip, legs, expenses));
@@ -674,9 +677,12 @@ export function tripNeeds(
         },
         'transfer',
         undefined,
-        !!leg.arrival && coverageHeld(outKey, leg.exit, inKey, leg.entry, inPayment),
+        coverageHeld(outKey, leg.exit, inKey, leg.entry, inPayment),
       ),
     );
+    // No arrival, no way in on the list: this ride is still held, but names no
+    // ticket to open, so its own form keeps every field.
+    if (!leg.arrival) delete out.at(-1)!.coveredBy;
 
     if (leg.sleep !== 'hotel') return;
     const hotelKey = `hotel:${leg.id}`;
@@ -1113,7 +1119,8 @@ export async function bookNeed(
       (!partner || partner.paymentId || (!details.bothWays && details.other?.transferRef?.trim()))
     )
       throw new Error('The other journey is unavailable or already has a ticket of its own.');
-    const both = input.bothWays ?? details.bothWays;
+    // A ride paid for by itself is on no other ticket, whatever an old tick says.
+    const both = (input.bothWays ?? details.bothWays) && !partner?.paymentId;
     const existing = expenseForNeed(expenses, need);
     // A live-query warning cannot close the race between a tap and a synced
     // write. Compare the form's snapshot before changing either half of the
@@ -1158,19 +1165,21 @@ export async function bookNeed(
       ...(input.payOnDay !== undefined ? { payOnDay: input.payOnDay } : {}),
       ...(input.ref !== undefined || (paying && ref) ? { transferRef: ref || undefined } : {}),
     };
-    const journeyChanged = Object.keys(journey).length > 0 || paying;
-    // A timetable-only save never rewrites the other plan or reasserts coverage.
-    const nextCoverage =
-      input.bothWays !== undefined || input.ref !== undefined || paying
-        ? both && (ref || need.paymentId || paying) && !partner?.paymentId
-          ? need.key
-          : undefined
-        : details.other?.coveredBy;
+    // A timetable-only save says nothing about whose ticket either ride is on.
+    const purchase = paying || input.ref !== undefined || input.bothWays !== undefined;
+    // Any other save of a ride that has its ticket takes it off the other ride's.
+    const holds = purchase && !!(ref || need.paymentId || paying);
+    const journeyChanged = Object.keys(journey).length > 0 || holds;
+    const nextCoverage = purchase
+      ? both && holds
+        ? need.key
+        : undefined
+      : details.other?.coveredBy;
     const coverageChanged =
       nextCoverage !== details.other?.coveredBy && (nextCoverage === need.key || details.bothWays);
     const merge = (plan?: DepartPlan) => {
       const next = { ...plan, ...journey };
-      if (paying || (input.ref !== undefined && ref)) delete next.coveredBy;
+      if (holds) delete next.coveredBy;
       return next;
     };
     const legOf = (prefix: string) => legs.find((c) => c.id === need.key.slice(prefix.length));
