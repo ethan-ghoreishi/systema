@@ -443,32 +443,46 @@ and existing document journeys. None of the 12 cases was skipped or retried.
 The shared release command also passed all 42 PHP cases and both PWA cases,
 with no skips or retries, on correction `8ca692cb59dcf1b0f61c0eda4efca8b7f26d04a1`.
 
-The sealed review of `64580bc` asked for three booking and payment corrections.
-Each commit holds the fix, its proof and what the earlier test missed.
+The sealed reviews of `64580bc` and `44216b7` asked for four booking and payment
+corrections. Each commit holds the fix, its proof and what the earlier test
+missed.
 
-| Rule that now holds                                                                                                                                                                                   | Checked on                                                                                            | Exact test                                                                                                                                                                    | Commit               |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| Only choosing a booking under **Pays for** claims it. Any other edit of a recorded payment saves                                                                                                      | A hotel, a UK ride and the old `transfer:<city>` key in the Expenses sheet; other keys share the line | Add expense for a booking fills the row waiting for it, and never pays for it twice                                                                                           | `7b4a3e1`            |
-| Saving a purchase leaves its ride pointing at no other, and the ride it covers pointing at it. Saving only new times changes neither, and only the tick, or the ticket going, releases the other ride | The UK return in the booking form, all four ground rides through `bookNeed`; flights use `ticketBy`   | departure details prefill Price it; return tickets keep their two timetables through payment and editing; counts the other direction as held when one return ticket covers it | `ae1a8d9`, `d86ff46` |
-| A payment belongs to its own ride first and then covers the other, with or without a booking key                                                                                                      | All four ground rides; hotels, timed entries and flights read as before                               | The same two tests                                                                                                                                                            | `088f50e`            |
+| Rule that now holds                                                                                                                                                                                   | Checked on                                                                                                                                                        | Exact test                                                                                                                                                                    | Commit               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| Only choosing a booking under **Pays for** claims it. Any other edit of a recorded payment saves                                                                                                      | A hotel, a UK ride and the old `transfer:<city>` key in the Expenses sheet; other keys share the line                                                             | Add expense for a booking fills the row waiting for it, and never pays for it twice                                                                                           | `7b4a3e1`            |
+| Saving a purchase leaves its ride pointing at no other, and the ride it covers pointing at it. Saving only new times changes neither, and only the tick, or the ticket going, releases the other ride | The UK return in the booking form, all four ground rides through `bookNeed`; flights use `ticketBy`                                                               | departure details prefill Price it; return tickets keep their two timetables through payment and editing; counts the other direction as held when one return ticket covers it | `ae1a8d9`, `d86ff46` |
+| A payment belongs to its own ride first and then covers the other, with or without a booking key                                                                                                      | All four ground rides; hotels, timed entries and flights read as before                                                                                           | The same two tests                                                                                                                                                            | `088f50e`            |
+| One reference on both rides is one ticket, in capitals or not. The other ride has a ticket of its own when it has its own payment, a different reference, or a reference this ride lacks              | The UK return in the booking form, all four ground rides through `bookNeed`, and an older way out with its reference in the flight's slot; flights use `ticketBy` | The same two tests                                                                                                                                                            | `f13334c`            |
 
 The first pass at the second rule still released the other ride when a fare was
 corrected and that ride had its own payment, and it lost the fare's return
 wording. Its comparison had tried one save at a time. `d86ff46` corrects both.
 
-On `d86ff465f3a257ceba26fc84e4de5dcf86dd06ac`, with Node 24.21.0 and Playwright
+On `f13334cc3bb948c4a483387b3daea682390ef3a2`, with Node 24.21.0 and Playwright
 1.61.1 on macOS, both browser tests passed in Chromium and iPhone-profile WebKit
-(`playwright-report/family-rework.json`). `npm run test:release` passed all 42
-PHP cases and both PWA cases. There were no skips or retries. Thirteen separate
-reversals of these fixes, in disposable copies, each failed the named test.
+(`playwright-report/one-ticket.json`). `npm run test:release` passed all 42 PHP
+cases and both PWA cases. There were no skips or retries. Thirteen separate
+reversals of the first three fixes, in disposable copies, each failed the named
+test. The code before the fourth fix, and seven ways of getting that fix wrong,
+each failed one of the same two tests.
 
 Disposable comparisons with the baseline covered 432 combinations of pointers,
 references, payments and a missing arrival, then 3,312 sequences of up to two
-steps, including deleting the other ride's payment. Saves this change refuses on
-purpose were left out. No ride held before is now asked for again, and no return
-fare loses its wording. The comparisons are not kept here and are not acceptance
-evidence. One rare case still reads as it did on the baseline: a way in paid
-without a booking key does not cover the way out once its leg has no arrival.
+steps, including deleting the other ride's payment. No ride held before is now
+asked for again, and no return fare loses its wording. Those runs left out the
+saves this change refuses, which is how a wrong refusal got through. A third
+comparison, of 31,680 saves on the four rides, included them: 334 had been
+wrongly refused, and now read and pay as on the baseline. No other save changed.
+The comparisons are not kept here and are not acceptance evidence.
+
+Two rare cases in older records remain:
+
+- A way in paid without a booking key does not cover the way out once its leg has
+  no arrival, as on the baseline.
+- A way out can still have its reference in its flight's slot, where only its
+  payment shows whose it is. If that payment is deleted, the flight reads as
+  booked. The baseline did the same unless a save had already moved the
+  reference. Now only saving a price or reference on that ride moves it.
 
 Before the transition merge, the owner confirms main requires a PR with zero
 additional GitHub approvals, no bypass, an up-to-date branch and the required
