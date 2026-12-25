@@ -1748,6 +1748,58 @@ test('Add expense for a booking fills the row waiting for it, and never pays for
     };
   }, id);
   expect(stored).toEqual({ at: '22:30', rows: [{ id: result.expenseId, amountGBP: 22 }] });
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+
+  // Two devices can each record a payment for one booking. Correcting either one
+  // says nothing about what it pays for, so it is an ordinary edit.
+  const stamps = await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { addExpense } = await import('/src/lib/expenses.ts');
+    const city = (await db.cities.where('tripId').equals(id).first())!;
+    await db.cities.update(city.id, { sleep: 'hotel' });
+    await db.expenses.where('tripId').equals(id).delete();
+    // The last is how a way out was stamped before the two directions were told apart.
+    const stamps = [`hotel:${city.id}`, 'transfer-uk:out', `transfer:${city.id}`];
+    for (const [i, need] of stamps.entries())
+      for (const [n, amountGBP] of [100, 40].entries())
+        await addExpense(id, {
+          cityId: i === 1 ? null : city.id,
+          destination: 'Faro',
+          date: '2027-01-05',
+          category: i ? 'Transportation' : 'Accommodation',
+          subcategory: ['Hotel', 'Airport Transfer (UK)', 'Airport Transfer (Abroad)'][i],
+          description: `Booking ${i} payment ${n}`,
+          paymentMethod: 'Card',
+          amountGBP,
+          amountLocal: 0,
+          currency: 'GBP',
+          fxRate: null,
+          notes: '',
+          need,
+        });
+    return stamps;
+  }, id);
+  // Both of each pair: which one the booking reads as its payment is down to row ids.
+  for (const i of stamps.keys())
+    for (const [n, amount] of ['105', '45'].entries()) {
+      await page.locator('.expense-row', { hasText: `Booking ${i} payment ${n}` }).click();
+      await sheet.getByLabel('Amount (GBP)').fill(amount);
+      await save(page);
+      await expect(sheet).toHaveCount(0);
+    }
+  const corrected = await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    return (await db.expenses.where('tripId').equals(id).sortBy('order')).map((e) => [
+      e.need,
+      e.amountGBP,
+    ]);
+  }, id);
+  expect(corrected).toEqual(
+    stamps.flatMap((need) => [
+      [need, 105],
+      [need, 45],
+    ]),
+  );
 });
 
 // ---- What a booking or an expense sheet saves, and when ----

@@ -366,7 +366,8 @@
           throw new Error(
             'That journey is on a shared ticket. Open that ticket to change the purchase',
           );
-        const settled = chosen?.row;
+        // Left alone, "Pays for" claims nothing new: this row keeps the booking it has.
+        const settled = paysFor ? chosen?.row : undefined;
         if (settled && settled.id !== expense?.id && isPayment(settled))
           throw new Error(
             `${needWords(paysFor!) || 'that booking'} already has a payment in Expenses — open that one to change it`,
