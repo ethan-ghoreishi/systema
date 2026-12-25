@@ -440,6 +440,8 @@ four exact `every changed screen fits, reads and works by keyboard` cases
 at 320px light, 390px dark, 640px light and 1280px dark passed in both
 Chromium and iPhone-profile WebKit. Both engines also passed the replacement
 and existing document journeys. None of the 12 cases was skipped or retried.
+The shared release command also passed all 42 PHP cases and both PWA cases,
+with no skips or retries, on correction `8ca692cb59dcf1b0f61c0eda4efca8b7f26d04a1`.
 
 Before the transition merge, the owner confirms main requires a PR with zero
 additional GitHub approvals, no bypass, an up-to-date branch and the required
