@@ -305,11 +305,13 @@ const PRIOR = '2910caea3f83859d420b61f11f22c734efa72386';
  * writer a phone still has for days after an update ships. Null where the
  * history isn't there to take it from (a shallow checkout).
  */
-export async function priorRelease(): Promise<{ url: string; close: () => void } | null> {
+export async function priorRelease(
+  revision = PRIOR,
+): Promise<{ url: string; close: () => void } | null> {
   const dir = mkdtempSync(join(tmpdir(), 'systema-prior-'));
   try {
-    execFileSync('git', ['cat-file', '-e', `${PRIOR}^{commit}`], { stdio: 'ignore' });
-    const tar = execFileSync('git', ['archive', PRIOR], { maxBuffer: 64e6 });
+    execFileSync('git', ['cat-file', '-e', `${revision}^{commit}`], { stdio: 'ignore' });
+    const tar = execFileSync('git', ['archive', revision], { maxBuffer: 64e6 });
     execFileSync('tar', ['-x', '-C', dir], { input: tar });
   } catch {
     return null;

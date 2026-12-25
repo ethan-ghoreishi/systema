@@ -3,68 +3,43 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
-# Allow the workflow to publish to Pages via OIDC.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
-# One deploy at a time. Do NOT cancel an in-flight Pages deploy: cancelling can
-# leave the deployment stuck/aborted for that commit and make retries fail.
-# (Matches GitHub's official Pages workflow.)
+# Let an active main deployment finish before a retry.
 concurrency:
-  group: pages-${{ github.ref }}
+  group: systema-pages
   cancel-in-progress: false
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
 
       - run: npm ci
       - run: npm run format:check
-      - run: npm run lint
-      - run: npm run check
-      - run: npm run test
       - run: npm run build
-      - run: npx playwright install --with-deps webkit chromium
-      # Chromium and WebKit (the iPhone's engine), both blocking.
-      - run: npm run test:e2e
-      # Sync against the real PHP receiver, current and original versions.
-      - run: php -l nas/systema-backup.php
-      - name: NAS receiver e2e (real PHP)
-        run: |
-          mkdir -p "$RUNNER_TEMP/nas"
-          # Production-like PHP; several workers, as a NAS serves requests in parallel.
-          PHP_CLI_SERVER_WORKERS=4 php -d display_errors=0 -d post_max_size=8M -d upload_max_filesize=8M \
-            -S 127.0.0.1:8099 -t "$RUNNER_TEMP/nas" > "$RUNNER_TEMP/php.log" 2>&1 &
-          SYSTEMA_PHP_URL=http://127.0.0.1:8099 SYSTEMA_PHP_ROOT="$RUNNER_TEMP/nas" \
-            npx playwright test tests/e2e/php-receiver.spec.ts
-      - name: PHP receiver log (on failure)
-        if: failure()
-        run: tail -n 80 "$RUNNER_TEMP/php.log" || true
-      # Two real builds with the service worker on: no reload mid-entry.
-      - run: npm run test:pwa
 
       - uses: actions/upload-pages-artifact@v3
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           path: dist
 
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

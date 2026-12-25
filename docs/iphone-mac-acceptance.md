@@ -383,11 +383,51 @@ If anything fails, note the device, Safari or installed mode, Settings Version,
 step number and exact message. For the clipped navigation fault, take a
 screenshot before closing the app, including whether the keyboard was just open.
 
-For independent review, save the results of both production Chromium tests from
-`npm run test:pwa` alongside the full Prismatica Check. Record the commit before
-and after the PWA run so a reviewer can match the two-build update and cold
-offline tests to the reviewed patch. Keep the isolated PHP results against the
-same commit. The previous-writer journey in `tests/e2e/roundtrip.spec.ts`
-exercises a version-1 ZIP, refusal of a version-2 ZIP and snapshot, and
-preservation of unsent edits across an update. This phone walkthrough uses only
-the disposable origin and leaves sync off.
+### Ticket changes on a disposable installed iPhone
+
+1. Open a synthetic trip with a shared return fare. Under **Tickets and
+   documents**, tap **Manage**, **Choose replacement**, then select a different
+   synthetic PDF in Files and tap **Replace document**. The earlier file stays
+   in the trip.
+2. Turn on Airplane Mode. Open the corrected PDF from its booking and from
+   Tickets and documents. Use the PDF viewer to check that it is the corrected
+   copy.
+3. In **Before you go**, open the covered return under **Already sorted**.
+   Change its departure or arrival using the native time input, save and
+   reopen it. Check **Open shared ticket** still opens the original purchase.
+
+### Ticket and release evidence
+
+Keep `playwright-report/browser.json`, `php.json` and `pwa.json` with the
+implementation revision used by local Prismatica Check and
+`npm run test:release`. Keep failure traces from `test-results/`. The required
+PR job uploads the same reports. Check the literal browser titles and projects
+below, including first-attempt status and retries.
+
+| Behaviour                                                                  | Exact test                                                                                                                                              | Project                    |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Return timetable, original payment and overnight home arrival              | departure details prefill Price it; return tickets keep their two timetables through payment and editing                                                | Chromium and mobile Safari |
+| Both payment writers reject stale coverage and preserve the draft          | Add expense for a booking fills the row waiting for it, and never pays for it twice                                                                     | Chromium and mobile Safari |
+| Replacement rollback, original bytes and scoped deletion                   | managing a shared document preserves its booking and expense through replacement and deletion                                                           | Chromium and mobile Safari |
+| Partial upload, retry, earlier ZIP restore and concurrent reuse            | documents and their links survive the NAS, a move on one device and an unlink on another                                                                | Chromium and mobile Safari |
+| Earlier document-aware writer carries both originals and the moved matches | the document-aware baseline writes back without losing either original or reviving moved matches                                                        | Chromium                   |
+| Frozen previous writer keeps offline edits through upgrade                 | the previous writer retains offline edits until it can restore and sync linked originals after updating                                                 | Chromium                   |
+| Frozen previous writer cannot drop a pending original                      | the previous release cannot drop an original nobody holds yet, through a file or any receiver                                                           | Chromium                   |
+| Production update and cold offline opening                                 | an update waits while an expense is being entered, then applies on Home / saved tickets reopen from a booking and an expense after a cold start offline | Chromium                   |
+
+Before the transition merge, the owner confirms main requires a PR with zero
+additional GitHub approvals, no bypass, an up-to-date branch and the required
+Actions-sourced `prismatica-gate` check with administrators included. Verify
+that only main can deploy to the Pages environment. Check the expanded Gate
+on the final PR head and its current GitHub test merge, including the shared
+release step and the intended Chromium previous-writer cases. Record that
+run alongside the local proof. Hold the merge if that evidence or protection
+is missing, stale, skipped or failing.
+
+After the exact-head Prismatica merge, compare the tree of that tested GitHub
+merge commit with the tree of the main revision deployed by the Pages run
+using `git rev-parse '<commit>^{tree}'` for each revision. On the real Pages
+origin, open the app in a disposable browser profile and check that the Home
+shell renders and Settings shows the deployed main SHA in **Version**. Record
+those read-only observations before the release passport. If the deployment
+is wrong, the owner uses a checked revert through the protected PR route.

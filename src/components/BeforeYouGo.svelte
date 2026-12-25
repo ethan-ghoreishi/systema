@@ -42,24 +42,25 @@
   // a journey another ticket covers, where it is that ticket's.
   const docsQ = liveQuery(() => tripDocuments(trip.id));
   const linksQ = liveQuery(() => tripDocLinks(trip.id));
-  const docsOf = (need: Need): Photo[] =>
-    documentsFor($docsQ ?? [], $linksQ ?? [], { kind: 'need', ref: needDocRef(owner(need)) });
+  const docsOf = (need: Need): Photo[] => {
+    const docs = (n: Need) =>
+      documentsFor($docsQ ?? [], $linksQ ?? [], { kind: 'need', ref: needDocRef(n) });
+    const shared = owner(need);
+    return shared === need ? docs(need) : [...new Set([...docs(shared), ...docs(need)])];
+  };
   let opened = $state<{ doc: Photo; label: string } | null>(null);
 
   let booking = $state<Need | null>(null);
   let status = $state('');
-  // A journey held on the other direction's ticket is edited through the
-  // purchase that covers it, so that sheet is also what the button offers to
-  // do: pressing "Price it" on a ride already paid for was the wrong promise.
   const owner = (need: Need) => needs.find((n) => n.key === need.coveredBy) ?? need;
   const action = (need: Need) => {
     // Which ticket a flight is on is said on the flight, not on that ticket.
     if (need.kind === 'flight' && need.coveredBy) return 'Change';
-    const o = owner(need);
-    return o.state === 'paid' ? 'Edit' : o.done ? 'Price it' : 'Book it';
+    if (need.coveredBy) return 'Edit';
+    return need.state === 'paid' ? 'Edit' : need.done ? 'Price it' : 'Book it';
   };
   function openBooking(need: Need) {
-    booking = need.kind === 'flight' ? need : owner(need);
+    booking = need;
   }
 </script>
 
@@ -176,7 +177,14 @@
 {/if}
 
 {#if booking}
-  <BookNeed {trip} need={booking} onClose={() => (booking = null)} onDone={(m) => (status = m)} />
+  {#key booking.key}
+    <BookNeed
+      {trip}
+      need={booking}
+      onClose={(purchase) => (booking = purchase ?? null)}
+      onDone={(m) => (status = m)}
+    />
+  {/key}
 {/if}
 
 {#if opened}

@@ -6,8 +6,13 @@ const out = 'dist-pwa';
 
 export default defineConfig({
   testDir: './tests/pwa',
-  reporter: 'list',
-  use: { baseURL: 'http://localhost:4173', serviceWorkers: 'allow' },
+  outputDir: 'test-results/pwa',
+  reporter: [['list'], ['json', { outputFile: 'playwright-report/pwa.json' }]],
+  use: {
+    baseURL: 'http://localhost:4173',
+    serviceWorkers: 'allow',
+    trace: 'retain-on-failure',
+  },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
     // `vite preview` runs as 'serve', so the production base must be passed in.

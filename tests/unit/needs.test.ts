@@ -329,6 +329,35 @@ describe('what is left before a trip', () => {
     expect(back.state).toBe('booked');
     expect(back.done).toBe(true);
     expect(back.evidence).toContain('on the same return ticket');
+
+    const uk = trip({
+      outbound: { transferAt: '04:00' },
+      homeward: { coveredBy: 'transfer-uk:out', transferAt: '22:30' },
+    });
+    const returnRide = (t: Trip, rows: Expense[] = []) =>
+      tripNeeds(t, [], rows, [], NOW).find((n) => n.key === 'transfer-uk:back')!;
+    expect(returnRide(uk)).toMatchObject({ state: 'planned', done: false });
+    expect(returnRide(uk).coveredBy).toBeUndefined();
+    const owner = { ...uk, outbound: { ...uk.outbound, transferRef: 'RETURN' } };
+    expect(returnRide(owner)).toMatchObject({ state: 'booked', coveredBy: 'transfer-uk:out' });
+    const separate = expense({ id: 'return', need: 'transfer-uk:back', amountGBP: 17 });
+    expect(returnRide(owner, [separate])).toMatchObject({ state: 'paid', paymentId: 'return' });
+    expect(returnRide(owner, [separate]).coveredBy).toBeUndefined();
+    const reserved = { ...owner, homeward: { transferRef: 'OWN', transferAt: '22:30' } };
+    expect(returnRide(reserved).evidence).toContain('booking OWN');
+    expect(returnRide(reserved).coveredBy).toBeUndefined();
+    const old = expense({ need: 'transfer:c1', amountGBP: 9 });
+    const reverse = tripNeeds(
+      trip(),
+      [leg({ entry: { coveredBy: 'transfer-out:c1' } })],
+      [old],
+      [],
+      NOW,
+    );
+    expect(reverse.find((n) => n.key === 'transfer-in:c1')).toMatchObject({
+      coveredBy: 'transfer-out:c1',
+      done: true,
+    });
   });
 
   // The £22 coach: one payment settles the requirement and is the expense.

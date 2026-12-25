@@ -413,8 +413,10 @@ subscription.**
 
 ## Develop
 
+Use Node 24, as pinned in `.node-version`.
+
 ```bash
-npm install
+npm ci
 npm run dev          # http://localhost:5173 (service worker enabled)
 ```
 
@@ -424,10 +426,11 @@ Other scripts:
 npm run check        # svelte-check + tsc type-checking
 npm run test         # unit tests (Vitest)
 npm run test:e2e     # Playwright smoke (run `npx playwright install` once)
+npm run test:release # isolated real PHP receiver and production PWA journeys
 npm run build        # production build -> dist/ (manifest + service worker)
 npm run preview      # serve the production build locally
 npm run format       # Prettier
-npm run lint         # ESLint
+npm run lint         # Prettier and ESLint
 ```
 
 ## Testing
@@ -460,12 +463,26 @@ making room for the on-screen keyboard, a trip from a place alone, documents
 from capture to recovery, the journal's photographs enlarged, every changed
 screen at four widths in light and dark (nothing off the side, AA contrast,
 keyboard and focus), v3 → v4 → v5 database upgrades, and NAS sync, partial backups, retries and diagnostics against a fake
-receiver — plus the real PHP receiver (current, previous and original) in CI,
-and, where the checkout has its history, the **previous release itself** reading,
-editing, pushing and backing up what this one wrote. `npm run test:pwa` adds a
-cold offline start of the cached app.
+receiver. The Chromium compatibility cases require full Git history to run the
+previous writer and the document-aware baseline. `npm run test:release` requires
+PHP CLI and the Playwright browsers. It starts an isolated loopback receiver
+and exercises current, previous and original PHP scripts, then runs the two
+production PWA journeys. The required PR Gate runs the same command. The
+Playwright reports keep the test titles, projects and outcomes in
+`playwright-report/`, with failure traces in `test-results/`.
 The [travel reliability closure](docs/travel-reliability-closure.md) lists the
 focused proof route for Stop identity, plan revisions and photo originals.
+
+### Tickets and documents
+
+Open the covered ride in Before you go to change its times. Use **Open shared
+ticket** to change its payment, reference or return coverage. The return ride
+can arrive after midnight without moving the outbound leave-by time.
+
+In Tickets and documents, **Manage** shows where a file is used. **Choose
+replacement** moves those matches to a new file and keeps the previous
+original with the trip. **Take off** removes one match. **Delete document**
+removes the original from the trip and synced devices after confirmation.
 
 ### On the iPhone (what emulation can't show)
 

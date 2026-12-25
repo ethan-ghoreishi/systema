@@ -534,11 +534,113 @@ test('documents and their links survive the NAS, a move on one device and an unl
   expect((await documents(phone)).docs.map((d) => d.id)).toEqual([t.ticket, t.shot]);
   expect(await documents(mac)).toEqual(await documents(phone));
 
-  // With no use anywhere else, the deletion reaches the other device.
+  const early = await phone.evaluate(async () =>
+    Array.from(new Uint8Array(await (await (window as any).m.buildZipBackup()).arrayBuffer())),
+  );
+  const corrected = Buffer.concat([TICKET, Buffer.from('\n% corrected copy\n')]);
+  const before = await documents(phone);
+  const replacement = await phone.evaluate(
+    async ({ t, bytes }) => {
+      const m = (window as any).m;
+      const selected = { tripId: t.trip, targets: [{ kind: 'need', ref: 'flight:outbound' }] };
+      await m.replaceDocument(
+        t.ticket,
+        selected,
+        new File([new Uint8Array(bytes)], 'Corrected.pdf'),
+      );
+      return (await m.tripDocuments(t.trip)).find(
+        (d: { name: string }) => d.name === 'Corrected.pdf',
+      ).id;
+    },
+    { t, bytes: Array.from(corrected) },
+  );
+  nas.failPhotos.set(replacement, 503);
+  await sync(phone);
+  expect(nas.latest().photosMeta.map((p: { id: string }) => p.id)).toContain(replacement);
+  expect(nas.photos.has(replacement)).toBe(false);
+  await sync(mac);
+  expect((await documents(mac)).docs).toEqual(before.docs);
+  expect((await documents(mac)).links).not.toContain(`${t.ticket} need flight:outbound`);
+
+  nas.failPhotos.delete(replacement);
+  await phone.evaluate(() => (window as any).m.nasBackup.retryFailed());
+  await sync(phone);
+  await sync(mac);
+  expect(nas.photos.get(replacement)).toEqual(corrected);
+  const after = await documents(mac);
+  expect(after.docs.find((d) => d.id === replacement)?.sha).toBe(sha(corrected));
+  expect(after.links.filter((l) => l.startsWith(replacement))).toEqual([
+    `${replacement} need flight:outbound`,
+  ]);
+  expect(after.links.some((l) => l.startsWith(t.ticket))).toBe(false);
+  expect(await documents(phone)).toEqual(after);
+  await mac.evaluate(async (bytes) => {
+    const m = (window as any).m;
+    const read = await m.readBackupFile(new Blob([new Uint8Array(bytes)]));
+    await m.importBackup(read.backup, read.files);
+  }, early);
+  expect(await documents(mac)).toEqual(after);
+
+  // With no use anywhere else, a deliberate deletion reaches the other device.
   await phone.evaluate((id) => (window as any).m.deleteDocument(id), t.ticket);
   await sync(phone);
   await sync(mac);
-  expect((await documents(mac)).docs.map((d) => d.id)).toEqual([t.shot]);
+  expect((await documents(mac)).docs.map((d) => d.id)).toEqual([t.shot, replacement]);
+});
+
+test('the document-aware baseline writes back without losing either original or reviving moved matches', async ({
+  makeContext,
+}, info) => {
+  test.skip(info.project.name !== 'chromium', 'one engine is enough to run the baseline writer');
+  test.setTimeout(120_000);
+  const baseline = await priorRelease('fe0a6fe90bf631c6a2cdadf21f0b01cd0b0fc17d');
+  if (!baseline)
+    throw new Error('The document-aware writer needs the lane baseline in Git history.');
+  try {
+    const nas = new FakeNas();
+    const current = await device(makeContext, nas);
+    const t = await seedDocuments(current);
+    await current.evaluate(
+      async ({ t, bytes }) => {
+        const m = (window as any).m;
+        const booking = { kind: 'need', ref: `flight:${t.verona}` };
+        const payment = { kind: 'expense', ref: t.expense };
+        await m.linkDocument(t.ticket, booking);
+        await m.linkDocument(t.ticket, payment);
+        await m.replaceDocument(
+          t.ticket,
+          { tripId: t.trip, targets: [booking, payment] },
+          new File([new Uint8Array(bytes)], 'Replacement.pdf'),
+        );
+      },
+      { t, bytes: Array.from(Buffer.concat([TICKET, Buffer.from('\n% replacement\n')])) },
+    );
+    const expected = await documents(current);
+    expect(expected.docs).toHaveLength(3);
+    expect(expected.links).toHaveLength(2);
+    expect((await sync(current)).ok).toBe(true);
+
+    const old = await device(makeContext, nas, baseline.url);
+    expect(await old.evaluate(() => typeof (window as any).m.addDocuments)).toBe('function');
+    expect(await old.evaluate(() => typeof (window as any).m.replaceDocument)).toBe('undefined');
+    expect((await sync(old)).ok).toBe(true);
+    expect(await documents(old)).toEqual(expected);
+    await old.evaluate(
+      (id) => (window as any).m.updateTrip(id, { planText: 'Edited on baseline' }),
+      t.trip,
+    );
+    expect((await sync(old)).ok).toBe(true);
+    expect((await sync(current)).ok).toBe(true);
+    expect(await documents(current)).toEqual(expected);
+    expect(
+      await current.evaluate(
+        async (id) => (await (window as any).m.db.trips.get(id)).planText,
+        t.trip,
+      ),
+    ).toBe('Edited on baseline');
+  } finally {
+    baseline.close();
+  }
 });
 
 test('a link taken off or moved stays that way when an earlier backup or snapshot is restored', async ({
@@ -626,7 +728,7 @@ test('the previous writer retains offline edits until it can restore and sync li
   test.setTimeout(120_000);
   test.skip(info.project.name !== 'chromium', 'one engine is enough to run another release');
   const prior = await priorRelease();
-  test.skip(!prior, 'the previous release is not in this checkout');
+  if (!prior) throw new Error('The previous writer needs a checkout with full Git history.');
   try {
     const nas = new FakeNas();
     nas.version = 3;
@@ -737,7 +839,7 @@ test('the previous release cannot drop an original nobody holds yet, through a f
   test.setTimeout(120_000);
   test.skip(info.project.name !== 'chromium', 'one engine is enough to run another release');
   const prior = await priorRelease();
-  test.skip(!prior, 'the previous release is not in this checkout (shallow clone)');
+  if (!prior) throw new Error('The previous writer needs a checkout with full Git history.');
   try {
     // A receiver from before version 4, which takes any list it is sent.
     const nas = new FakeNas();

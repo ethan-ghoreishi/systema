@@ -120,6 +120,13 @@ test('departure details prefill Price it; return tickets keep their two timetabl
   page,
 }) => {
   const { id } = await seed(page);
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const trip = (await db.trips.get(id))!;
+    await db.trips.update(id, {
+      homeward: { ...trip.homeward, at: '2027-02-13T22:00', tz: 'Europe/London', hub: 'STN' },
+    });
+  }, id);
   await page.goto(`/#/trip/${id}/edit`);
   await page.getByRole('button', { name: /Flight out ·/ }).click();
   await page.getByLabel('By', { exact: true }).fill('National Express');
@@ -138,56 +145,111 @@ test('departure details prefill Price it; return tickets keep their two timetabl
   await page.getByLabel('The same ticket covers the way back.', { exact: false }).check();
   await page.getByLabel('What it cost, for everyone').fill('22');
   await save(page);
-  await expect(need(page, 'Getting to STN')).toContainText('£22');
-  await need(page, 'Getting to STN').getByRole('button').click();
+  await expect(page.getByRole('alert')).toContainText('already has a ticket of its own');
   await expect(page.getByLabel('What it cost, for everyone')).toHaveValue('22');
-  await expect(
-    page.getByLabel('The same ticket covers the way back.', { exact: false }),
-  ).toBeChecked();
-  await page.getByLabel('What it cost, for everyone').fill('24');
-  await page.getByLabel('…and arrives', { exact: true }).fill('');
-  await save(page);
-  const result = await page.evaluate(async (id) => {
-    const { db } = await import('/src/lib/db.ts');
-    return {
-      trip: await db.trips.get(id),
-      rows: await db.expenses
+  const state = () =>
+    page.evaluate(async (id) => {
+      const { db } = await import('/src/lib/db.ts');
+      const { homeJourney, tripDepartures } = await import('/src/lib/readiness.ts');
+      const trip = (await db.trips.get(id))!;
+      const rows = await db.expenses
         .where('tripId')
         .equals(id)
         .filter((e) => !e.skeleton)
-        .toArray(),
-    };
+        .toArray();
+      const cities = await db.cities.where('tripId').equals(id).toArray();
+      return {
+        outbound: trip.outbound,
+        homeward: trip.homeward,
+        rows,
+        homeAt: homeJourney(trip)?.homeAt,
+        leaveBy: tripDepartures(trip, cities, rows)[0].leaveBy,
+      };
+    }, id);
+  expect((await state()).rows).toHaveLength(0);
+  // The separate reservation is cleared deliberately before joining the purchase.
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const trip = (await db.trips.get(id))!;
+    await db.trips.update(id, { homeward: { ...trip.homeward, transferRef: undefined } });
   }, id);
-  expect(result.trip!.outbound).toMatchObject({
-    transport: 'National Express',
-    transferAt: '04:00',
-    transferRef: 'COACH-RETURN',
-  });
-  expect(result.trip!.outbound!.transferArr).toBeUndefined();
-  expect(result.trip!.homeward).toMatchObject({
-    transport: 'Train',
-    transferAt: '22:30',
-    transferArr: '23:15',
-    transferRef: 'HOME',
-    coveredBy: 'transfer-uk:out',
-  });
-  expect(result.rows).toHaveLength(1);
-  expect(result.rows[0]).toMatchObject({
-    amountGBP: 24,
+  await save(page);
+  await expect(need(page, 'Getting to STN')).toContainText('£22');
+  const ticket = await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { addDocuments } = await import('/src/lib/attachments.ts');
+    const trip = (await db.trips.get(id))!;
+    // An older record can carry a reference on the covered ride.
+    await db.trips.update(id, { homeward: { ...trip.homeward, transferRef: 'HISTORICAL' } });
+    const { ids } = await addDocuments(
+      id,
+      [new File(['%PDF-1.4'], 'Return.pdf')],
+      [{ kind: 'need', ref: 'transfer-uk:out' }],
+    );
+    return ids[0];
+  }, id);
+  expect(ticket).toBeTruthy();
+  const before = await state();
+  expect(before.rows).toHaveLength(1);
+  expect(before.rows[0]).toMatchObject({
+    amountGBP: 22,
     description: 'Airport transfer (UK) (Return)',
   });
-  // Editing the covered journey opens the original ticket, preventing a second payment.
-  await need(page, 'Getting home from the airport').getByRole('button').click();
+  await need(page, 'Getting home from STN')
+    .getByRole('button', { name: /: Edit/ })
+    .click();
+  await expect(page.getByRole('dialog', { name: 'Getting home from STN' })).toBeVisible();
+  await expect(page.getByLabel('It leaves at')).toHaveValue('22:30');
+  await expect(page.getByLabel('What it cost, for everyone')).toHaveCount(0);
+  await expect(
+    page
+      .getByRole('dialog', { name: 'Getting home from STN' })
+      .getByRole('button', { name: 'Open Return.pdf', exact: true }),
+  ).toBeVisible();
+  await page.getByLabel('It leaves at').fill('23:40');
+  await page.getByLabel('…and arrives', { exact: true }).fill('00:35');
+  await save(page);
+  await expect(page.getByRole('dialog', { name: 'Getting home from STN' })).toHaveCount(0);
+  await page.reload();
+  await sorted(page);
+  expect(await state()).toMatchObject({
+    outbound: before.outbound,
+    rows: before.rows,
+    homeward: {
+      ...before.homeward,
+      transferAt: '23:40',
+      transferArr: '00:35',
+      transferRef: 'HISTORICAL',
+      coveredBy: 'transfer-uk:out',
+    },
+    homeAt: Date.parse('2027-02-14T00:35:00Z'),
+    leaveBy: before.leaveBy,
+  });
+  await expect(page.getByRole('region', { name: 'Next departure' })).toContainText(
+    /home at .*00:35/,
+  );
+
+  await need(page, 'Getting home from STN')
+    .getByRole('button', { name: /: Edit/ })
+    .click();
+  await page.getByRole('button', { name: 'Open shared ticket' }).click();
   await expect(page.getByRole('dialog', { name: 'Getting to STN' })).toBeVisible();
-  await expect(page.getByLabel('What it cost, for everyone')).toHaveValue('24');
+  await expect(page.getByLabel('What it cost, for everyone')).toHaveValue('22');
   await page.getByLabel('The same ticket covers the way back.', { exact: false }).uncheck();
   await save(page);
-  expect(
-    await page.evaluate(async (id) => {
-      const { db } = await import('/src/lib/db.ts');
-      return (await db.trips.get(id))!.homeward!.coveredBy;
-    }, id),
-  ).toBeUndefined();
+  const split = await state();
+  expect(split.homeward?.coveredBy).toBeUndefined();
+  expect(split.homeward).toMatchObject({
+    transferAt: '23:40',
+    transferArr: '00:35',
+    transferRef: 'HISTORICAL',
+  });
+  expect(split.rows.map(({ id, amountGBP }) => ({ id, amountGBP }))).toEqual([
+    { id: before.rows[0].id, amountGBP: 22 },
+  ]);
+  await page.clock.setFixedTime(new Date('2027-02-14T00:10:00Z'));
+  await page.goto('/');
+  await expect(page.locator('.trip-card')).toContainText('Home about 00:35');
 });
 
 test('Expenses offers the quote, keeps a reference-only save unpaid, and purchases into the same row', async ({
@@ -1103,6 +1165,162 @@ test('a document saved before it is placed opens from the trip, the booking and 
   await expect(page.locator('.pack-preview')).not.toContainText(/IMG_0042|till\.png|middle ticket/);
 });
 
+test('managing a shared document preserves its booking and expense through replacement and deletion', async ({
+  page,
+  context,
+}) => {
+  const { id } = await seed(page);
+  const original = await page.evaluate(
+    async ({ id, bytes }) => {
+      const { db } = await import('/src/lib/db.ts');
+      const { tripNeeds, bookNeed } = await import('/src/lib/needs.ts');
+      const { addDocuments, unlinkDocument } = await import('/src/lib/attachments.ts');
+      const trip = (await db.trips.get(id))!;
+      const cities = await db.cities.where('tripId').equals(id).toArray();
+      const rows = await db.expenses.where('tripId').equals(id).toArray();
+      const need = tripNeeds(trip, cities, rows, []).find((n) => n.key === 'flight:outbound')!;
+      const { expenseId } = await bookNeed(trip, need, { amountGBP: 61, ref: 'ORIGINAL' });
+      if (!expenseId) throw new Error('Expected the one payment for this booking');
+      const {
+        ids: [docId],
+      } = await addDocuments(
+        id,
+        [new File([new Uint8Array(bytes)], 'Original.pdf', { type: 'application/pdf' })],
+        [{ kind: 'need', ref: need.key }],
+      );
+      // This is how a legacy receipt expressed the expense match before link rows.
+      await db.photos.update(docId, { expenseId });
+      await unlinkDocument(docId, { kind: 'need', ref: 'transfer-uk:back' });
+      return { docId, expenseId };
+    },
+    { id, bytes: Array.from(ticketPdf.buffer) },
+  );
+  const corrected = {
+    ...ticketPdf,
+    name: 'Corrected.pdf',
+    buffer: Buffer.concat([ticketPdf.buffer, Buffer.from('\n% corrected copy\n')]),
+  };
+  const selection = () =>
+    page.evaluate(async (id) => {
+      const { targetsOf, tripDocLinks, tripDocuments } = await import('/src/lib/attachments.ts');
+      const links = await tripDocLinks(id);
+      return (await tripDocuments(id)).map((doc) => ({
+        id: doc.id,
+        name: doc.name,
+        targets: targetsOf(doc, links),
+      }));
+    }, id);
+  const oldMatches = [
+    { kind: 'need' as const, ref: 'flight:outbound' },
+    { kind: 'expense' as const, ref: original.expenseId },
+  ];
+  const old = [{ id: original.docId, name: 'Original.pdf', targets: oldMatches }];
+  expect(await selection()).toEqual(old);
+  await page.goto(`/#/trip/${id}/plan`);
+  const docs = page.getByRole('region', { name: 'Tickets and documents' });
+  await docs.getByRole('button', { name: 'Manage or match Original.pdf' }).click();
+  await expect(docs.getByText('Ticket out', { exact: true }).first()).toBeVisible();
+  const pick = docs.getByLabel('Choose replacement');
+  const replace = docs.getByRole('button', { name: 'Replace document', exact: true });
+  await pick.setInputFiles(corrected);
+  await docs.getByRole('button', { name: 'Cancel replacement' }).click();
+  expect(await selection()).toEqual(old);
+  await pick.setInputFiles({
+    name: 'Invalid.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('not a PDF'),
+  });
+  await replace.click();
+  await expect(docs.getByRole('alert')).toContainText('is not a picture or a PDF');
+  expect(await selection()).toEqual(old);
+
+  await pick.setInputFiles(corrected);
+  await page.evaluate(async (docId) => {
+    const { linkDocument } = await import('/src/lib/attachments.ts');
+    await linkDocument(docId, { kind: 'need', ref: 'transfer-uk:out' });
+  }, original.docId);
+  await replace.click();
+  await expect(docs.getByRole('alert')).toContainText('The matches changed');
+  expect(await selection()).toHaveLength(1);
+  await docs.getByRole('button', { name: /Take Original.pdf off Getting to STN/ }).click();
+  expect(await selection()).toEqual(old);
+
+  await page.evaluate(async () => {
+    const { db } = await import('/src/lib/db.ts');
+    let writes = 0;
+    const fail = (key: string) => {
+      if (key.startsWith('doc-link:') && ++writes === 2) {
+        db.kv.hook('creating').unsubscribe(fail);
+        throw new Error('Synthetic second link write failed');
+      }
+    };
+    db.kv.hook('creating', fail);
+  });
+  await pick.setInputFiles(corrected);
+  await replace.click();
+  await expect(docs.getByRole('alert')).toContainText('Synthetic second link write failed');
+  expect(await selection()).toEqual(old);
+  await replace.click();
+  await expect(docs.getByRole('status')).toContainText('Original.pdf, is still with the trip');
+  const moved = await selection();
+  expect(moved).toEqual([
+    { id: original.docId, name: 'Original.pdf', targets: [] },
+    { id: expect.any(String), name: 'Corrected.pdf', targets: oldMatches },
+  ]);
+  expect(moved[1].id).not.toBe(original.docId);
+  const staleDelete = await page.evaluate(
+    async ({ id, docId, targets }) => {
+      const { deleteDocument } = await import('/src/lib/attachments.ts');
+      return deleteDocument(docId, { tripId: id, targets }).then(
+        () => '',
+        (err: Error) => err.message,
+      );
+    },
+    { id, docId: original.docId, targets: old[0].targets },
+  );
+  expect(staleDelete).toContain('The matches changed');
+
+  await sorted(page);
+  // Playwright's WebKit offline switch also blocks blob: reads. Block only
+  // real network requests there so the same saved-byte reader can be exercised.
+  const network = /^https?:/;
+  if (test.info().project.name === 'mobile-safari')
+    await page.route(network, (route) => route.abort());
+  else await context.setOffline(true);
+  const viewer = page.getByRole('dialog', { name: 'Document' });
+  const read = async (button: string, bytes: Buffer) => {
+    await page.getByRole('button', { name: button, exact: true }).click();
+    const link = viewer.getByRole('link', { name: 'Open the PDF' });
+    await expect(link).toBeVisible();
+    const href = await link.getAttribute('href');
+    const got = await page.evaluate(
+      async (u) => Array.from(new Uint8Array(await (await fetch(u!)).arrayBuffer())),
+      href,
+    );
+    expect(got).toEqual(Array.from(bytes));
+    await viewer.getByRole('button', { name: 'Close document' }).click();
+  };
+  await read('Open Corrected.pdf for Ticket out', corrected.buffer);
+  await read('Open Original.pdf', ticketPdf.buffer);
+  if (test.info().project.name === 'mobile-safari') await page.unroute(network);
+  else await context.setOffline(false);
+  await page.getByRole('link', { name: 'Expenses', exact: true }).click();
+  await page
+    .locator('.expense-row:not(.expense-row--skeleton)', { hasText: 'Outbound flight' })
+    .click();
+  await read('Open Corrected.pdf', corrected.buffer);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('link', { name: 'Plan', exact: true }).click();
+  await docs.getByRole('button', { name: 'Manage or match Corrected.pdf' }).click();
+  page.once('dialog', async (d) => {
+    expect(d.message()).toContain('It is used by Ticket out and Outbound flight, £61.00');
+    await d.accept();
+  });
+  await docs.getByRole('button', { name: 'Delete document' }).click();
+  await expect(docs.getByRole('status')).toHaveText('Document deleted.');
+  expect(await selection()).toEqual(moved.slice(0, 1));
+});
+
 test('a failed save of documents keeps what was saved and offers the rest again', async ({
   page,
 }) => {
@@ -1484,6 +1702,47 @@ test('Add expense for a booking fills the row waiting for it, and never pays for
   await expect(sheet.getByText('already has a payment in Expenses')).toBeVisible();
   await expect(sheet.getByLabel('Amount (GBP)')).toHaveValue('70');
   expect(await rows()).toEqual([{ skeleton: false, amountGBP: 64 }]);
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const trip = (await db.trips.get(id))!;
+    await db.trips.update(id, { homeward: { ...trip.homeward, transferRef: undefined } });
+  }, id);
+  await add('17');
+  await sheet.getByLabel('Pays for').selectOption('transfer-uk:back');
+  const result = await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    const { bookNeed, tripNeeds } = await import('/src/lib/needs.ts');
+    const trip = (await db.trips.get(id))!;
+    const legs = await db.cities.where('tripId').equals(id).toArray();
+    const rows = await db.expenses.where('tripId').equals(id).toArray();
+    const needs = tripNeeds(trip, legs, rows, []);
+    const before = needs.find((n) => n.key === 'transfer-uk:back')!;
+    const { expenseId } = await bookNeed(trip, needs.find((n) => n.key === 'transfer-uk:out')!, {
+      amountGBP: 22,
+      bothWays: true,
+    });
+    const staleWrite = await bookNeed(trip, before, { amountGBP: 17, transferAt: '23:45' }).then(
+      () => '',
+      (err: Error) => err.message,
+    );
+    return { expenseId, staleWrite };
+  }, id);
+  expect(result.staleWrite).toContain('shared ticket');
+  await expect(sheet.locator('#pays-for option[value="transfer-uk:back"]')).toHaveCount(0);
+  await save(page);
+  await expect(sheet.getByRole('alert')).toContainText('That journey is on a shared ticket');
+  await expect(sheet.getByLabel('Amount (GBP)')).toHaveValue('17');
+  const stored = await page.evaluate(async (id) => {
+    const { db } = await import('/src/lib/db.ts');
+    return {
+      at: (await db.trips.get(id))?.homeward?.transferAt,
+      rows: (await db.expenses.where('tripId').equals(id).toArray())
+        .filter((e) => !e.skeleton && e.need?.startsWith('transfer-uk:'))
+        .map(({ id, amountGBP }) => ({ id, amountGBP })),
+    };
+  }, id);
+  expect(stored).toEqual({ at: '22:30', rows: [{ id: result.expenseId, amountGBP: 22 }] });
 });
 
 // ---- What a booking or an expense sheet saves, and when ----

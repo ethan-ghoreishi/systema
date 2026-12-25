@@ -15,6 +15,7 @@
     deleteDocument,
     documentsFor,
     linkDocument,
+    replaceDocument,
     targetsOf,
     tripDocLinks,
     tripDocuments,
@@ -46,12 +47,14 @@
     target,
     draft = $bindable(),
     disabled = false,
+    readOnly = false,
   }: {
     trip: Trip;
     cities: City[];
     target?: DocTarget;
     draft?: DocDraft;
     disabled?: boolean;
+    readOnly?: boolean;
   } = $props();
 
   const docsQ = liveQuery(() => tripDocuments(trip.id));
@@ -61,8 +64,9 @@
   const docs = $derived($docsQ ?? []);
   const links = $derived($linksQ ?? []);
   const expenses = $derived(realExpenses($expensesQ ?? []));
+  const allNeeds = $derived(tripNeeds(trip, cities, $expensesQ ?? [], $stopsQ ?? []));
   const needs = $derived(
-    tripNeeds(trip, cities, $expensesQ ?? [], $stopsQ ?? []).filter(
+    allNeeds.filter(
       // The ticket home is filed under the place it leaves, so it needs one.
       (n) => n.book && !n.coveredBy && (n.key !== 'flight:inbound' || n.docKey),
     ),
@@ -106,7 +110,7 @@
     d.name?.trim() || `Saved ${wallLabel(instantToWall(d.createdAt), { weekday: false })}`;
 
   const needLabel = (ref: string) => {
-    const n = needs.find((x) => needDocRef(x) === ref || x.key === ref);
+    const n = allNeeds.find((x) => needDocRef(x) === ref || x.key === ref);
     return n ? n.label : 'A booking no longer in the trip';
   };
   const expenseLabel = (id: string) => {
@@ -116,12 +120,11 @@
     return `${e.description || e.subcategory}, ${amount}`;
   };
   const targetLabel = (t: DocTarget) =>
-    t.kind === 'need' ? needLabel(t.ref) : expenseLabel(t.ref);
-  // A payment deleted elsewhere leaves nothing to name: not shown as a match.
-  const matches = (d: Photo) => targetsOf(d, links).filter((t) => targetLabel(t));
+    t.kind === 'need' ? needLabel(t.ref) : expenseLabel(t.ref) || 'An earlier payment';
 
   let opened = $state<Photo | null>(null);
   let matching = $state<string | null>(null);
+  let replacement = $state.raw<{ file: File; doc: Photo; targets: DocTarget[] } | null>(null);
   let status = $state('');
   let error = $state('');
   let busy = $state(false);
@@ -198,7 +201,7 @@
   }
 
   function removeOriginal(d: Photo) {
-    const used = matches(d);
+    const used = targetsOf(d, links);
     if (
       !confirm(
         `Delete ${title(d)} permanently? ${used.length ? `It is used by ${used.map(targetLabel).join(' and ')}. ` : ''}It goes from every synced device and from later backups. Save a separate copy first if you may need it.`,
@@ -206,15 +209,34 @@
     )
       return;
     void act(async () => {
-      await deleteDocument(d.id);
+      await deleteDocument(d.id, { tripId: trip.id, targets: used });
       if (matching === d.id) matching = null;
+      replacement = null;
       return 'Document deleted.';
+    });
+  }
+
+  function pickReplacement(d: Photo, e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) replacement = { file, doc: d, targets: targetsOf(d, links) };
+  }
+
+  function replaceOriginal() {
+    if (!replacement) return;
+    const { file, doc, targets } = replacement;
+    void act(async () => {
+      await replaceDocument(doc.id, { tripId: trip.id, targets }, file);
+      replacement = null;
+      matching = null;
+      return `${file.name} saved. The previous file, ${title(doc)}, is still with the trip.`;
     });
   }
 </script>
 
 {#snippet row(d: Photo)}
-  {@const used = matches(d)}
+  {@const used = targetsOf(d, links)}
   <li class="doc">
     <button
       class="doc-open"
@@ -242,24 +264,32 @@
         <span class="doc-name">{title(d)}</span>
         {#if !target && !draft}
           <span class="hint"
-            >{used.length ? `For ${used.map(targetLabel).join(' · ')}` : 'Not matched yet'}</span
+            >{used.length
+              ? `For ${used.map(targetLabel).join(' · ')}`
+              : links.some((l) => l.docId === d.id && l.off)
+                ? 'Kept with the trip'
+                : 'Not matched yet'}</span
           >
         {/if}
       </span>
     </button>
-    {#if target || draft}
+    {#if !readOnly && (target || draft)}
       <button
         class="btn btn--ghost btn--sm"
         aria-label={`Take off ${title(d)}`}
         disabled={disabled || busy}
         onclick={() => takeOff(d)}>Take off</button
       >
-    {:else}
+    {:else if !readOnly}
       <button
         class="btn btn--ghost btn--sm"
         aria-expanded={matching === d.id}
-        aria-label={`Match ${title(d)}`}
-        onclick={() => (matching = matching === d.id ? null : d.id)}>Match</button
+        aria-label={`Manage or match ${title(d)}`}
+        disabled={busy}
+        onclick={() => {
+          replacement = null;
+          matching = matching === d.id ? null : d.id;
+        }}>Manage</button
       >
     {/if}
   </li>
@@ -294,6 +324,27 @@
           </optgroup>
         {/if}
       </select>
+      <label class="btn btn--ghost doc-add" class:btn--disabled={busy}>
+        Choose replacement
+        <input
+          class="doc-input"
+          type="file"
+          accept="image/*,application/pdf,.pdf"
+          disabled={busy}
+          onchange={(e) => pickReplacement(d, e)}
+        />
+      </label>
+      {#if replacement?.doc.id === d.id}
+        <p class="hint">
+          Move the matches to {replacement.file.name}. {title(d)} stays with the trip.
+        </p>
+        <button class="btn btn--primary btn--sm" disabled={busy} onclick={replaceOriginal}
+          >Replace document</button
+        >
+        <button class="btn btn--ghost btn--sm" disabled={busy} onclick={() => (replacement = null)}
+          >Cancel replacement</button
+        >
+      {/if}
       <button class="btn btn--danger btn--sm" disabled={busy} onclick={() => removeOriginal(d)}
         ><Icon name="trash" size={16} /> Delete document</button
       >
@@ -335,27 +386,29 @@
       >Try the rest again ({waiting.length})</button
     >
   {/if}
-  <label class="btn btn--ghost doc-add" class:btn--disabled={disabled || busy}>
-    <Icon name="plus" size={18} /> Add a ticket or receipt
-    <input
-      class="doc-input"
-      type="file"
-      accept="image/*,application/pdf,.pdf"
-      multiple
-      disabled={disabled || busy}
-      onchange={picked}
-    />
-  </label>
-  {#if others.length}
-    <select
-      class="field"
-      aria-label="Use one already saved"
-      disabled={disabled || busy}
-      onchange={chooseOther}
-    >
-      <option value="">Use one already saved with this trip…</option>
-      {#each others as d (d.id)}<option value={d.id}>{title(d)}</option>{/each}
-    </select>
+  {#if !readOnly}
+    <label class="btn btn--ghost doc-add" class:btn--disabled={disabled || busy}>
+      <Icon name="plus" size={18} /> Add a ticket or receipt
+      <input
+        class="doc-input"
+        type="file"
+        accept="image/*,application/pdf,.pdf"
+        multiple
+        disabled={disabled || busy}
+        onchange={picked}
+      />
+    </label>
+    {#if others.length}
+      <select
+        class="field"
+        aria-label="Use one already saved"
+        disabled={disabled || busy}
+        onchange={chooseOther}
+      >
+        <option value="">Use one already saved with this trip…</option>
+        {#each others as d (d.id)}<option value={d.id}>{title(d)}</option>{/each}
+      </select>
+    {/if}
   {/if}
 </div>
 

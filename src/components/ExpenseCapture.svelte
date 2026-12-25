@@ -356,11 +356,15 @@
         // One row per purchase: what it now pays for may already have one —
         // the row waiting for it (filled, never joined by a second), or a
         // payment entered meanwhile (refused: it is that one to edit).
-        const chosen = paysFor ? await needNow(paysFor) : undefined;
+        const chosen = paysFor || (paysFor === null && expense?.need) ? await needNow() : undefined;
         if (paysFor && !chosen) throw new Error('That booking is no longer part of the trip');
         if (paysFor && chosen?.need.departureKey !== paysForDeparture)
           throw new Error(
             'That journey changed since it was chosen. Choose what this pays for again',
+          );
+        if (chosen?.need.coveredBy)
+          throw new Error(
+            'That journey is on a shared ticket. Open that ticket to change the purchase',
           );
         const settled = chosen?.row;
         if (settled && settled.id !== expense?.id && isPayment(settled))
@@ -409,14 +413,18 @@
   }
 
   /** A booking as it stands, with the payment or waiting row it has; read inside the save. */
-  async function needNow(key: string) {
+  async function needNow() {
     const [t, legs, rows, stops] = await Promise.all([
       db.trips.get(trip.id),
       db.cities.where('tripId').equals(trip.id).toArray(),
       db.expenses.where('tripId').equals(trip.id).toArray(),
       db.stops.where('tripId').equals(trip.id).toArray(),
     ]);
-    const need = t && tripNeeds(t, legs, rows, stops).find((x) => x.key === key && x.book);
+    if (!t) return;
+    const needs = tripNeeds(t, legs, rows, stops);
+    const need = paysFor
+      ? needs.find((x) => x.key === paysFor && x.book)
+      : expense && needForRow(needs, expense);
     return need ? { need, row: expenseForNeed(rows, need) } : undefined;
   }
 
