@@ -415,6 +415,24 @@ below, including first-attempt status and retries.
 | Frozen previous writer cannot drop a pending original                      | the previous release cannot drop an original nobody holds yet, through a file or any receiver                                                           | Chromium                   |
 | Production update and cold offline opening                                 | an update waits while an expense is being entered, then applies on Home / saved tickets reopen from a booking and an expense after a cold start offline | Chromium                   |
 
+Local proof for implementation `4abf538298b645f5b621927bdc05a6829155f813`
+used Node 24.21.0 and Playwright 1.61.1 on macOS.
+
+- The focused report `playwright-report/focused-node24.json` records 12
+  Chromium passes and nine iPhone-profile WebKit passes. The three older-writer
+  cases passed in Chromium and were intentionally skipped in WebKit. There
+  were no retries. Chromium used the offline switch. The WebKit test blocked
+  HTTP and HTTPS requests after its offline switch produced internal errors on
+  local Blob reads in the first probe.
+- `npm run test:release` on that commit passed all 42 PHP cases, 14 in each
+  project, and both production Chromium PWA cases. There were no skips or
+  retries. The receiver tests used temporary loopback storage.
+- Disposable controls rejected a malformed file through `npm run lint`, a
+  missing PHP binary, a PHP server that could not bind, a wholly skipped
+  receiver suite and a failing assertion after the real PWA offline checks.
+  The workflow checks confirmed the release exit is blocking and that only
+  main can reach the Pages build and deployment jobs.
+
 Before the transition merge, the owner confirms main requires a PR with zero
 additional GitHub approvals, no bypass, an up-to-date branch and the required
 Actions-sourced `prismatica-gate` check with administrators included. Verify
