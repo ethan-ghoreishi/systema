@@ -44,9 +44,15 @@
     need,
     onClose,
     onDone,
-  }: { trip: Trip; need: Need; onClose: () => void; onDone: (message: string) => void } = $props();
+  }: {
+    trip: Trip;
+    need: Need;
+    onClose: (purchase?: Need) => void;
+    onDone: (message: string) => void;
+  } = $props();
 
   let dialogEl: HTMLDialogElement;
+  let purchaseToOpen: Need | undefined;
   onMount(() => dialogEl.showModal());
 
   // The row this need already has, for the quote and for anything recorded.
@@ -67,6 +73,7 @@
           partySize: current.partySize,
           cities,
           docRef: needDocRef(currentNeed),
+          purchase: all.find((n) => n.key === currentNeed.coveredBy),
           // Any other ticket this one could be part of — not one that is
           // itself part of this — named by the departure it is for.
           otherTickets: all
@@ -121,12 +128,13 @@
     quoteMatchesParty(openedRow?.quote, context?.partySize ?? trip.partySize),
   );
   const isTicket = $derived(need.kind === 'flight');
+  const journeyOnly = $derived(!!need.book?.asksTransport && !!need.coveredBy);
   // On another ticket there is nothing of its own to pay for or be given a
   // reference for, so those fields go — and what is off the screen decides
   // nothing (see `money` and save).
   // A reference of its own says it is not on another ticket, so while one is
   // there the choice isn't: it has to be seen, and taken out, first.
-  const onOther = $derived(isTicket && !!ticketBy && !ref.trim());
+  const onOther = $derived(journeyOnly || (isTicket && !!ticketBy && !ref.trim()));
   const recordingPayment = $derived(!onOther && (!quotedUnpaid || recordPayment));
   function changeCurrency(e: Event) {
     currency = (e.currentTarget as HTMLSelectElement).value;
@@ -311,6 +319,10 @@
       const tables = [db.trips, db.cities, db.stops, db.expenses, db.photos, db.kv];
       const { expenseId, need: saved } = await db.transaction('rw', tables, async () => {
         const booked = await bookNeed(trip, need, input(mins));
+        if (docsChanged && need.book?.asksTransport && booked.need.coveredBy)
+          throw new Error(
+            'This journey is on a shared ticket. Open that ticket to change its documents.',
+          );
         // Filed under the departure as it stands after the save.
         const target = { kind: 'need' as const, ref: needDocRef(booked.need) };
         await putDocuments(picked, [target]);
@@ -339,14 +351,12 @@
   /** What the form says, as bookNeed takes it. */
   function input(mins: number) {
     const journey: Partial<BookingFields> = {
-      ref: ref.trim(),
       place: place.trim(),
       transport: transport.trim(),
       journeyMin: journeyMin.trim() && Number.isFinite(mins) && mins >= 0 ? mins : null,
       transferAt: transferAt.trim(),
       transferArr: transferArr.trim(),
-      payOnDay,
-      bothWays,
+      ...(!journeyOnly ? { ref: ref.trim(), payOnDay, bothWays } : {}),
       ...(isTicket
         ? {
             ticketBy: onOther ? ticketBy : '',
@@ -390,7 +400,7 @@
   class="modal"
   aria-labelledby="booking-title"
   bind:this={dialogEl}
-  onclose={onClose}
+  onclose={() => onClose(purchaseToOpen)}
   oncancel={(e) => {
     if (saving) e.preventDefault();
   }}
@@ -414,6 +424,21 @@
       {/if}
       {#if prefilled}
         {#if error}<p role="alert" class="hint hint--warn">{error}</p>{/if}
+
+        {#if journeyOnly}
+          <p class="hint">This journey is on the same return ticket.</p>
+          {#if context?.purchase}
+            <button
+              class="btn btn--ghost btn--sm"
+              disabled={saving}
+              onclick={() => {
+                if (changed && !confirm('Leave this journey without saving your changes?')) return;
+                purchaseToOpen = context?.purchase;
+                dialogEl.close();
+              }}>Open shared ticket</button
+            >
+          {/if}
+        {/if}
 
         {#if isTicket && context?.otherTickets.length && (!row || row.skeleton)}
           <label class="label" for="book-ticket">This journey is on</label>
@@ -583,16 +608,22 @@
               bind:value={journeyMin}
             />
           {/if}
-          <label class="switch">
-            <input type="checkbox" bind:checked={bothWays} />
-            <span class="hint">
-              The same ticket covers the way back. Each journey keeps its own times.
-            </span>
-          </label>
-          <label class="switch">
-            <input type="checkbox" bind:checked={payOnDay} />
-            <span class="hint"> Pay on the day. Name the ride and add its times or duration. </span>
-          </label>
+          {#if !journeyOnly && (context?.partnerKey || bothWays)}
+            <label class="switch">
+              <input type="checkbox" bind:checked={bothWays} />
+              <span class="hint">
+                The same ticket covers the way back. Each journey keeps its own times.
+              </span>
+            </label>
+          {/if}
+          {#if !journeyOnly}
+            <label class="switch">
+              <input type="checkbox" bind:checked={payOnDay} />
+              <span class="hint">
+                Pay on the day. Name the ride and add its times or duration.
+              </span>
+            </label>
+          {/if}
         {/if}
 
         {#if !onOther}
@@ -601,7 +632,7 @@
         {/if}
         {#if need.kind === 'book'}
           <p class="hint">Saving this records the reservation, whether or not it cost anything.</p>
-        {:else if spec?.asksTransport}
+        {:else if spec?.asksTransport && !journeyOnly}
           <p class="hint">
             The reference for this ride — not the flight's. Leave it blank for a fare you pay on the
             day.
@@ -630,7 +661,15 @@
           <input id="book-date" class="field" type="date" bind:value={date} />
         {/if}
 
-        {#if context && context.docRef !== 'flight:inbound'}
+        {#if journeyOnly && context?.purchase}
+          <span class="label">Shared ticket documents</span>
+          <TripDocuments
+            {trip}
+            cities={context.cities}
+            target={{ kind: 'need', ref: needDocRef(context.purchase) }}
+            readOnly
+          />
+        {:else if !journeyOnly && context && context.docRef !== 'flight:inbound'}
           <span class="label">Tickets and receipts</span>
           <TripDocuments
             {trip}

@@ -74,6 +74,16 @@ describe('what a document is for', () => {
     expect(of(moved, 'e1')).toEqual([]);
     expect(of(moved, 'e2')).toEqual(['old']);
     expect(targetsOf(old, moved)).toEqual([{ kind: 'expense', ref: 'e2' }]);
+    // Replacement reads this same selection: unmatched, legacy-only, and a
+    // booking plus the implicit payment with another match already taken off.
+    const booking = link(old.id, 'need', 'flight:c1');
+    const takenOff = { ...link(old.id, 'need', 'hotel:c1'), off: true as const };
+    expect(targetsOf(old, [booking, takenOff])).toEqual([
+      { kind: 'need', ref: booking.ref },
+      { kind: 'expense', ref: 'e1' },
+    ]);
+    expect(targetsOf(old, [booking, takenOff, off])).toEqual([{ kind: 'need', ref: booking.ref }]);
+    expect(targetsOf(loose, [booking, off])).toEqual([]);
     // Put back later: a link again over the "taken off".
     expect(of([link('old', 'expense', 'e1')], 'e1')).toEqual(['old']);
     // A taken-off row never makes another document be for anything.

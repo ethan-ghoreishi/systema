@@ -28,6 +28,7 @@ import { DOC_LINK, bookingTarget, docLink, docLinkKey, type DocLink } from './sy
  */
 
 export type DocTarget = { kind: DocLink['kind']; ref: string };
+type DocumentSelection = { tripId: string; targets: DocTarget[] };
 
 /** Private documents, as opposed to photographs of the trip. */
 export const isDocument = (p: Pick<Photo, 'kind'>) => p.kind === 'receipt';
@@ -159,7 +160,7 @@ export async function addDocuments(
 export async function linkDocument(docId: string, target: DocTarget): Promise<void> {
   await db.transaction('rw', [db.photos, db.kv, db.expenses, db.cities, db.stops], async () => {
     const doc = await db.photos.get(docId);
-    if (!doc) throw new Error('This document was deleted.');
+    if (!doc || !isDocument(doc)) throw new Error('This document is no longer available.');
     await putLink(doc, target);
   });
 }
@@ -214,7 +215,49 @@ export async function dropExpenseLinks(expenseId: string): Promise<void> {
   }
 }
 
+/** Re-read the displayed original and its effective links inside the write. */
+async function selectedDocument(docId: string, selected: DocumentSelection) {
+  await requireTrip(selected.tripId);
+  const doc = await db.photos.get(docId);
+  if (!doc || !isDocument(doc) || doc.tripId !== selected.tripId)
+    throw new Error('This document is no longer available in this trip.');
+  const targets = targetsOf(doc, await tripDocLinks(doc.tripId));
+  const expected = new Set(selected.targets.map((t) => docLinkKey({ docId, ...t })));
+  if (
+    expected.size !== targets.length ||
+    targets.some((t) => !expected.has(docLinkKey({ docId, ...t })))
+  )
+    throw new Error('The matches changed. Review where this document is used and try again.');
+  return { doc, targets };
+}
+
+/** Keep the old bytes with the trip while moving the checked matches. */
+export async function replaceDocument(
+  docId: string,
+  selected: DocumentSelection,
+  file: Blob,
+): Promise<void> {
+  const replacement = await prepareDocuments(selected.tripId, [file]);
+  await db.transaction(
+    'rw',
+    [db.trips, db.photos, db.kv, db.expenses, db.cities, db.stops],
+    async () => {
+      const { targets } = await selectedDocument(docId, selected);
+      await putDocuments(replacement, targets);
+      for (const target of targets) await unlinkDocument(docId, target);
+    },
+  );
+}
+
 /** Delete an original, everywhere it was used (tombstoned, so the deletion syncs). */
-export async function deleteDocument(docId: string): Promise<void> {
-  await db.transaction('rw', db.photos, db.kv, () => deletePhotosWhere('id', docId));
+export async function deleteDocument(docId: string, selected?: DocumentSelection): Promise<void> {
+  await db.transaction('rw', db.trips, db.photos, db.kv, async () => {
+    if (selected) await selectedDocument(docId, selected);
+    else {
+      const doc = (await db.photos.get(docId)) ?? (await outstandingPhotos())[docId];
+      if (!doc || !isDocument(doc)) return;
+      await requireTrip(doc.tripId);
+    }
+    await deletePhotosWhere('id', docId);
+  });
 }

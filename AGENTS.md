@@ -31,12 +31,14 @@ in IndexedDB through Dexie; the optional NAS holds backups and shared snapshots.
 
 ## Checks
 
+- Use Node 24 and install from the lockfile with `npm ci`.
 - `npm run check` checks Svelte components and TypeScript; bare `tsc --noEmit`
   does not check this project's referenced applications.
-- `npm run lint`, `npm run test` and `npm run build` cover static checks, unit
-  tests and the production build.
+- `npm run lint` checks Prettier and ESLint. `npm run test` and
+  `npm run build` cover unit tests and the production build.
 - `npm run test:e2e` uses isolated Chromium and WebKit contexts. Install browsers
   with `npx playwright install --with-deps chromium webkit` when needed.
-- `npm run test:pwa` checks updates across production builds. Real PHP receiver
-  tests require an isolated temporary receiver; see `.github/workflows/deploy.yml`.
+- `npm run test:release` runs the real PHP receiver and production PWA checks
+  in the required PR job and locally. Use full Git history for the Chromium
+  previous-writer cases. Keep the browser, PHP and PWA reports and failure traces.
 - Automated browser results do not establish native iPhone or live NAS behaviour.

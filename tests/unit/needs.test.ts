@@ -11,7 +11,7 @@ import {
   tripNeeds,
   type Need,
 } from '../../src/lib/needs';
-import type { City, Expense, Stop, Trip } from '../../src/lib/db';
+import type { City, DepartPlan, Expense, Stop, Trip } from '../../src/lib/db';
 
 const NOW = Date.parse('2026-12-01T09:00:00Z');
 
@@ -329,6 +329,113 @@ describe('what is left before a trip', () => {
     expect(back.state).toBe('booked');
     expect(back.done).toBe(true);
     expect(back.evidence).toContain('on the same return ticket');
+
+    const uk = trip({
+      outbound: { transferAt: '04:00' },
+      homeward: { coveredBy: 'transfer-uk:out', transferAt: '22:30' },
+    });
+    const returnRide = (t: Trip, rows: Expense[] = []) =>
+      tripNeeds(t, [], rows, [], NOW).find((n) => n.key === 'transfer-uk:back')!;
+    expect(returnRide(uk)).toMatchObject({ state: 'planned', done: false });
+    expect(returnRide(uk).coveredBy).toBeUndefined();
+    const owner = { ...uk, outbound: { ...uk.outbound, transferRef: 'RETURN' } };
+    expect(returnRide(owner)).toMatchObject({ state: 'booked', coveredBy: 'transfer-uk:out' });
+    const separate = expense({ id: 'return', need: 'transfer-uk:back', amountGBP: 17 });
+    expect(returnRide(owner, [separate])).toMatchObject({ state: 'paid', paymentId: 'return' });
+    expect(returnRide(owner, [separate]).coveredBy).toBeUndefined();
+    const reserved = { ...owner, homeward: { transferRef: 'OWN', transferAt: '22:30' } };
+    expect(returnRide(reserved).evidence).toContain('booking OWN');
+    expect(returnRide(reserved).coveredBy).toBeUndefined();
+    const old = expense({ need: 'transfer:c1', amountGBP: 9 });
+    const reverse = tripNeeds(
+      trip(),
+      [leg({ entry: { coveredBy: 'transfer-out:c1' } })],
+      [old],
+      [],
+      NOW,
+    );
+    expect(reverse.find((n) => n.key === 'transfer-in:c1')).toMatchObject({
+      coveredBy: 'transfer-out:c1',
+      done: true,
+    });
+
+    // Whichever ride holds the ticket, and however older records say so.
+    const words: Record<string, string> = {
+      'transfer-uk:out': 'Airport transfer (UK) — outbound',
+      'transfer-uk:back': 'Airport transfer (UK) — return',
+      'transfer-in:c1': 'Airport transfer into Faro',
+      'transfer-out:c1': 'Airport transfer — Faro',
+    };
+    for (const [own, other, first] of [
+      ['transfer-uk:out', 'transfer-uk:back', true],
+      ['transfer-uk:back', 'transfer-uk:out', false],
+      ['transfer-in:c1', 'transfer-out:c1', true],
+      ['transfer-out:c1', 'transfer-in:c1', false],
+    ] as const) {
+      const rides = (mine: DepartPlan, theirs: DepartPlan, rows: Expense[] = []) => {
+        const [there, back] = first ? [mine, theirs] : [theirs, mine];
+        const needs = tripNeeds(
+          trip({ outbound: there, homeward: back }),
+          [leg({ entry: there, exit: back })],
+          rows,
+          [],
+          NOW,
+        );
+        return [own, other].map((key) => {
+          const { state, coveredBy } = needs.find((n) => n.key === key)!;
+          return coveredBy ? `${state} on ${coveredBy}` : state;
+        });
+      };
+      // Pointers both ways: the one reference, or the one payment, says whose ticket it is.
+      const crossed = { mine: { coveredBy: other }, theirs: { coveredBy: own } };
+      expect(rides({ ...crossed.mine, transferRef: 'R' }, crossed.theirs)).toEqual([
+        'booked',
+        `booked on ${own}`,
+      ]);
+      expect(
+        rides(crossed.mine, { ...crossed.theirs, transferRef: 'OLD' }, [expense({ need: own })]),
+      ).toEqual(['paid', `booked on ${own}`]);
+      // With a reference on each, the same one or not, neither can be named the holder.
+      for (const transferRef of ['A', 'B'])
+        expect(
+          rides({ ...crossed.mine, transferRef: 'A' }, { ...crossed.theirs, transferRef }),
+        ).toEqual(['booked', 'booked']);
+      // With one pointer it can, even where the covered ride has a copy of the reference.
+      expect(rides({ transferRef: 'A' }, { ...crossed.theirs, transferRef: 'A' })).toEqual([
+        'booked',
+        `booked on ${own}`,
+      ]);
+
+      // A payment with no booking key is still its own ride's, and still covers the other.
+      const older = expense({
+        subcategory: own.startsWith('transfer-uk')
+          ? 'Airport Transfer (UK)'
+          : 'Airport Transfer (Abroad)',
+        description: words[own],
+      });
+      expect(rides({ coveredBy: other }, { transferRef: 'THEIRS' }, [older])).toEqual([
+        'paid',
+        'booked',
+      ]);
+      expect(rides({}, { coveredBy: own }, [older])).toEqual(['paid', `booked on ${own}`]);
+    }
+
+    // Clearing the leg's arrival drops the way in from the list, not the ticket bought
+    // for it: the way out is still held, and names no shared ticket that can't be opened.
+    for (const [entry, rows] of [
+      [{ transferRef: 'IN' }, []],
+      [{}, [expense({ need: 'transfer-in:c1' })]],
+    ] as [DepartPlan, Expense[]][]) {
+      const out = tripNeeds(
+        trip(),
+        [leg({ arrival: undefined, entry, exit: { coveredBy: 'transfer-in:c1' } })],
+        rows,
+        [],
+        NOW,
+      ).find((n) => n.key === 'transfer-out:c1')!;
+      expect(out).toMatchObject({ state: 'booked', done: true });
+      expect(out.coveredBy).toBeUndefined();
+    }
   });
 
   // The £22 coach: one payment settles the requirement and is the expense.

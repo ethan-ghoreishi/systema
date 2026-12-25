@@ -507,7 +507,7 @@ function groundNeed(
 ): Need {
   const ref = plan.transferRef?.trim();
   const how = plan.transport?.trim();
-  const covered = coverageHeld;
+  const covered = coverageHeld && !row;
   const specified = groundJourneySpecified(plan);
   // Nobody books a walk, so "not booked yet" would be the wrong thing to ask
   // for: what is missing is how long it takes, which is what leave-by needs.
@@ -536,10 +536,10 @@ function groundNeed(
     done,
     evidence: row
       ? paymentWords(row)
-      : ref
-        ? `${way ? `${way} · ` : ''}booking ${ref}`
-        : covered
-          ? `${way ? `${way} · ` : ''}on the same return ticket`
+      : covered
+        ? `${way ? `${way} · ` : ''}on the same return ticket`
+        : ref
+          ? `${way ? `${way} · ` : ''}booking ${ref}`
           : way
             ? `${way} — ${payOnDay ? 'pay on the day' : pending}`
             : undefined,
@@ -568,15 +568,34 @@ export function tripNeeds(
   expenses: Expense[],
   stops: Stop[],
   now = Date.now(),
+  /** Payments without a booking key, by the ride they match (see the end); callers omit it. */
+  older = new Map<string, Expense>(),
 ): Need[] {
   const legs = cities
     .map((c) => ({ ...c, exit: legExit(c, expenses) }))
     .sort((a, b) => a.order - b.order);
   const out: Need[] = [];
   const ob = trip.outbound ?? {};
-  // Coverage follows the purchase or reservation, never a stale marker alone.
-  const coverageHeld = (plan: DepartPlan | undefined, other: DepartPlan | undefined, key: string) =>
-    plan?.coveredBy === key && !!(other?.transferRef?.trim() || paid(expenses, key));
+  const ukOut =
+    paid(expenses, 'transfer-uk:out', 'Airport transfer (UK) — outbound') ??
+    older.get('transfer-uk:out');
+  const ukBack =
+    paid(expenses, 'transfer-uk:back', 'Airport transfer (UK) — return') ??
+    older.get('transfer-uk:back');
+  // A ride is on its partner's ticket while that ticket is paid or reserved. Where older
+  // records point both ways and each has a reference, nothing says which one holds it.
+  const coverageHeld = (
+    key: string,
+    plan: DepartPlan | undefined,
+    partnerKey: string,
+    partner: DepartPlan | undefined,
+    payment: Expense | undefined,
+  ) =>
+    plan?.coveredBy === partnerKey &&
+    !!(
+      payment ||
+      (partner?.transferRef?.trim() && !(partner.coveredBy === key && plan.transferRef?.trim()))
+    );
 
   // --- A ticket for every journey between places ---
   out.push(...ticketNeeds(trip, legs, expenses));
@@ -589,21 +608,21 @@ export function tripNeeds(
       'transfer-uk:out',
       `Getting to ${ob.hub || 'the airport'}`,
       ob,
-      paid(expenses, 'transfer-uk:out', 'Airport transfer (UK) — outbound'),
+      ukOut,
       { ...UK_TRANSFER, description: 'Airport transfer (UK) — outbound' },
       'transfer-uk',
       quoted(rowFor(expenses, 'transfer-uk:out')),
-      coverageHeld(ob, trip.homeward, 'transfer-uk:back'),
+      coverageHeld('transfer-uk:out', ob, 'transfer-uk:back', trip.homeward, ukBack),
     ),
     groundNeed(
       'transfer-uk:back',
       `Getting home from ${trip.homeward?.hub?.trim() || 'the airport'}`,
       trip.homeward ?? {},
-      paid(expenses, 'transfer-uk:back', 'Airport transfer (UK) — return'),
+      ukBack,
       { ...UK_TRANSFER, description: 'Airport transfer (UK) — return' },
       'transfer-uk',
       quoted(rowFor(expenses, 'transfer-uk:back')),
-      coverageHeld(trip.homeward, ob, 'transfer-uk:out'),
+      coverageHeld('transfer-uk:back', trip.homeward, 'transfer-uk:out', ob, ukOut),
     ),
   );
 
@@ -620,13 +639,18 @@ export function tripNeeds(
         : arriveBy === 'train'
           ? 'the station'
           : 'where you land');
+    const inKey = `transfer-in:${leg.id}`;
+    const outKey = `transfer-out:${leg.id}`;
+    const inPayment = paid(expenses, inKey) ?? older.get(inKey);
+    // The old single transfer key always paid for the way out.
+    const outPayment = paid(expenses, outKey, undefined, `transfer:${leg.id}`) ?? older.get(outKey);
     if (leg.arrival)
       out.push(
         groundNeed(
-          `transfer-in:${leg.id}`,
+          inKey,
           `Getting into ${name} from ${arrivalPoint}`,
           leg.entry ?? {},
-          paid(expenses, `transfer-in:${leg.id}`),
+          inPayment,
           {
             category: 'Transportation',
             subcategory: 'Airport Transfer (Abroad)',
@@ -636,7 +660,7 @@ export function tripNeeds(
           },
           'transfer',
           undefined,
-          coverageHeld(leg.entry, leg.exit, `transfer-out:${leg.id}`),
+          coverageHeld(inKey, leg.entry, outKey, leg.exit, outPayment),
         ),
       );
 
@@ -644,15 +668,12 @@ export function tripNeeds(
     const hub = exit.hub?.trim() || (exit.mode === 'train' ? 'the station' : 'the airport');
     out.push(
       groundNeed(
-        `transfer-out:${leg.id}`,
+        outKey,
         `Getting from ${name} to ${hub}`,
         // Where an older version put this transfer's reference in the flight's
         // slot, read it as what it is rather than asking for it again.
         exit,
-        // Before the two directions were told apart this was `transfer:<leg>`,
-        // and the booking it recorded was the way out — so that is the one it
-        // still settles.
-        paid(expenses, `transfer-out:${leg.id}`, undefined, `transfer:${leg.id}`),
+        outPayment,
         {
           category: 'Transportation',
           subcategory: 'Airport Transfer (Abroad)',
@@ -662,9 +683,12 @@ export function tripNeeds(
         },
         'transfer',
         undefined,
-        coverageHeld(leg.exit, leg.entry, `transfer-in:${leg.id}`),
+        coverageHeld(outKey, leg.exit, inKey, leg.entry, inPayment),
       ),
     );
+    // No arrival, no way in on the list: this ride is still held, but names no
+    // ticket to open, so its own form keeps every field.
+    if (!leg.arrival) delete out.at(-1)!.coveredBy;
 
     if (leg.sleep !== 'hotel') return;
     const hotelKey = `hotel:${leg.id}`;
@@ -784,6 +808,9 @@ export function tripNeeds(
     );
     if (matches.length !== 1 || matches[0].paymentId) continue;
     const need = matches[0];
+    // Who paid decides which ride is on whose ticket, so work the rides out again with it.
+    if (need.book?.asksTransport)
+      return tripNeeds(trip, cities, expenses, stops, now, older.set(need.key, e));
     need.paymentId = e.id;
     need.state = 'paid';
     need.evidence = paymentWords(e);
@@ -868,20 +895,27 @@ export function bookingDetails(
   const leg = legs.find((c) => c.id === need.book?.cityId);
   let plan: DepartPlan = {};
   let other: DepartPlan | undefined;
+  let partnerKey: string | undefined;
   if (need.key === 'flight:outbound' || need.key === 'transfer-uk:out') {
     plan = trip.outbound ?? {};
     other = trip.homeward;
+    if (need.kind === 'transfer-uk') partnerKey = 'transfer-uk:back';
   } else if (need.key === 'flight:inbound') plan = legs.at(-1)?.exit ?? {};
   else if (need.kind === 'flight') plan = legs.find((c) => c.id === need.departureKey)?.exit ?? {};
   else if (need.key === 'transfer-uk:back') {
     plan = trip.homeward ?? {};
     other = trip.outbound;
+    partnerKey = 'transfer-uk:out';
   } else if (need.key.startsWith('transfer-in:')) {
     plan = leg?.entry ?? {};
     other = leg?.exit;
+    partnerKey = `transfer-out:${leg?.id}`;
   } else if (need.kind === 'transfer') {
     plan = leg?.exit ?? {};
-    other = leg?.entry;
+    if (leg?.arrival) {
+      other = leg.entry;
+      partnerKey = `transfer-in:${leg.id}`;
+    }
   }
   const stop = stops.find((s) => need.key === `book:${s.id}`);
   let ref = plan.ref;
@@ -893,6 +927,8 @@ export function bookingDetails(
     ref,
     place: leg?.base?.name,
     bothWays: other?.coveredBy === need.key,
+    other,
+    partnerKey,
     /**
      * A ticket of its own (''), or the one it is said to be part of — named by
      * the departure it is for, so a city added before saving cannot make the
@@ -1074,13 +1110,38 @@ export async function bookNeed(
       throw new Error('That ticket is no longer part of the trip. Close and reopen this booking.');
     const ref = input.ref === undefined ? details.ref?.trim() : input.ref.trim();
     const place = input.place === undefined ? details.place?.trim() : input.place.trim();
+    const partner = needsNow.find((n) => n.key === details.partnerKey);
+    const paying = input.amountGBP > 0 || (input.amountLocal ?? 0) > 0;
+    if (
+      need.book?.asksTransport &&
+      need.coveredBy &&
+      (paying ||
+        input.ref !== undefined ||
+        input.bothWays !== undefined ||
+        input.payOnDay !== undefined)
+    )
+      throw new Error(
+        'This journey is on a shared ticket. Open that ticket to change the purchase.',
+      );
+    // One reference on both rides, in capitals or not, is one ticket. A different one
+    // there, or none here to match it, is a ticket of its own.
+    const otherRef = details.other?.transferRef?.trim();
+    if (
+      input.bothWays === true &&
+      (!partner ||
+        partner.paymentId ||
+        (!details.bothWays && otherRef && otherRef.toLowerCase() !== ref?.toLowerCase()))
+    )
+      throw new Error('The other journey is unavailable or already has a ticket of its own.');
+    // Left as it was, the tick still stands, even where the other ride has since been
+    // paid for by itself: that payment already comes first when the trip is read.
     const both = input.bothWays ?? details.bothWays;
     const existing = expenseForNeed(expenses, need);
     // A live-query warning cannot close the race between a tap and a synced
     // write. Compare the form's snapshot before changing either half of the
     // booking, so a rejected payment leaves the journey untouched too.
     if (
-      (input.amountGBP > 0 || (input.amountLocal ?? 0) > 0) &&
+      paying &&
       input.expectedExpense !== undefined &&
       !same(input.expectedExpense, existing ?? null)
     )
@@ -1117,28 +1178,23 @@ export async function bookNeed(
         ? { transferArr: input.transferArr.trim() || undefined }
         : {}),
       ...(input.payOnDay !== undefined ? { payOnDay: input.payOnDay } : {}),
-      ...(input.ref !== undefined || ref ? { transferRef: ref || undefined } : {}),
+      ...(input.ref !== undefined || (paying && ref) ? { transferRef: ref || undefined } : {}),
     };
-    const something =
-      Object.keys(journey).length > 0 ||
-      input.bothWays !== undefined ||
-      input.amountGBP > 0 ||
-      (input.amountLocal ?? 0) > 0;
-    // The direction that does not hold the money is still held: a £9 return bus
-    // ticket is a ticket for the way back too. Only once there is actually a
-    // purchase or a reference, though — ticking the box over an empty form is
-    // still just a plan.
-    const held =
-      both && (ref || need.paymentId || input.amountGBP > 0 || (input.amountLocal ?? 0) > 0)
-        ? { coveredBy: need.key }
-        : null;
-    const merge = (plan?: DepartPlan, other = false) => {
-      const next = { ...plan, ...(!other ? journey : {}), ...(other && held ? held : {}) };
-      if (
-        (!other && (ref || input.amountGBP > 0 || (input.amountLocal ?? 0) > 0)) ||
-        (other && plan?.coveredBy === need.key && !held)
-      )
-        delete next.coveredBy;
+    // A timetable-only save says nothing about whose ticket either ride is on.
+    const purchase = paying || input.ref !== undefined || input.bothWays !== undefined;
+    // Any other save of a ride that has its ticket takes it off the other ride's.
+    const holds = purchase && !!(ref || need.paymentId || paying);
+    const journeyChanged = Object.keys(journey).length > 0 || holds;
+    const nextCoverage = purchase
+      ? both && holds
+        ? need.key
+        : undefined
+      : details.other?.coveredBy;
+    const coverageChanged =
+      nextCoverage !== details.other?.coveredBy && (nextCoverage === need.key || details.bothWays);
+    const merge = (plan?: DepartPlan) => {
+      const next = { ...plan, ...journey };
+      if (holds) delete next.coveredBy;
       return next;
     };
     const legOf = (prefix: string) => legs.find((c) => c.id === need.key.slice(prefix.length));
@@ -1172,31 +1228,28 @@ export async function bookNeed(
         else if (need.departureKey) await db.cities.update(need.departureKey, { exit: plan });
       }
     }
-    if (need.kind === 'transfer-uk' && (something || held)) {
+    const coverage = { ...details.other, coveredBy: nextCoverage };
+    if (need.kind === 'transfer-uk' && (journeyChanged || coverageChanged)) {
       const isOut = need.key === 'transfer-uk:out';
       await db.trips.update(trip.id, {
-        ...(both || isOut || trip.outbound?.coveredBy === need.key
-          ? { outbound: merge(trip.outbound, !isOut) }
-          : {}),
-        ...(both || !isOut || trip.homeward?.coveredBy === need.key
-          ? { homeward: merge(trip.homeward, isOut) }
-          : {}),
+        ...(isOut && journeyChanged ? { outbound: merge(trip.outbound) } : {}),
+        ...(!isOut && journeyChanged ? { homeward: merge(trip.homeward) } : {}),
+        ...(isOut && coverageChanged ? { homeward: coverage } : {}),
+        ...(!isOut && coverageChanged ? { outbound: coverage } : {}),
         updatedAt: Date.now(),
       });
     }
-    if (need.kind === 'transfer' && (something || held)) {
+    if (need.kind === 'transfer' && (journeyChanged || coverageChanged)) {
       const inbound = need.key.startsWith('transfer-in:');
       const leg = legOf(inbound ? 'transfer-in:' : 'transfer-out:');
       if (leg)
         await db.cities.update(leg.id, {
-          ...(both || inbound || leg.entry?.coveredBy === need.key
-            ? { entry: merge(leg.entry, !inbound) }
+          ...(inbound && journeyChanged ? { entry: merge(leg.entry) } : {}),
+          ...(!inbound && journeyChanged
+            ? { exit: merge(purchase ? details.plan : leg.exit) }
             : {}),
-          ...(both || !inbound || leg.exit?.coveredBy === need.key
-            ? {
-                exit: merge(legExit(leg, expenses), inbound),
-              }
-            : {}),
+          ...(inbound && coverageChanged ? { exit: coverage } : {}),
+          ...(!inbound && coverageChanged ? { entry: coverage } : {}),
         });
     }
     if (need.kind === 'hotel') {

@@ -1,0 +1,112 @@
+{
+  "contractId": "20261225-make-ticket-changes-safe-and-verify-syst-2539",
+  "event": "check_run",
+  "at": "2026-12-25T02:35:16.743Z",
+  "pass": true,
+  "outcomes": [
+    {
+      "name": "typecheck",
+      "status": "pass",
+      "detail": "npm run check"
+    },
+    {
+      "name": "lint",
+      "status": "pass",
+      "detail": "npm run lint"
+    },
+    {
+      "name": "unit",
+      "status": "pass",
+      "detail": "npx vitest run --reporter=json"
+    },
+    {
+      "name": "build",
+      "status": "pass",
+      "detail": "npm run build"
+    },
+    {
+      "name": "journeys",
+      "status": "pass",
+      "detail": "npx playwright test"
+    },
+    {
+      "name": "secrets",
+      "status": "pass",
+      "detail": "regex fallback: clean"
+    },
+    {
+      "name": "scope",
+      "status": "pass",
+      "detail": "21 changed file(s), all in scope"
+    },
+    {
+      "name": "traceability",
+      "status": "pass",
+      "detail": "2 acceptance check(s) trace to passing tests"
+    },
+    {
+      "name": "docs-delta",
+      "status": "pass",
+      "detail": "all required docs were updated"
+    },
+    {
+      "name": "contract-state",
+      "status": "pass",
+      "detail": "contract collections are internally consistent"
+    },
+    {
+      "name": "instruction-budget",
+      "status": "pass",
+      "detail": "prismatica-instructions/2: claude 2427 of 32768 bytes (CLAUDE.md 11 B, AGENTS.md 2416 B); codex 2416 of 32768 bytes (AGENTS.md 2416 B)"
+    },
+    {
+      "name": "atlas-uncommitted-main",
+      "status": "pass",
+      "detail": "no uncommitted Atlas records on main"
+    },
+    {
+      "name": "truth-integrity",
+      "status": "pass",
+      "detail": "12 flow(s) + rules verified"
+    },
+    {
+      "name": "flow-proposals",
+      "status": "pass",
+      "detail": "2 Flow proposal(s) can be approved as filed"
+    },
+    {
+      "name": "atlas-impact",
+      "status": "pass",
+      "detail": "flow report covers what this change touches"
+    },
+    {
+      "name": "implementation",
+      "status": "pass",
+      "detail": "attribution, not proof: prismatica 0.13.0 · build sha256:20755b1b381377fd · installed package, not registry-verified"
+    }
+  ],
+  "changedFiles": [
+    ".github/workflows/deploy.yml",
+    ".github/workflows/prismatica-gate.yml",
+    ".node-version",
+    "AGENTS.md",
+    "README.md",
+    "docs/iphone-mac-acceptance.md",
+    "package.json",
+    "playwright.config.ts",
+    "playwright.pwa.config.ts",
+    "scripts/test-release.mjs",
+    "src/components/BeforeYouGo.svelte",
+    "src/components/BookNeed.svelte",
+    "src/components/ExpenseCapture.svelte",
+    "src/components/TripDocuments.svelte",
+    "src/lib/attachments.ts",
+    "src/lib/needs.ts",
+    "tests/e2e/booking-workflow.spec.ts",
+    "tests/e2e/nas-fake.ts",
+    "tests/e2e/roundtrip.spec.ts",
+    "tests/unit/attachments.test.ts",
+    "tests/unit/needs.test.ts"
+  ],
+  "prismaticaVersion": "0.13.0"
+}

@@ -383,11 +383,126 @@ If anything fails, note the device, Safari or installed mode, Settings Version,
 step number and exact message. For the clipped navigation fault, take a
 screenshot before closing the app, including whether the keyboard was just open.
 
-For independent review, save the results of both production Chromium tests from
-`npm run test:pwa` alongside the full Prismatica Check. Record the commit before
-and after the PWA run so a reviewer can match the two-build update and cold
-offline tests to the reviewed patch. Keep the isolated PHP results against the
-same commit. The previous-writer journey in `tests/e2e/roundtrip.spec.ts`
-exercises a version-1 ZIP, refusal of a version-2 ZIP and snapshot, and
-preservation of unsent edits across an update. This phone walkthrough uses only
-the disposable origin and leaves sync off.
+### Ticket changes on a disposable installed iPhone
+
+1. Open a synthetic trip with a shared return fare. Under **Tickets and
+   documents**, tap **Manage**, **Replace file**, then choose a different
+   synthetic PDF in Files and tap **Replace document**. The earlier file stays
+   in the trip.
+2. Turn on Airplane Mode. Open the corrected PDF from its booking and from
+   Tickets and documents. Use the PDF viewer to check that it is the corrected
+   copy.
+3. In **Before you go**, open the covered return under **Already sorted**.
+   Change its departure or arrival using the native time input, save and
+   reopen it. Check **Open shared ticket** still opens the original purchase.
+
+### Ticket and release evidence
+
+Keep `playwright-report/browser.json`, `php.json` and `pwa.json` with the
+implementation revision used by local Prismatica Check and
+`npm run test:release`. Keep failure traces from `test-results/`. The required
+PR job uploads the same reports. Check the literal browser titles and projects
+below, including first-attempt status and retries.
+
+| Behaviour                                                                  | Exact test                                                                                                                                              | Project                    |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Return timetable, original payment and overnight home arrival              | departure details prefill Price it; return tickets keep their two timetables through payment and editing                                                | Chromium and mobile Safari |
+| Both payment writers reject stale coverage and preserve the draft          | Add expense for a booking fills the row waiting for it, and never pays for it twice                                                                     | Chromium and mobile Safari |
+| Replacement rollback, original bytes and scoped deletion                   | managing a shared document preserves its booking and expense through replacement and deletion                                                           | Chromium and mobile Safari |
+| Partial upload, retry, earlier ZIP restore and concurrent reuse            | documents and their links survive the NAS, a move on one device and an unlink on another                                                                | Chromium and mobile Safari |
+| Earlier document-aware writer carries both originals and the moved matches | the document-aware baseline writes back without losing either original or reviving moved matches                                                        | Chromium                   |
+| Frozen previous writer keeps offline edits through upgrade                 | the previous writer retains offline edits until it can restore and sync linked originals after updating                                                 | Chromium                   |
+| Frozen previous writer cannot drop a pending original                      | the previous release cannot drop an original nobody holds yet, through a file or any receiver                                                           | Chromium                   |
+| Production update and cold offline opening                                 | an update waits while an expense is being entered, then applies on Home / saved tickets reopen from a booking and an expense after a cold start offline | Chromium                   |
+
+Local proof for implementation `4abf538298b645f5b621927bdc05a6829155f813`
+used Node 24.21.0 and Playwright 1.61.1 on macOS.
+
+- The focused report `playwright-report/focused-node24.json` records 12
+  Chromium passes and nine iPhone-profile WebKit passes. The three older-writer
+  cases passed in Chromium and were intentionally skipped in WebKit. There
+  were no retries. Chromium used the offline switch. The WebKit test blocked
+  HTTP and HTTPS requests after its offline switch produced internal errors on
+  local Blob reads in the first probe.
+- `npm run test:release` on that commit passed all 42 PHP cases, 14 in each
+  project, and both production Chromium PWA cases. There were no skips or
+  retries. The receiver tests used temporary loopback storage.
+- Disposable controls rejected a malformed file through `npm run lint`, a
+  missing PHP binary, a PHP server that could not bind, a wholly skipped
+  receiver suite and a failing assertion after the real PWA offline checks.
+  The workflow checks confirmed the release exit is blocking and that only
+  main can reach the Pages build and deployment jobs.
+
+The first bound Check on `bf996af` found eight keyboard failures. Manage
+showed two active file pickers when the keyboard path expected one. Replace
+file now switches the picker. In `playwright-report/picker-rework.json`, the
+four exact `every changed screen fits, reads and works by keyboard` cases
+at 320px light, 390px dark, 640px light and 1280px dark passed in both
+Chromium and iPhone-profile WebKit. Both engines also passed the replacement
+and existing document journeys. None of the 12 cases was skipped or retried.
+The shared release command also passed all 42 PHP cases and both PWA cases,
+with no skips or retries, on correction `8ca692cb59dcf1b0f61c0eda4efca8b7f26d04a1`.
+
+The sealed reviews of `64580bc` and `44216b7` asked for four booking and payment
+corrections. Each commit holds the fix, its proof and what the earlier test
+missed.
+
+| Rule that now holds                                                                                                                                                                                   | Checked on                                                                                                                                                        | Exact test                                                                                                                                                                    | Commit               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| Only choosing a booking under **Pays for** claims it. Any other edit of a recorded payment saves                                                                                                      | A hotel, a UK ride and the old `transfer:<city>` key in the Expenses sheet; other keys share the line                                                             | Add expense for a booking fills the row waiting for it, and never pays for it twice                                                                                           | `7b4a3e1`            |
+| Saving a purchase leaves its ride pointing at no other, and the ride it covers pointing at it. Saving only new times changes neither, and only the tick, or the ticket going, releases the other ride | The UK return in the booking form, all four ground rides through `bookNeed`; flights use `ticketBy`                                                               | departure details prefill Price it; return tickets keep their two timetables through payment and editing; counts the other direction as held when one return ticket covers it | `ae1a8d9`, `d86ff46` |
+| A payment belongs to its own ride first and then covers the other, with or without a booking key                                                                                                      | All four ground rides; hotels, timed entries and flights read as before                                                                                           | The same two tests                                                                                                                                                            | `088f50e`            |
+| One reference on both rides is one ticket, in capitals or not. The other ride has a ticket of its own when it has its own payment, a different reference, or a reference this ride lacks              | The UK return in the booking form, all four ground rides through `bookNeed`, and an older way out with its reference in the flight's slot; flights use `ticketBy` | The same two tests                                                                                                                                                            | `f13334c`, `219ff4d` |
+
+The first pass at the second rule still released the other ride when a fare was
+corrected and that ride had its own payment, and it lost the fare's return
+wording. Its comparison had tried one save at a time. `d86ff46` corrects both.
+The first pass at the fourth rule left an older way out's reference in its
+flight's slot. `219ff4d` moves it to the ride, as the baseline did.
+
+On `219ff4da64f74579c265acb68d7a175bdf84b7a1`, with Node 24.21.0 and Playwright
+1.61.1 on macOS, both browser tests and the existing one for older transfer
+references passed in Chromium and iPhone-profile WebKit
+(`playwright-report/one-ticket.json`). `npm run test:release` passed all 42 PHP
+cases and both PWA cases. There were no skips or retries. The code before the
+fourth fix, and eight ways of getting that fix wrong, each failed one of the same
+two tests in disposable copies. Thirteen separate reversals of the first three
+fixes had each failed the named test on `d86ff46`. They were not repeated.
+
+Earlier disposable comparisons with the baseline, up to `d86ff46`, covered 432
+combinations of pointers, references, payments and a missing arrival, then 3,312
+sequences of up to two steps, including deleting the other ride's payment. In
+those, no ride held before was asked for again and no return fare lost its
+wording. They left out the saves this change refuses, which is how a wrong
+refusal got through. A third comparison, of 31,680 saves on the four rides at
+`219ff4d`, included them. The 334 that were wrongly refused are now stored, read
+and paid as on the baseline, and every other refusal has an intended reason. Of
+the other saves, 69 are stored differently from `d86ff46`, all as on the baseline.
+The comparisons are not kept here and are not acceptance evidence.
+
+Two rare cases in older records remain:
+
+- A way in paid without a booking key does not cover the way out once its leg has
+  no arrival, as on the baseline.
+- A way out keeps its reference in its flight's slot until its ticket is saved or
+  first shared. Only its payment shows whose it is, so if that is deleted first,
+  the flight reads as booked and the ride does not. The baseline did the same,
+  though it also moved the reference when only times were saved, or when a ticket
+  already shared was saved again.
+
+Before the transition merge, the owner confirms main requires a PR with zero
+additional GitHub approvals, no bypass, an up-to-date branch and the required
+Actions-sourced `prismatica-gate` check with administrators included. Verify
+that only main can deploy to the Pages environment. Check the expanded Gate
+on the final PR head and its current GitHub test merge, including the shared
+release step and the intended Chromium previous-writer cases. Record that
+run alongside the local proof. Hold the merge if that evidence or protection
+is missing, stale, skipped or failing.
+
+After the exact-head Prismatica merge, compare the tree of that tested GitHub
+merge commit with the tree of the main revision deployed by the Pages run
+using `git rev-parse '<commit>^{tree}'` for each revision. On the real Pages
+origin, open the app in a disposable browser profile and check that the Home
+shell renders and Settings shows the deployed main SHA in **Version**. Record
+those read-only observations before the release passport. If the deployment
+is wrong, the owner uses a checked revert through the protected PR route.

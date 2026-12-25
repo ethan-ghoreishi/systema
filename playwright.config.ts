@@ -7,10 +7,17 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: 'list',
+  outputDir: 'test-results/browser',
+  reporter: [
+    ['list'],
+    [
+      'json',
+      { outputFile: process.env.SYSTEMA_BROWSER_REPORT ?? 'playwright-report/browser.json' },
+    ],
+  ],
   use: {
     baseURL: 'http://localhost:5173',
-    trace: 'on-first-retry',
+    trace: 'retain-on-failure',
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
