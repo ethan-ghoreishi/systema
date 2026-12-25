@@ -1,48 +1,12 @@
 ---
 id: 20261225-make-ticket-changes-safe-and-verify-syst-2539
 contractId: 20261225-make-ticket-changes-safe-and-verify-syst-2539
-patchId: 70eae3406a6d10eb4e35df3ef970bedf4fc19bda
+patchId: 5fb68301537a859f94fcc558fbb4d327368bcbec
 reviewer: claude
 state: sealed
-verdict: request_changes
-findings:
-  - family: One reference on both rides is one ticket
-    summary: "bookNeed in src/lib/needs.ts:1126-1130 refuses 'The same ticket covers
-      the way back' whenever the other ride has any stored reference. It never
-      compares that reference with this ride's own (ref, line 1111), so a return
-      ticket whose single reference is recorded on both rides is refused as
-      'already has a ticket of its own'. Baseline saves it as one payment
-      covering both rides. The plan keeps only 'a genuine separate payment or
-      reservation' separate, and ac-2 says a return fare covers its eligible
-      partner. The only way through is to erase the other ride's stored
-      reference, and that booked ride then reads 'not booked yet' until the
-      purchase is saved. Instances, all refused on HEAD and accepted on fe0a6fe:
-      transfer-uk:out, transfer-uk:back, transfer-in:<city> and
-      transfer-out:<city>, reproduced in the booking sheet with an amount, both
-      with the reference already on both rides and with it typed in the same
-      save; the same four with the box ticked and no amount, reproduced through
-      bookNeed; and transfer-in:<city> when the way out's reference is still in
-      the flight's slot (legExit), reproduced through bookNeed. Clean, refused
-      as planned: different references, a reference only on the other ride, an
-      other ride with its own payment, and purchase changes on a covered ride.
-      Clean, no change needed: rides already covered, crossed pointers in
-      coverageHeld (needs.ts:597), flights with ticketBy or throughTicket,
-      ExpenseCapture, DepartureEditor, TripDocuments, insights.ts and backup
-      validation. Fix: refuse on the other ride's reference only when it differs
-      from the reference this save leaves on this ride, and keep the stored
-      reference. Extend the four-ride table in 'departure details prefill Price
-      it; return tickets keep their two timetables through payment and editing'
-      with the same reference on both rides, with and without an amount, beside
-      the existing different-reference refusal."
-    counterexample: "Trip with a coach to STN at 04:00 and a coach home at 22:30. In
-      Before you go, save booking reference NX123 on 'Getting to STN', then
-      NX123 on 'Getting home from STN'. Open 'Getting to STN', enter 22, tick
-      'The same ticket covers the way back' and save. HEAD says 'Not saved: The
-      other journey is unavailable or already has a ticket of its own.' and
-      records no payment. On fe0a6fe the same steps save one £22 payment, the
-      outbound reads paid and the return reads booked on the shared ticket."
-createdAt: 2026-12-25T02:58:18.959Z
-sealedAt: 2026-12-25T03:38:17.994Z
+verdict: approve
+createdAt: 2026-12-25T04:32:06.700Z
+sealedAt: 2026-12-25T04:40:36.837Z
 ---
 
 # Review: Make ticket changes safe and verify Systema releases before merge
@@ -56,222 +20,8 @@ sealedAt: 2026-12-25T03:38:17.994Z
 - **Contract:** 20261225-make-ticket-changes-safe-and-verify-syst-2539
 - **Issue:** https://github.com/ethan-ghoreishi/systema/issues/36
 - **Risk tier:** heavy — auth, payments, saved data, schema/migrations — full checks, sealed review, a signed owner decision, and a tested rollback route
-- **Diff patch-id:** `70eae3406a6d10eb4e35df3ef970bedf4fc19bda`
+- **Diff patch-id:** `5fb68301537a859f94fcc558fbb4d327368bcbec`
 - **Computed by:** prismatica 0.13.0 · build sha256:20755b1b381377fd · installed package, not registry-verified
-
-## The plan the owner approved
-
-Verbatim. `assumptions` and `possibleConflicts` are the Planner's advisory
-reading — check them against the diff rather than accepting them.
-
-````yaml
-# Approved intent: Make ticket changes safe and verify Systema releases before merge
-
-The owner imported this plan and confirmed the change. Its approved meaning is
-recorded here verbatim; the transport snapshot is deliberately omitted.
-
-- **Kind:** existing-flow
-- **Risk tier:** heavy
-- **Builder:** codex
-
-## What the owner asked for
-
-This is the wording the owner and the planning agent settled on together, taken
-from the plan itself — not a description reconstructed afterwards.
-
-> Use the techniques, tools and knowledge a Principal Product UX Researcher and Strategist as well as a Principal Software Engineer and Senior Code Auditor would use. Use $prismatica:prismatica-start skill to investigate and prepare one focused lane for Systema (ethan-ghoreishi/systema), with Codex as the builder.
-> 
-> 1. Verification and release reliability
-> 
-> A previous lane required 16 independent reviews, passed local Prismatica Check and the remote Gate, but failed the GitHub build because 20 files were incorrectly formatted.
-> 
-> Current repository inspection confirms differences between Prismatica's configured checks and GitHub's deployment workflow, including formatting, PWA testing, real PHP receiver testing and Node versions. Browser testing is also duplicated. Investigate the reported branch protection gap, intermittent WebKit failures and acceptance-test traceability limitations rather than assuming their causes.
-> 
-> Determine the simplest reliable verification approach that catches consequential failures before review, publication and deployment. Consider aligning or consolidating existing checks and adjusting GitHub protection where justified. Preserve meaningful safeguards without unnecessarily repeating expensive tests.
-> 
-> Prismatica's planned improvements to review cycles and Playwright acceptance traceability should not delay this work.
-> 
-> 2. Tickets and documents
-> 
-> Files added to Tickets and Documents cannot currently be deleted or amended. Make managing existing attachments straightforward and safe. Investigate the underlying record, attachment, backup and sync behaviour to prevent orphaned files, unintended deletion or loss of shared documents.
-> 
-> 3. Return tickets
-> 
-> When “The same ticket covers the way back” is selected, the return journey appears under Already sorted, but opening it leads to the outbound booking, preventing independent editing of return departure times.
-> 
-> Support one return-ticket purchase covering both directions, with independently editable journey details, correct downstream travel information and no duplicate expenses or bookings. Eliminate the need to create two separate tickets and divide the price manually.
-> 
-> Planning principles
-> 
-> Explore the repository independently, reproduce the reported problems, challenge assumptions and choose the simplest maintainable solutions. Prefer removing duplication and unnecessary complexity over introducing new abstractions or infrastructure.
-> 
-> Preserve existing functionality, personal data, record identity, cross-device sync, backup and recovery safeguards. Anticipate affected consumers, related edge cases and unintended consequences. Define precise, proportionate acceptance checks and distinguish automated evidence from genuinely necessary owner testing.
-> 
-> Keep the scope sufficient to resolve all three problems, but avoid unrelated refactoring, speculative improvements, excessive restrictions and unnecessary verification costs.
-> 
-> Produce a validated, import-ready Prismatica plan for owner approval. Do not implement anything yet.
-> 
-> Critically reassess the proposed plan before finalising it. Pay particular attention to whether:
-> - The acceptance criteria and evidence adequately establish all three intended outcomes.
-> - Consolidating verification leaves any route to publication or deployment without meaningful checks, including during this lane's own transition.
-> - The scope, WebKit investigation and testing requirements are proportionate to the actual risks.
-> Use your direct repository access to challenge these concerns and your own assumptions. Refine the plan only where justified. Prioritise simplicity, reliability, meaningful verification and efficient implementation while minimising avoidable builder-reviewer cycles.
-> 
-> Return the optimal, validated, import-ready plan.
-
-## Why
-
-Catch release failures on the reviewed candidate and give travellers a safe way to correct the attachment or journey they actually selected. The same lane proves the stronger verification path on a real change without adding another product-review round.
-
-## Today
-
-PR #34 at 0d89c5f79b02 passed Prismatica Gate (run 48916485587) and failed Pages formatting on 20 files (run 48916485633). Prettier also rejected the historical plan-revision.ts through stdin and accepted the current file. The corrected head's second browser run alone took 14m51s, and Pages ran the full suite again on main. Gate uses Node 24 and full history. Pages uses Node 22 and adds formatting, real PHP receiver tests and production PWA tests. The only required check on main is the strict, Actions-sourced prismatica-gate, enforced for admins. There is no explicit required-PR rule and no applicable ruleset. The github-pages environment accepts main only. The two Actions workflows are the only active ones.
-
-The installed Prismatica checks named Vitest results and only the aggregate Playwright exit status. A successful run can contain skipped or retried tests. CI run 48971657454 recorded two iPhone-profile WebKit context-teardown timeouts and a disabled Save timeout, all passing on retry. A historical backup Blob read error was a different failure and did not recur in six isolated runs with a persistent WebKit profile.
-
-Chromium and persistent WebKit reproduced both product symptoms. Delete document is under Match. There is no replacement action. A £22 transfer with a return saved at 22:30 opened the outbound form at 04:00 from Already sorted. In a further Chromium probe, I selected the return in Expenses, recorded a shared outbound purchase elsewhere, then saved the old Expenses draft. The return disappears from the picker yet the stale form saves a £17 row alongside the £22 purchase. The timetable fields for both directions already exist.
-
-Documents are immutable receipt originals. Associations are separate rows, with explicit unlinks and an implicit association on legacy receipts. Sync can publish new document metadata and links even if uploading the new bytes failed. Automatic retirement of the previous file on replacement could leave another device with neither an accessible previous file nor the new one. Existing deletion and deliberate recovery already have distinct semantics.
-
-## Instead
-
-Verification. Put the existing Prettier check in the npm lint entry that local Check and Gate already call. Align local guidance and both workflows on Node 24. Keep Svelte typecheck, Vitest JSON, production build, secret scan and the existing Playwright projects in the required workflow. Reuse one small command locally and inside the same prismatica-gate job for the existing PWA update and offline tests plus PHP lint and the current, previous and original real receiver tests. Reuse the loopback receiver and its synthetic per-test folders. Fail clearly on absent PHP, failed startup, empty or wholly skipped expected coverage, or a failing test. Clean up the receiver. Keep full Git history and require the existing previous-writer cases to actually run in their intended project. Keep small Playwright reports and failure traces from the browser, PHP and PWA invocations in separate outputs. Preserve exact titles, projects and outcomes even when Prismatica only prints an aggregate result. Cancel obsolete runs only for superseded heads of the same PR. Leave Pages deployment serialised without cancelling an active deployment.
-
-Rollout. Prove the shared commands against the committed implementation before independent review and before PR publication. Reuse the result through record-only changes when its inputs still match. In the same reviewed patch, make the PHP and PWA steps unconditional on the normal required PR job and remove the duplicate Pages matrix. Before this lane merges, the owner enables Require a pull request before merging on main, with zero additional GitHub approvals and no bypass for the rule. Keep the existing required job name, expected Actions source, strict up-to-date setting and admin enforcement. The owner confirms success of the expanded job on the final PR head and current merge candidate, with the checks actually executed, then uses Prismatica's exact-head merge. If the protection or required job cannot be verified, hold this merge and keep the existing Pages verification on main. Atlas-only PRs keep their existing owner-approved route. They cannot carry application or workflow changes through that exception.
-
-Deployment. Only a main push or a main manual retry can build, upload and deploy to the existing main-only Pages environment. Keep deployment credentials at that boundary. On main, use the lockfile, run the cheap format check and build the actual artifact before upload. Check the tested PR merge tree against the deployed main source tree at this transition. Before a release passport, verify the deployed version and app shell on the real Pages origin using an explicit read-only smoke. Keep the owner-controlled checked revert route. The existing Pages workflow remains in force until the protected merge.
-
-WebKit. Use the existing persistent profile. Run the changed document and return journeys on Chromium and WebKit with visible first-attempt outcomes. Repeat a targeted case when a failure recurs. Distinguish an IndexedDB or product failure from a fixture shutdown timeout using the first-failure trace and the assertion or teardown phase. Fix an evidenced shared cause if it affects this lane. Keep baseline retry policy and unrelated tests. Old recovered failures do not require a separate soak run or a blanket timeout or worker change.
-
-Documents. Give a saved file a discoverable management action in Tickets and documents. Show where it is used. Taking it off one place leaves the file intact. A replacement prepares a new immutable original, rechecks the current trip, document and selected matches, then stores the new bytes and transfers the current matches together in one transaction. Include effective legacy expense links and honour existing explicit unlinks. Keep the old file available in the trip, clearly identified after the change. Delete it only through the separate explicit action. This lets another device still open the previous file during a partial sync. For global deletion, confirm current known uses and scope, recheck the same trip, receipt and associations, then use the existing tombstone path. Preserve deliberate restore, genuine concurrent reuse, offline access and private sharing boundaries. A validation or write failure leaves the original and links intact.
-
-Return transfers. Open the selected direction's timetable from Before you go, including Already sorted. Show the shared ticket and a way to open its purchase and documents. Keep the existing trip or city plans and the one original expense. A journey-only save can set or clear that leg's times and duration without writing the opposite plan or purchase. The owning purchase is where the amount, shared reference and coverage are changed. Recheck coverage at write time in BookNeed and in the Expenses Pays for save, including when a previously offered option disappears. Preserve draft input on refusal. A genuine separate payment or reservation stays separate. A historical reference already stored on a covered leg stays intact and is insufficient by itself to rewrite ownership. Removing coverage or a payment cannot clear the timetable or create a second booking.
-
-## Advisory — the planning agent's reading, not established fact
-
-The two lists below are the planning agent's interpretation. Deterministic code
-checked that this plan is complete, in scope, correctly bound, and correctly
-tiered; it did not and cannot check whether this reading of the app is right.
-Verify them against the code.
-
-**Assumptions**
-
-- The checkbox governs the existing UK and per-city ground-transfer pairs. Intercity ticket handling is regression coverage.
-- Amend means changing matches or choosing a new file. No separate rename model is needed. The previous file remains available until the traveller chooses Delete.
-
-**Possible conflicts**
-
-- Local Prismatica Check reads main's configuration and its patch fingerprint excludes .prismatica. Keep the changes in executable package scripts and reviewed workflows.
-- An Actions check name does not establish what ran. The local bound evidence and independent review establish the new workflow content, GitHub requires the expanded job for the PR, and the owner checks that job's actual steps and final head before merging.
-
-## The complete approved plan
-
-```json
-{
-  "format": "prismatica/start@1",
-  "request": "Use the techniques, tools and knowledge a Principal Product UX Researcher and Strategist as well as a Principal Software Engineer and Senior Code Auditor would use. Use $prismatica:prismatica-start skill to investigate and prepare one focused lane for Systema (ethan-ghoreishi/systema), with Codex as the builder.\n\n1. Verification and release reliability\n\nA previous lane required 16 independent reviews, passed local Prismatica Check and the remote Gate, but failed the GitHub build because 20 files were incorrectly formatted.\n\nCurrent repository inspection confirms differences between Prismatica's configured checks and GitHub's deployment workflow, including formatting, PWA testing, real PHP receiver testing and Node versions. Browser testing is also duplicated. Investigate the reported branch protection gap, intermittent WebKit failures and acceptance-test traceability limitations rather than assuming their causes.\n\nDetermine the simplest reliable verification approach that catches consequential failures before review, publication and deployment. Consider aligning or consolidating existing checks and adjusting GitHub protection where justified. Preserve meaningful safeguards without unnecessarily repeating expensive tests.\n\nPrismatica's planned improvements to review cycles and Playwright acceptance traceability should not delay this work.\n\n2. Tickets and documents\n\nFiles added to Tickets and Documents cannot currently be deleted or amended. Make managing existing attachments straightforward and safe. Investigate the underlying record, attachment, backup and sync behaviour to prevent orphaned files, unintended deletion or loss of shared documents.\n\n3. Return tickets\n\nWhen “The same ticket covers the way back” is selected, the return journey appears under Already sorted, but opening it leads to the outbound booking, preventing independent editing of return departure times.\n\nSupport one return-ticket purchase covering both directions, with independently editable journey details, correct downstream travel information and no duplicate expenses or bookings. Eliminate the need to create two separate tickets and divide the price manually.\n\nPlanning principles\n\nExplore the repository independently, reproduce the reported problems, challenge assumptions and choose the simplest maintainable solutions. Prefer removing duplication and unnecessary complexity over introducing new abstractions or infrastructure.\n\nPreserve existing functionality, personal data, record identity, cross-device sync, backup and recovery safeguards. Anticipate affected consumers, related edge cases and unintended consequences. Define precise, proportionate acceptance checks and distinguish automated evidence from genuinely necessary owner testing.\n\nKeep the scope sufficient to resolve all three problems, but avoid unrelated refactoring, speculative improvements, excessive restrictions and unnecessary verification costs.\n\nProduce a validated, import-ready Prismatica plan for owner approval. Do not implement anything yet.\n\nCritically reassess the proposed plan before finalising it. Pay particular attention to whether:\n- The acceptance criteria and evidence adequately establish all three intended outcomes.\n- Consolidating verification leaves any route to publication or deployment without meaningful checks, including during this lane's own transition.\n- The scope, WebKit investigation and testing requirements are proportionate to the actual risks.\nUse your direct repository access to challenge these concerns and your own assumptions. Refine the plan only where justified. Prioritise simplicity, reliability, meaningful verification and efficient implementation while minimising avoidable builder-reviewer cycles.\n\nReturn the optimal, validated, import-ready plan.",
-  "builder": "codex",
-  "summary": "Make ticket changes safe and verify Systema releases before merge",
-  "rationale": "Catch release failures on the reviewed candidate and give travellers a safe way to correct the attachment or journey they actually selected. The same lane proves the stronger verification path on a real change without adding another product-review round.",
-  "kind": "existing-flow",
-  "flowId": "prepare-bookings-and-departures",
-  "currentBehaviour": "PR #34 at 0d89c5f79b02 passed Prismatica Gate (run 48916485587) and failed Pages formatting on 20 files (run 48916485633). Prettier also rejected the historical plan-revision.ts through stdin and accepted the current file. The corrected head's second browser run alone took 14m51s, and Pages ran the full suite again on main. Gate uses Node 24 and full history. Pages uses Node 22 and adds formatting, real PHP receiver tests and production PWA tests. The only required check on main is the strict, Actions-sourced prismatica-gate, enforced for admins. There is no explicit required-PR rule and no applicable ruleset. The github-pages environment accepts main only. The two Actions workflows are the only active ones.\n\nThe installed Prismatica checks named Vitest results and only the aggregate Playwright exit status. A successful run can contain skipped or retried tests. CI run 48971657454 recorded two iPhone-profile WebKit context-teardown timeouts and a disabled Save timeout, all passing on retry. A historical backup Blob read error was a different failure and did not recur in six isolated runs with a persistent WebKit profile.\n\nChromium and persistent WebKit reproduced both product symptoms. Delete document is under Match. There is no replacement action. A £22 transfer with a return saved at 22:30 opened the outbound form at 04:00 from Already sorted. In a further Chromium probe, I selected the return in Expenses, recorded a shared outbound purchase elsewhere, then saved the old Expenses draft. The return disappears from the picker yet the stale form saves a £17 row alongside the £22 purchase. The timetable fields for both directions already exist.\n\nDocuments are immutable receipt originals. Associations are separate rows, with explicit unlinks and an implicit association on legacy receipts. Sync can publish new document metadata and links even if uploading the new bytes failed. Automatic retirement of the previous file on replacement could leave another device with neither an accessible previous file nor the new one. Existing deletion and deliberate recovery already have distinct semantics.",
-  "desiredBehaviour": "Verification. Put the existing Prettier check in the npm lint entry that local Check and Gate already call. Align local guidance and both workflows on Node 24. Keep Svelte typecheck, Vitest JSON, production build, secret scan and the existing Playwright projects in the required workflow. Reuse one small command locally and inside the same prismatica-gate job for the existing PWA update and offline tests plus PHP lint and the current, previous and original real receiver tests. Reuse the loopback receiver and its synthetic per-test folders. Fail clearly on absent PHP, failed startup, empty or wholly skipped expected coverage, or a failing test. Clean up the receiver. Keep full Git history and require the existing previous-writer cases to actually run in their intended project. Keep small Playwright reports and failure traces from the browser, PHP and PWA invocations in separate outputs. Preserve exact titles, projects and outcomes even when Prismatica only prints an aggregate result. Cancel obsolete runs only for superseded heads of the same PR. Leave Pages deployment serialised without cancelling an active deployment.\n\nRollout. Prove the shared commands against the committed implementation before independent review and before PR publication. Reuse the result through record-only changes when its inputs still match. In the same reviewed patch, make the PHP and PWA steps unconditional on the normal required PR job and remove the duplicate Pages matrix. Before this lane merges, the owner enables Require a pull request before merging on main, with zero additional GitHub approvals and no bypass for the rule. Keep the existing required job name, expected Actions source, strict up-to-date setting and admin enforcement. The owner confirms success of the expanded job on the final PR head and current merge candidate, with the checks actually executed, then uses Prismatica's exact-head merge. If the protection or required job cannot be verified, hold this merge and keep the existing Pages verification on main. Atlas-only PRs keep their existing owner-approved route. They cannot carry application or workflow changes through that exception.\n\nDeployment. Only a main push or a main manual retry can build, upload and deploy to the existing main-only Pages environment. Keep deployment credentials at that boundary. On main, use the lockfile, run the cheap format check and build the actual artifact before upload. Check the tested PR merge tree against the deployed main source tree at this transition. Before a release passport, verify the deployed version and app shell on the real Pages origin using an explicit read-only smoke. Keep the owner-controlled checked revert route. The existing Pages workflow remains in force until the protected merge.\n\nWebKit. Use the existing persistent profile. Run the changed document and return journeys on Chromium and WebKit with visible first-attempt outcomes. Repeat a targeted case when a failure recurs. Distinguish an IndexedDB or product failure from a fixture shutdown timeout using the first-failure trace and the assertion or teardown phase. Fix an evidenced shared cause if it affects this lane. Keep baseline retry policy and unrelated tests. Old recovered failures do not require a separate soak run or a blanket timeout or worker change.\n\nDocuments. Give a saved file a discoverable management action in Tickets and documents. Show where it is used. Taking it off one place leaves the file intact. A replacement prepares a new immutable original, rechecks the current trip, document and selected matches, then stores the new bytes and transfers the current matches together in one transaction. Include effective legacy expense links and honour existing explicit unlinks. Keep the old file available in the trip, clearly identified after the change. Delete it only through the separate explicit action. This lets another device still open the previous file during a partial sync. For global deletion, confirm current known uses and scope, recheck the same trip, receipt and associations, then use the existing tombstone path. Preserve deliberate restore, genuine concurrent reuse, offline access and private sharing boundaries. A validation or write failure leaves the original and links intact.\n\nReturn transfers. Open the selected direction's timetable from Before you go, including Already sorted. Show the shared ticket and a way to open its purchase and documents. Keep the existing trip or city plans and the one original expense. A journey-only save can set or clear that leg's times and duration without writing the opposite plan or purchase. The owning purchase is where the amount, shared reference and coverage are changed. Recheck coverage at write time in BookNeed and in the Expenses Pays for save, including when a previously offered option disappears. Preserve draft input on refusal. A genuine separate payment or reservation stays separate. A historical reference already stored on a covered leg stays intact and is insufficient by itself to rewrite ownership. Removing coverage or a payment cannot clear the timetable or create a second booking.",
-  "mustNotChange": [
-    "The user's trip, city, visit, Moment, expense and document identities, private bytes and links outside the explicitly managed associations or deletion. A new file gets an immutable ID of its own.",
-    "Backup and sync formats, explicit verified recovery, existing pending-original and conflict behaviour, offline use, and current and older client compatibility.",
-    "One-way bookings, historical reference and payment facts, intercity ticketBy and through-ticket behaviour, quotes, currency evidence, and Prismatica owner authority."
-  ],
-  "assumptions": [
-    "The checkbox governs the existing UK and per-city ground-transfer pairs. Intercity ticket handling is regression coverage.",
-    "Amend means changing matches or choosing a new file. No separate rename model is needed. The previous file remains available until the traveller chooses Delete."
-  ],
-  "possibleConflicts": [
-    "Local Prismatica Check reads main's configuration and its patch fingerprint excludes .prismatica. Keep the changes in executable package scripts and reviewed workflows.",
-    "An Actions check name does not establish what ran. The local bound evidence and independent review establish the new workflow content, GitHub requires the expanded job for the PR, and the owner checks that job's actual steps and final head before merging."
-  ],
-  "scope": {
-    "allow": [
-      "package.json",
-      ".node-version",
-      ".github/workflows/prismatica-gate.yml",
-      ".github/workflows/deploy.yml",
-      "scripts/test-release.mjs",
-      "playwright.config.ts",
-      "playwright.pwa.config.ts",
-      "src/components/TripDocuments.svelte",
-      "src/components/BeforeYouGo.svelte",
-      "src/components/BookNeed.svelte",
-      "src/components/ExpenseCapture.svelte",
-      "src/lib/attachments.ts",
-      "src/lib/needs.ts",
-      "tests/e2e/fixtures.ts",
-      "tests/e2e/booking-workflow.spec.ts",
-      "tests/e2e/roundtrip.spec.ts",
-      "tests/e2e/backup.spec.ts",
-      "tests/e2e/nas-fake.ts",
-      "tests/e2e/php-receiver.spec.ts",
-      "tests/unit/attachments.test.ts",
-      "tests/unit/needs.test.ts",
-      "README.md",
-      "AGENTS.md",
-      "docs/iphone-mac-acceptance.md"
-    ],
-    "forbid": []
-  },
-  "exclusions": [
-    "Prismatica upgrades, changes to review policy, CI orchestration services and a custom parser for acceptance traceability.",
-    "New booking or document schemas, NAS server changes or purges, recategorising old spending, and unrelated WebKit investigation. Use synthetic data and isolated browsers and receivers."
-  ],
-  "acceptance": [
-    {
-      "description": "Verification handover. The owner confirms the main PR requirement with zero extra approvals, strict Actions-sourced Gate and main-only Pages policy. The reviewed implementation has a green local Check and release proof with the negative controls below. After publication, the owner checks the expanded Gate and actual case results on the final PR head before exact-head merge. A failed, skipped, pending or stale required result blocks this transition.",
-      "test": "manual:OWNER"
-    },
-    {
-      "description": "A return fare covers one eligible partner when paid or reserved. A stale pointer alone cannot settle it, and independent paid or reserved evidence keeps its identity and direction. Use the named Vitest case for derivation and the required real writer/UI evidence below for saved timetable fields and the one original expense.",
-      "test": "counts the other direction as held when one return ticket covers it"
-    },
-    {
-      "description": "Effective document matches include valid legacy expense associations and exclude links already taken off. The selection used to transfer associations is checked in Vitest. The required browser and two-device evidence below establishes rollback, actual bytes, delete and restore.",
-      "test": "takes an older receipt off its own expense, or moves it, by saying so"
-    },
-    {
-      "description": "On a disposable installed iPhone preview, one brief pass with a synthetic PDF confirms the native Files picker, reopening the corrected PDF offline, and editing the selected return with the native time input. Automated evidence carries the ledger, sync, recovery and regression checks.",
-      "test": "manual:OWNER"
-    }
-  ],
-  "risk": {
-    "touchesAuth": false,
-    "touchesPayments": true,
-    "touchesSavedData": true,
-    "copyOnly": false,
-    "rationale": "Changes which record a booking or expense can pay, how private document matches are moved or deleted, and where required release checks run. GitHub branch settings remain an owner action and app authentication is outside the work."
-  },
-  "delta": {
-    "step": 2,
-    "today": "Opening the covered ground return opens the payment owner's journey. Delete is hidden under Match, and correcting a file takes several separate steps.",
-    "instead": "Open and edit the selected journey with its shared purchase available separately. Manage a saved file where it is listed, change its matches or choose a replacement, and remove an original only by a clearly scoped action.",
-    "keep": [
-      "A reference alone records a reservation without spending. One purchase keeps its original ledger row, and a document can serve several places from one private original."
-    ],
-    "assumptions": [],
-    "showMe": "Before review, run the actual Check and shared PHP/PWA command on the committed implementation. A known malformed input must fail the same formatting entry that Check calls. An absent receiver or skipped expected case must fail the release command, and a deliberate failing PWA assertion must reach a non-zero exit. Use disposable local controls and restore the clean candidate before gathering positive evidence. Review the workflow itself to prove those exits fail the required job and branch dispatch cannot deploy. After owner-approved publication, use the final PR run to confirm this wiring with the new steps and required receiver, PWA and previous-client cases all executed. No intentionally broken PR, extra review or second full local matrix is needed.\n\nFirst test the two payment writers. Recreate the stale Expenses case with £17 typed before a £22 shared purchase arrives. The stale save must leave exactly the same £22 expense ID and retain the draft. Change a covered return from 22:30 to 23:40 with an arrival after midnight. After reload the outbound is still 04:00, the purchase is still £22, and home information uses the new next-day arrival while leave-by remains tied to the outbound. Extend the existing Playwright titles 'departure details prefill Price it; return tickets keep their two timetables through payment and editing' and 'Add expense for a booking fills the row waiting for it, and never pays for it twice'. Use the unit coverage case and existing city-transfer, separate-ticket, payment removal and legacy controls to cover the sibling directions and reference-only cases without repeating the whole UI for each. Check the booking and document links, the Next departure and Home timing consumers, and reuse existing calendar and cost tests for unaffected behaviour. If the stale or direct writer can still pay the covered side, fix the save boundary before review.\n\nFirst replace a PDF with distinct bytes and two matches. Deliberately fail a write after one mutation and verify that no changes persist. On success, the new file serves the original booking and expense by their unchanged IDs. The old PDF remains readable from the trip and an earlier unlink does not become a new match. Add the exact browser title 'managing a shared document preserves its booking and expense through replacement and deletion'. Use one booking and one expense. Also check unmatched files and legacy matches through the unit selection assertions. Check invalid file, cancel, global delete and one offline reader, and reuse existing privacy tests. In the existing two-device document journey, let replacement metadata arrive while one upload fails, then retry and verify the new bytes and old file, with no duplicate matches. Restore an earlier ZIP once and verify it preserves the transfer, and reuse the existing delete-versus-concurrent-use and real previous-writer checks. The frozen previous-writer journey predates current document support. Exercise one bounded write-back using the immediately preceding app from the lane baseline as well, to verify that a document-aware older client can make an independent edit while carrying the old and new originals and link decisions. If either device loses access to the old file during replacement, or a restored file regains a moved match, fix the lifecycle before adding UI polish.\n\nRecord the exact implementation revision, literal browser titles, projects and pass/skip/retry outcomes beside the existing acceptance notes. Keep the actual PHP, PWA and prior-writer results and link the final PR run. The Vitest titles prove the two state rules, the browser results prove interaction and persistence, and the owner observations cover branch settings and native device behaviour. Run focused failures before final Check to shorten feedback cycles. Hand off one coherent patch with the point of failure and proof route for each safeguard."
-  },
-  "desiredRules": [
-    "r-honest-money-and-time",
-    "r-local-first-records",
-    "r-private-documents",
-    "r-restore-preserves-existing-work"
-  ],
-  "docsDelta": [
-    "README.md",
-    "AGENTS.md",
-    "docs/iphone-mac-acceptance.md"
-  ]
-}
-```
-````
 
 ## The Delta this change was framed from
 
@@ -307,24 +57,406 @@ Record the exact implementation revision, literal browser titles, projects and p
 
 
 
-## Findings from the previous review
+## Re-review after a rejection — scoped to the rework
+
+The last review of this contract asked for changes. This is NOT the whole plan
+restated: it is what changed since the previously reviewed head, the findings
+that review recorded, and the paths the rework touched — read any file you need
+from the lane. The same Check already bound to this head is not to be rerun
+wholesale.
+
+**Approved intent:** `.prismatica/intents/20261225-make-ticket-changes-safe-and-verify-syst-2539.md`
+
+**What changed since the previously reviewed head:**
+
+```diff
+diff --git a/docs/iphone-mac-acceptance.md b/docs/iphone-mac-acceptance.md
+index 5ba5ba357f8340085600310ff357b4b7985e65c3..5630cb149a144bc97796b53447cd1634760d50aa 100644
+--- a/docs/iphone-mac-acceptance.md
++++ b/docs/iphone-mac-acceptance.md
+@@ -443,32 +443,52 @@ and existing document journeys. None of the 12 cases was skipped or retried.
+ The shared release command also passed all 42 PHP cases and both PWA cases,
+ with no skips or retries, on correction `8ca692cb59dcf1b0f61c0eda4efca8b7f26d04a1`.
+ 
+-The sealed review of `64580bc` asked for three booking and payment corrections.
+-Each commit holds the fix, its proof and what the earlier test missed.
++The sealed reviews of `64580bc` and `44216b7` asked for four booking and payment
++corrections. Each commit holds the fix, its proof and what the earlier test
++missed.
+ 
+-| Rule that now holds                                                                                                                                                                                   | Checked on                                                                                            | Exact test                                                                                                                                                                    | Commit               |
+-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+-| Only choosing a booking under **Pays for** claims it. Any other edit of a recorded payment saves                                                                                                      | A hotel, a UK ride and the old `transfer:<city>` key in the Expenses sheet; other keys share the line | Add expense for a booking fills the row waiting for it, and never pays for it twice                                                                                           | `7b4a3e1`            |
+-| Saving a purchase leaves its ride pointing at no other, and the ride it covers pointing at it. Saving only new times changes neither, and only the tick, or the ticket going, releases the other ride | The UK return in the booking form, all four ground rides through `bookNeed`; flights use `ticketBy`   | departure details prefill Price it; return tickets keep their two timetables through payment and editing; counts the other direction as held when one return ticket covers it | `ae1a8d9`, `d86ff46` |
+-| A payment belongs to its own ride first and then covers the other, with or without a booking key                                                                                                      | All four ground rides; hotels, timed entries and flights read as before                               | The same two tests                                                                                                                                                            | `088f50e`            |
++| Rule that now holds                                                                                                                                                                                   | Checked on                                                                                                                                                        | Exact test                                                                                                                                                                    | Commit               |
++| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
++| Only choosing a booking under **Pays for** claims it. Any other edit of a recorded payment saves                                                                                                      | A hotel, a UK ride and the old `transfer:<city>` key in the Expenses sheet; other keys share the line                                                             | Add expense for a booking fills the row waiting for it, and never pays for it twice                                                                                           | `7b4a3e1`            |
++| Saving a purchase leaves its ride pointing at no other, and the ride it covers pointing at it. Saving only new times changes neither, and only the tick, or the ticket going, releases the other ride | The UK return in the booking form, all four ground rides through `bookNeed`; flights use `ticketBy`                                                               | departure details prefill Price it; return tickets keep their two timetables through payment and editing; counts the other direction as held when one return ticket covers it | `ae1a8d9`, `d86ff46` |
++| A payment belongs to its own ride first and then covers the other, with or without a booking key                                                                                                      | All four ground rides; hotels, timed entries and flights read as before                                                                                           | The same two tests                                                                                                                                                            | `088f50e`            |
++| One reference on both rides is one ticket, in capitals or not. The other ride has a ticket of its own when it has its own payment, a different reference, or a reference this ride lacks              | The UK return in the booking form, all four ground rides through `bookNeed`, and an older way out with its reference in the flight's slot; flights use `ticketBy` | The same two tests                                                                                                                                                            | `f13334c`, `219ff4d` |
+ 
+ The first pass at the second rule still released the other ride when a fare was
+ corrected and that ride had its own payment, and it lost the fare's return
+ wording. Its comparison had tried one save at a time. `d86ff46` corrects both.
+-
+-On `d86ff465f3a257ceba26fc84e4de5dcf86dd06ac`, with Node 24.21.0 and Playwright
+-1.61.1 on macOS, both browser tests passed in Chromium and iPhone-profile WebKit
+-(`playwright-report/family-rework.json`). `npm run test:release` passed all 42
+-PHP cases and both PWA cases. There were no skips or retries. Thirteen separate
+-reversals of these fixes, in disposable copies, each failed the named test.
+-
+-Disposable comparisons with the baseline covered 432 combinations of pointers,
+-references, payments and a missing arrival, then 3,312 sequences of up to two
+-steps, including deleting the other ride's payment. Saves this change refuses on
+-purpose were left out. No ride held before is now asked for again, and no return
+-fare loses its wording. The comparisons are not kept here and are not acceptance
+-evidence. One rare case still reads as it did on the baseline: a way in paid
+-without a booking key does not cover the way out once its leg has no arrival.
++The first pass at the fourth rule left an older way out's reference in its
++flight's slot. `219ff4d` moves it to the ride, as the baseline did.
++
++On `219ff4da64f74579c265acb68d7a175bdf84b7a1`, with Node 24.21.0 and Playwright
++1.61.1 on macOS, both browser tests and the existing one for older transfer
++references passed in Chromium and iPhone-profile WebKit
++(`playwright-report/one-ticket.json`). `npm run test:release` passed all 42 PHP
++cases and both PWA cases. There were no skips or retries. The code before the
++fourth fix, and eight ways of getting that fix wrong, each failed one of the same
++two tests in disposable copies. Thirteen separate reversals of the first three
++fixes had each failed the named test on `d86ff46`. They were not repeated.
++
++Earlier disposable comparisons with the baseline, up to `d86ff46`, covered 432
++combinations of pointers, references, payments and a missing arrival, then 3,312
++sequences of up to two steps, including deleting the other ride's payment. In
++those, no ride held before was asked for again and no return fare lost its
++wording. They left out the saves this change refuses, which is how a wrong
++refusal got through. A third comparison, of 31,680 saves on the four rides at
++`219ff4d`, included them. The 334 that were wrongly refused are now stored, read
++and paid as on the baseline, and every other refusal has an intended reason. Of
++the other saves, 69 are stored differently from `d86ff46`, all as on the baseline.
++The comparisons are not kept here and are not acceptance evidence.
++
++Two rare cases in older records remain:
++
++- A way in paid without a booking key does not cover the way out once its leg has
++  no arrival, as on the baseline.
++- A way out keeps its reference in its flight's slot until its ticket is saved or
++  first shared. Only its payment shows whose it is, so if that is deleted first,
++  the flight reads as booked and the ride does not. The baseline did the same,
++  though it also moved the reference when only times were saved, or when a ticket
++  already shared was saved again.
+ 
+ Before the transition merge, the owner confirms main requires a PR with zero
+ additional GitHub approvals, no bypass, an up-to-date branch and the required
+diff --git a/src/lib/needs.ts b/src/lib/needs.ts
+index b252f8765e58e8bddbfd68684e9f55ae3105cc2e..cdf86f0b01d8e969cab4e3be14c79be5bf5a854c 100644
+--- a/src/lib/needs.ts
++++ b/src/lib/needs.ts
+@@ -582,8 +582,8 @@ export function tripNeeds(
+   const ukBack =
+     paid(expenses, 'transfer-uk:back', 'Airport transfer (UK) — return') ??
+     older.get('transfer-uk:back');
+-  // A ride is on its partner's ticket while that ticket is paid or reserved. Where
+-  // older records point both ways, a reference on each is a ticket each.
++  // A ride is on its partner's ticket while that ticket is paid or reserved. Where older
++  // records point both ways and each has a reference, nothing says which one holds it.
+   const coverageHeld = (
+     key: string,
+     plan: DepartPlan | undefined,
+@@ -1123,9 +1123,14 @@ export async function bookNeed(
+       throw new Error(
+         'This journey is on a shared ticket. Open that ticket to change the purchase.',
+       );
++    // One reference on both rides, in capitals or not, is one ticket. A different one
++    // there, or none here to match it, is a ticket of its own.
++    const otherRef = details.other?.transferRef?.trim();
+     if (
+       input.bothWays === true &&
+-      (!partner || partner.paymentId || (!details.bothWays && details.other?.transferRef?.trim()))
++      (!partner ||
++        partner.paymentId ||
++        (!details.bothWays && otherRef && otherRef.toLowerCase() !== ref?.toLowerCase()))
+     )
+       throw new Error('The other journey is unavailable or already has a ticket of its own.');
+     // Left as it was, the tick still stands, even where the other ride has since been
+@@ -1241,9 +1246,9 @@ export async function bookNeed(
+         await db.cities.update(leg.id, {
+           ...(inbound && journeyChanged ? { entry: merge(leg.entry) } : {}),
+           ...(!inbound && journeyChanged
+-            ? { exit: merge(paying || input.ref !== undefined ? details.plan : leg.exit) }
++            ? { exit: merge(purchase ? details.plan : leg.exit) }
+             : {}),
+-          ...(inbound && coverageChanged ? { exit: { ...leg.exit, coveredBy: nextCoverage } } : {}),
++          ...(inbound && coverageChanged ? { exit: coverage } : {}),
+           ...(!inbound && coverageChanged ? { entry: coverage } : {}),
+         });
+     }
+diff --git a/tests/e2e/booking-workflow.spec.ts b/tests/e2e/booking-workflow.spec.ts
+index d3f7b15c9500648b67f300caa9d34b2e9e65275b..f04122bc6fc237be1fa4df9039267187a928b22f 100644
+--- a/tests/e2e/booking-workflow.spec.ts
++++ b/tests/e2e/booking-workflow.spec.ts
+@@ -167,14 +167,14 @@ test('departure details prefill Price it; return tickets keep their two timetabl
+       };
+     }, id);
+   expect((await state()).rows).toHaveLength(0);
+-  // The separate reservation is cleared deliberately before joining the purchase.
+-  await page.evaluate(async (id) => {
+-    const { db } = await import('/src/lib/db.ts');
+-    const trip = (await db.trips.get(id))!;
+-    await db.trips.update(id, { homeward: { ...trip.homeward, transferRef: undefined } });
+-  }, id);
++  // It is one ticket after all, so this ride gets the reference the other one has.
++  await page.getByLabel('Booking reference', { exact: true }).fill('HOME');
+   await save(page);
+   await expect(need(page, 'Getting to STN')).toContainText('£22');
++  expect((await state()).homeward).toMatchObject({
++    transferRef: 'HOME',
++    coveredBy: 'transfer-uk:out',
++  });
+   const ticket = await page.evaluate(async (id) => {
+     const { db } = await import('/src/lib/db.ts');
+     const { addDocuments } = await import('/src/lib/attachments.ts');
+@@ -334,14 +334,17 @@ test('departure details prefill Price it; return tickets keep their two timetabl
+       // Save on this ride, then: each ride's stored pointer, what each reads as,
+       // and every payment with the ride it is for and whether it is worded as a return.
+       const name = (key?: string) => (key === own ? 'own' : key === other ? 'other' : key);
++      const uk = own.startsWith('transfer-uk');
++      const plans = async () => {
++        const { trip, city } = await stored();
++        const rides = uk ? [trip.outbound, trip.homeward] : [city.entry, city.exit];
++        return first ? rides : rides.reverse();
++      };
+       const save = async (input: object) => {
+         await bookNeed((await stored()).trip, (await needs())[0], { amountGBP: 0, ...input });
+-        const { trip, city, rows } = await stored();
+-        const plans = own.startsWith('transfer-uk')
+-          ? [trip.outbound, trip.homeward]
+-          : [city.entry, city.exit];
++        const rows = (await stored()).rows.filter((e) => e.amountGBP);
+         return {
+-          pointers: (first ? plans : plans.reverse()).map((plan) => name(plan?.coveredBy)),
++          pointers: (await plans()).map((plan) => name(plan?.coveredBy)),
+           reads: (await needs()).map((n) => `${n.state}${n.coveredBy ? ' on the other' : ''}`),
+           paid: rows.map((e) => [name(e.need), e.amountGBP, e.description.endsWith('(Return)')]),
+         };
+@@ -369,7 +372,33 @@ test('departure details prefill Price it; return tickets keep their two timetabl
+       // Paid for itself before booking keys: still its own payment to correct.
+       await start({ coveredBy: other }, { transferRef: 'THEIRS' }, [17, {}]);
+       const older = await save({ amountGBP: 18 });
+-      results.push({ ticked, timesOnly, corrected, alone, unticked, older });
++      // One reference on both rides is one ticket: priced or not, stored on both or typed
++      // now, or still in the flight's slot, where an older way out kept it. Each ride has
++      // its own copy as it was written, and none is left behind to pass for the flight's.
++      const ref = { transferRef: 'NX123' };
++      const slot = { ref: 'NX123' };
++      const named: [number, object] = [0, { need: `transfer:${cityId}`, notes: 'Booking NX123' }];
++      const joined = [];
++      for (const [mine, theirs, input, row] of [
++        [ref, ref, {}],
++        [ref, ref, { amountGBP: 22 }],
++        [{}, ref, { amountGBP: 22, ref: 'nx123' }],
++        ...(uk ? [] : [[first ? ref : slot, first ? slot : ref, {}, named] as const]),
++      ] as const) {
++        await start(mine, theirs, row);
++        const saved = await save({ bothWays: true, ...input });
++        const refs = (await plans()).map((plan) => ({ ...plan, coveredBy: undefined }));
++        joined.push({ ...saved, refs });
++      }
++      // A different reference there, or none here to match it, is a ticket of its own.
++      const separate = [];
++      for (const mine of [{ transferRef: 'OTHER' }, {}]) {
++        await start(mine, ref);
++        const before = JSON.stringify(await stored());
++        const refused = await save({ bothWays: true, amountGBP: 22 }).catch((e) => e.message);
++        separate.push({ refused, unchanged: JSON.stringify(await stored()) === before });
++      }
++      results.push({ ticked, timesOnly, corrected, alone, unticked, older, joined, separate });
+     }
+     return results;
+   });
+@@ -408,6 +437,21 @@ test('departure details prefill Price it; return tickets keep their two timetabl
+         reads: ['paid', 'booked'],
+         paid: [['own', 18, false]],
+       },
++      joined: [
++        { paid: [], transferRef: 'NX123' },
++        { paid: [['own', 22, worded]], transferRef: 'NX123' },
++        { paid: [['own', 22, worded]], transferRef: 'nx123' },
++        ...(worded ? [] : [{ paid: [], transferRef: 'NX123' }]),
++      ].map(({ paid, transferRef }) => ({
++        pointers: [undefined, 'own'],
++        reads: [paid.length ? 'paid' : 'booked', 'booked on the other'],
++        paid,
++        refs: [{ transferRef }, { transferRef: 'NX123' }],
++      })),
++      separate: Array(2).fill({
++        refused: expect.stringContaining('already has a ticket of its own'),
++        unchanged: true,
++      }),
+     })),
+   );
+ });
+diff --git a/tests/unit/needs.test.ts b/tests/unit/needs.test.ts
+index d0f6f8f780388f65c8fbb9062ac912ad32eec371..71a0743170b11f15b47ac9ff3065dec5d770edca 100644
+--- a/tests/unit/needs.test.ts
++++ b/tests/unit/needs.test.ts
+@@ -395,10 +395,16 @@ describe('what is left before a trip', () => {
+       expect(
+         rides(crossed.mine, { ...crossed.theirs, transferRef: 'OLD' }, [expense({ need: own })]),
+       ).toEqual(['paid', `booked on ${own}`]);
+-      // Two references are two tickets.
+-      expect(
+-        rides({ ...crossed.mine, transferRef: 'A' }, { ...crossed.theirs, transferRef: 'B' }),
+-      ).toEqual(['booked', 'booked']);
++      // With a reference on each, the same one or not, neither can be named the holder.
++      for (const transferRef of ['A', 'B'])
++        expect(
++          rides({ ...crossed.mine, transferRef: 'A' }, { ...crossed.theirs, transferRef }),
++        ).toEqual(['booked', 'booked']);
++      // With one pointer it can, even where the covered ride has a copy of the reference.
++      expect(rides({ transferRef: 'A' }, { ...crossed.theirs, transferRef: 'A' })).toEqual([
++        'booked',
++        `booked on ${own}`,
++      ]);
+ 
+       // A payment with no booking key is still its own ride's, and still covers the other.
+       const older = expense({
+```
+
+**Paths the rework touched:**
+
+- `docs/iphone-mac-acceptance.md`
+- `src/lib/needs.ts`
+- `tests/e2e/booking-workflow.spec.ts`
+- `tests/unit/needs.test.ts`
+
+**The builder's rework commit messages — claims and references for independent verification:**
+
+```
+f13334c Family: one reference on both rides is one ticket
+
+Invariant: the other ride has a ticket of its own when it has its own payment,
+or a reference that this save does not leave here too. The same reference on
+both rides is one return ticket.
+
+bookNeed took any reference on the other ride to mean a separate ticket, so
+"The same ticket covers the way back" was refused for a return whose one
+reference was on both rides. The way through was to erase it from the other
+ride. The two are now compared, ignoring case because each is typed by hand,
+and the other ride's copy is left as it was written.
+
+What the last rework missed: this refusal came in with this change, next to the
+pointers that rework corrected. Every test with a reference on both rides used
+two different ones, and the comparison with the baseline left out the saves
+this change refuses, which is where the fault was. This time the refusals were
+compared too, over 31,680 saves on all four rides. The 334 wrong ones now read
+and pay as they did on the baseline. Every other save is as it was.
+
+Siblings probed: an older way out with its reference still in the flight's
+slot, ticked from either ride; a reference that differs only in case; and
+unticking, then ticking again.
+
+Consumers: bookNeed is the only writer, behind both booking forms, for
+transfer-uk:out, transfer-uk:back, transfer-in and transfer-out. Checked clean:
+- coverageHeld. Pointers both ways with the same reference name no holder.
+  Treating them as one ticket would leave each ride covered by the other, with
+  no purchase to open, so both stay open to edit.
+- Expenses, documents, Insights and the home screens read whose ticket a ride
+  is on, never the reference. The departure editor and backups only store it.
+- Flights use ticketBy and are untouched.
+Still refused, as planned: a different reference, a reference only on the other
+ride, a payment of its own, and purchase edits on a covered ride.
+
+Proof: 'departure details prefill Price it; return t
+… (truncated)
+
+47c0477 Bind the one-reference evidence to f13334c
+
+Adds the fourth correction to the booking and payment evidence: the rule, what
+was checked, the tests, and the runs on f13334c. It also says why the earlier
+comparison could not show the fault: it left out the saves this change refuses.
+
+Records one limit found while checking older records. A way out can still have
+its reference in its flight's slot, and deleting its payment then makes that
+flight read as booked. The baseline does this too until a save moves the
+reference. Curing it means changing expenses.ts or readiness.ts, which are
+outside this change.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QFUx93MfuJQjnF2f1hMkEg
+
+219ff4d Family: one reference on both rides is one ticket (second pass)
+
+Invariant: a ride's reference belongs to the ride. Saving its ticket, or first
+putting it on the other ride's ticket, takes an older reference out of the
+flight's slot.
+
+f13334c let an older way out join the way in's ticket but left its reference in
+the flight's slot, where only the old payment row says whose it is. Deleting
+that row then made the flight home read as booked with the coach's reference.
+Ticking from the way out left it there too when bookNeed was called with no
+price or reference; the form always sends the reference. The baseline moved it
+in both cases, and 4abf538 stopped doing so. Both writes now start from the plan
+as it is read, which removes a special case.
+
+This corrects 47c0477, which said the cure lay outside this change. That is true
+only of a ride whose ticket has not been saved since.
+
+What the first pass missed: it checked what each save reads as and passed over
+nine that were stored differently from the baseline. The contrasting case was
+the next step, deleting the old row.
+
+Checked over the same 31,680 saves. The 334 that were wrongly refused are now
+stored, read and paid exactly as on the baseline. 69 others changed: each is now
+stored as on the baseline, and reads and pays as before. No refusal changed.
+With only the code changed, the other 35 tests in booking-workflow.spec.ts
+passed; the one failure was f13334c's own expectation that the slot stays put.
+
+Proof: 'departure details prefill Price it; return tickets keep their two
+timetables through payment and editing' now reads both rides' stored references,
+so undoing either edit fails it. 'editing a legacy transfer keeps its reference
+out of the flight slot when restamping its payment' already held the rule for a
+priced save.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QFUx93MfuJQjnF2f1hMkEg
+
+a89f8b5 Bind the one-reference evidence to 219ff4d
+
+Replaces the evidence for f13334c with the runs on the second pass, and corrects
+what 47c0477 said about older records: saving or first sharing a ticket does move
+its reference out of the flight's slot. What remains is a ride whose ticket has
+not been saved since.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QFUx93MfuJQjnF2f1hMkEg
+
+804c455 Say which commit each booking comparison and reversal ran on
+
+The evidence paragraph for 219ff4d also carried last round's thirteen reversals
+and first two comparisons, which ran up to d86ff46 and were not repeated. It now
+says so, and that only the saves corrected this round are stored differently.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QFUx93MfuJQjnF2f1hMkEg
+
+e1f33a5 Record the passing Checks at 47c0477, a89f8b5 and 804c455
+
+Written by the Prismatica CLI. 219ff4d is the final code and tests, and 804c455
+the final evidence.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QFUx93MfuJQjnF2f1hMkEg
+```
+
+**Findings from the previous review:**
 
 ```json
 [
   {
-    "family": "A saved shared ticket settles the other ride",
-    "summary": "bookNeed in src/lib/needs.ts:1173 clears the owning ride's old coveredBy only when the reference was edited or money was entered. If the ride already has a reference and only 'The same ticket covers the way back' is ticked, both rides point at each other and coverageHeld (needs.ts:588) rejects the coverage. Baseline cleared the pointer for an existing reference. Instances: transfer-uk:out, transfer-uk:back, transfer-in:<city>, transfer-out:<city>; transfer-uk:back and transfer-out:<city> reproduced, the other two share the code. Clean: saves with an amount, saves that edit the reference, payment-held coverage, flight ticketBy. Fix: when this save supplies bothWays, ref or an amount and nextCoverage === need.key, clear the ride's own coveredBy and write that plan even when no journey field changed. Never clear it on a timetable-only save: nextCoverage then falls back to the stored pointer, so older data where both rides point at each other and the partner is paid would lose its coverage. Prove in 'departure details prefill Price it; return tickets keep their two timetables through payment and editing', with a control that a times-only save on such a covered ride leaves its coverage and the payment unchanged.",
-    "counterexample": "Outbound paid £22 covers a return that holds transferRef HOME and coveredBy transfer-uk:out. Delete the £22 payment in Expenses, open the return in Before you go, tick 'The same ticket covers the way back' and save. Status says 'Getting home from STN: booked.', the stored pointers are outbound.coveredBy=transfer-uk:back and homeward.coveredBy=transfer-uk:out, and Getting to STN still reads 'not booked yet' with 'Book it'. Reopening the return shows the box ticked. On fe0a6fe the same bookNeed call makes the outbound booked and covered."
-  },
-  {
-    "family": "A ride's own payment beats coverage",
-    "summary": "groundNeed drops coverage when it is given a payment, but the older-payment pass in tripNeeds (src/lib/needs.ts:797-802) attaches an unstamped payment afterwards and leaves coveredBy set. The need is both paid and covered, so BookNeed hides its payment fields and the new guard at needs.ts:1100 refuses the edit. Instances: transfer-out:<city> reproduced, transfer-in:<city> by the same pass; ExpensesTab.svelte:171 ignores the purchase passed to onClose and is reachable only through this state. Clean: stamped payments, transfer-uk:out and transfer-uk:back, hotels, timed entries, flights. Fix: delete need.coveredBy in that pass. Prove in 'counts the other direction as held when one return ticket covers it'.",
-    "counterexample": "City Rome with entry.transferRef IN, exit.coveredBy transfer-in:c1, and an unstamped £17 Airport Transfer (Abroad) expense described 'Airport transfer — Rome'. tripNeeds returns transfer-out:c1 as paid with both paymentId and coveredBy. In Expenses, open that row and choose 'Reference and journey details': the sheet says it is on the same return ticket and has no amount field, and 'Open shared ticket' closes it and opens nothing. bookNeed with amountGBP 18 is refused; on fe0a6fe it saves."
-  },
-  {
-    "family": "A recorded payment stays editable",
-    "summary": "ExpenseCapture.svelte:359 now looks up the booking when 'Pays for' was not touched, so the duplicate-payment check at line 370 also runs on ordinary edits. A second payment row stamped with the same non-flight booking can no longer be saved. Baseline ran the lookup only when paysFor was chosen. Instances: hotel:<city> reproduced in the UI; transfer-uk:out, transfer-uk:back, transfer-in:<city>, transfer-out:<city> including old transfer:<city> rows, and book:<stop> use the same key lookup. Clean: flights, the first payment row, new expenses, an explicit Pays for choice. Fix: use the settled or waiting row only when paysFor was chosen and keep the coverage check. Prove in 'Add expense for a booking fills the row waiting for it, and never pays for it twice'.",
-    "counterexample": "Two expenses stamped hotel:c1, £100 and £40, as two devices recording payments offline can produce. Open the £40 row, change it to £45 and save without touching 'Pays for'. The save is refused with 'that booking already has a payment in Expenses — open that one to change it' and the stored row stays at £40."
+    "family": "One reference on both rides is one ticket",
+    "summary": "bookNeed in src/lib/needs.ts:1126-1130 refuses 'The same ticket covers the way back' whenever the other ride has any stored reference. It never compares that reference with this ride's own (ref, line 1111), so a return ticket whose single reference is recorded on both rides is refused as 'already has a ticket of its own'. Baseline saves it as one payment covering both rides. The plan keeps only 'a genuine separate payment or reservation' separate, and ac-2 says a return fare covers its eligible partner. The only way through is to erase the other ride's stored reference, and that booked ride then reads 'not booked yet' until the purchase is saved. Instances, all refused on HEAD and accepted on fe0a6fe: transfer-uk:out, transfer-uk:back, transfer-in:<city> and transfer-out:<city>, reproduced in the booking sheet with an amount, both with the reference already on both rides and with it typed in the same save; the same four with the box ticked and no amount, reproduced through bookNeed; and transfer-in:<city> when the way out's reference is still in the flight's slot (legExit), reproduced through bookNeed. Clean, refused as planned: different references, a reference only on the other ride, an other ride with its own payment, and purchase changes on a covered ride. Clean, no change needed: rides already covered, crossed pointers in coverageHeld (needs.ts:597), flights with ticketBy or throughTicket, ExpenseCapture, DepartureEditor, TripDocuments, insights.ts and backup validation. Fix: refuse on the other ride's reference only when it differs from the reference this save leaves on this ride, and keep the stored reference. Extend the four-ride table in 'departure details prefill Price it; return tickets keep their two timetables through payment and editing' with the same reference on both rides, with and without an amount, beside the existing different-reference refusal.",
+    "counterexample": "Trip with a coach to STN at 04:00 and a coach home at 22:30. In Before you go, save booking reference NX123 on 'Getting to STN', then NX123 on 'Getting home from STN'. Open 'Getting to STN', enter 22, tick 'The same ticket covers the way back' and save. HEAD says 'Not saved: The other journey is unavailable or already has a ticket of its own.' and records no payment. On fe0a6fe the same steps save one £22 payment, the outbound reads paid and the return reads booked on the shared ticket."
   }
 ]
 ```
@@ -332,31 +464,6 @@ Record the exact implementation revision, literal browser titles, projects and p
 Use committed evidence to identify the invariant and which consumers were fixed or checked clean.
 Follow references to earlier committed evidence when needed.
 Verify each prior finding's FAMILY across every consumer in the repository.
-Review the whole current patch, including behaviour outside those findings.
-
-## Files in this diff
-
-- .github/workflows/deploy.yml
-- .github/workflows/prismatica-gate.yml
-- .node-version
-- AGENTS.md
-- README.md
-- docs/iphone-mac-acceptance.md
-- package.json
-- playwright.config.ts
-- playwright.pwa.config.ts
-- scripts/test-release.mjs
-- src/components/BeforeYouGo.svelte
-- src/components/BookNeed.svelte
-- src/components/ExpenseCapture.svelte
-- src/components/TripDocuments.svelte
-- src/lib/attachments.ts
-- src/lib/needs.ts
-- tests/e2e/booking-workflow.spec.ts
-- tests/e2e/nas-fake.ts
-- tests/e2e/roundtrip.spec.ts
-- tests/unit/attachments.test.ts
-- tests/unit/needs.test.ts
 
 ## Check against the contract
 
