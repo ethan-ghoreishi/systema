@@ -464,20 +464,21 @@ On `219ff4da64f74579c265acb68d7a175bdf84b7a1`, with Node 24.21.0 and Playwright
 1.61.1 on macOS, both browser tests and the existing one for older transfer
 references passed in Chromium and iPhone-profile WebKit
 (`playwright-report/one-ticket.json`). `npm run test:release` passed all 42 PHP
-cases and both PWA cases. There were no skips or retries. Thirteen separate
-reversals of the first three fixes, in disposable copies, each failed the named
-test. The code before the fourth fix, and eight ways of getting that fix wrong,
-each failed one of the same two tests.
+cases and both PWA cases. There were no skips or retries. The code before the
+fourth fix, and eight ways of getting that fix wrong, each failed one of the same
+two tests in disposable copies. Thirteen separate reversals of the first three
+fixes had each failed the named test on `d86ff46`. They were not repeated.
 
-Disposable comparisons with the baseline covered 432 combinations of pointers,
-references, payments and a missing arrival, then 3,312 sequences of up to two
-steps, including deleting the other ride's payment. In those, no ride held before
-is asked for again and no return fare loses its wording. They left out the saves
-this change refuses, which is how a wrong refusal got through. A third
-comparison, of 31,680 saves on the four rides, included them. The 334 that were
-wrongly refused are now stored, read and paid as on the baseline, and every other
-refusal has an intended reason. The comparisons are not kept here and are not
-acceptance evidence.
+Earlier disposable comparisons with the baseline, up to `d86ff46`, covered 432
+combinations of pointers, references, payments and a missing arrival, then 3,312
+sequences of up to two steps, including deleting the other ride's payment. In
+those, no ride held before was asked for again and no return fare lost its
+wording. They left out the saves this change refuses, which is how a wrong
+refusal got through. A third comparison, of 31,680 saves on the four rides at
+`219ff4d`, included them. The 334 that were wrongly refused are now stored, read
+and paid as on the baseline, and every other refusal has an intended reason. Of
+the other saves, 69 are stored differently from `d86ff46`, all as on the baseline.
+The comparisons are not kept here and are not acceptance evidence.
 
 Two rare cases in older records remain:
 
