@@ -1128,8 +1128,9 @@ export async function bookNeed(
       (!partner || partner.paymentId || (!details.bothWays && details.other?.transferRef?.trim()))
     )
       throw new Error('The other journey is unavailable or already has a ticket of its own.');
-    // A ride paid for by itself is on no other ticket, whatever an old tick says.
-    const both = (input.bothWays ?? details.bothWays) && !partner?.paymentId;
+    // Left as it was, the tick still stands, even where the other ride has since been
+    // paid for by itself: that payment already comes first when the trip is read.
+    const both = input.bothWays ?? details.bothWays;
     const existing = expenseForNeed(expenses, need);
     // A live-query warning cannot close the race between a tap and a synced
     // write. Compare the form's snapshot before changing either half of the

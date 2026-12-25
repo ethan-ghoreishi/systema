@@ -283,7 +283,7 @@ test('departure details prefill Price it; return tickets keep their two timetabl
   const rides = await page.evaluate(async () => {
     const { db } = await import('/src/lib/db.ts');
     const { createTrip, addCity } = await import('/src/lib/trips.ts');
-    const { addExpense } = await import('/src/lib/expenses.ts');
+    const { addExpense, deleteExpense } = await import('/src/lib/expenses.ts');
     const { bookNeed, tripNeeds } = await import('/src/lib/needs.ts');
     const id = await createTrip('custom');
     const cityId = await addCity(id, 'Faro', 'EUR', {
@@ -332,7 +332,7 @@ test('departure details prefill Price it; return tickets keep their two timetabl
         });
       };
       // Save on this ride, then: each ride's stored pointer, what each reads as,
-      // and every payment with the ride it is for.
+      // and every payment with the ride it is for and whether it is worded as a return.
       const name = (key?: string) => (key === own ? 'own' : key === other ? 'other' : key);
       const save = async (input: object) => {
         await bookNeed((await stored()).trip, (await needs())[0], { amountGBP: 0, ...input });
@@ -355,18 +355,27 @@ test('departure details prefill Price it; return tickets keep their two timetabl
         { need: other },
       ]);
       const timesOnly = await save({ transferAt: '23:40' });
-      // The other ride was since paid for by itself, so this fare is one way.
+      // Another device paid for the other ride by itself. Correcting this fare says
+      // nothing about that ride: only the tick does, and that payment going brings
+      // the return ticket back into play.
       await start({}, { coveredBy: own }, [11, { need: other }]);
-      const separate = await save({ amountGBP: 22 });
+      await save({ amountGBP: 22 });
+      const corrected = await save({ amountGBP: 23 });
+      const [theirs] = (await stored()).rows;
+      await deleteExpense(theirs.id);
+      const alone = (await needs()).map((n) => `${n.state}${n.coveredBy ? ' on the other' : ''}`);
+      await db.expenses.add(theirs);
+      const unticked = await save({ amountGBP: 23, bothWays: false });
       // Paid for itself before booking keys: still its own payment to correct.
       await start({ coveredBy: other }, { transferRef: 'THEIRS' }, [17, {}]);
       const older = await save({ amountGBP: 18 });
-      results.push({ ticked, timesOnly, separate, older });
+      results.push({ ticked, timesOnly, corrected, alone, unticked, older });
     }
     return results;
   });
   expect(rides).toEqual(
-    Array(4).fill({
+    // Only a UK fare says in words that it is a return.
+    [true, true, false, false].map((worded) => ({
       ticked: {
         pointers: [undefined, 'own'],
         reads: ['booked', 'booked on the other'],
@@ -377,12 +386,21 @@ test('departure details prefill Price it; return tickets keep their two timetabl
         reads: ['booked on the other', 'paid'],
         paid: [['other', 22, false]],
       },
-      separate: {
+      corrected: {
+        pointers: [undefined, 'own'],
+        reads: ['paid', 'paid'],
+        paid: [
+          ['other', 11, false],
+          ['own', 23, worded],
+        ],
+      },
+      alone: ['paid', 'booked on the other'],
+      unticked: {
         pointers: [undefined, undefined],
         reads: ['paid', 'paid'],
         paid: [
           ['other', 11, false],
-          ['own', 22, false],
+          ['own', 23, false],
         ],
       },
       older: {
@@ -390,7 +408,7 @@ test('departure details prefill Price it; return tickets keep their two timetabl
         reads: ['paid', 'booked'],
         paid: [['own', 18, false]],
       },
-    }),
+    })),
   );
 });
 
